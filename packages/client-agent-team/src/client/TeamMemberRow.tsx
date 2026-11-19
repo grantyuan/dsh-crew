@@ -35,7 +35,7 @@ export function TeamMemberIdentity({ status, name, className, t }: {
     <span className={className === undefined ? css.copy : `${css.copy} ${className}`}>
       <span className={css.handle}>
         <strong>{name ?? `@${status.member.handle.replace(/^@/, '')}`}{status.member.leader === true && <small className={css.leader}>{t('leaderBadge')}</small>}</strong>
-        <WorkStatusChip member={status.member} t={t} />
+        <WorkStatusChip member={status.member} presence={status.presence} t={t} />
       </span>
       <small>{status.member.description}</small>
     </span>
@@ -43,15 +43,22 @@ export function TeamMemberIdentity({ status, name, className, t }: {
 }
 
 /**
- * The Member's declared work status, as the handle line's trailing chip. The
- * label keys mirror AgentTeamMemberWorkStatus; the chip inherits the leader
- * chip's geometry and is muted for free, accented for busy.
+ * The Member's work status, as the handle line's trailing chip. The label keys
+ * mirror AgentTeamMemberWorkStatus; the chip inherits the leader chip's
+ * geometry and is muted for free, accented for busy.
+ *
+ * The declared `workStatus` only becomes `working` when a Human or Leader
+ * message lands (Host-managed), so automatic wakes — queue delivery, schedule
+ * start, Host kick — would leave a running Member showing 空闲. While the Host
+ * projection reports a live turn (`presence: 'working'`), it overlays the
+ * declared state; otherwise the chip shows what the Member declared.
  */
-function WorkStatusChip({ member, t }: {
+function WorkStatusChip({ member, presence, t }: {
   readonly member: AgentTeamClientMemberStatus['member']
+  readonly presence: AgentTeamClientMemberStatus['presence']
   readonly t: TeamSidebarProps['t']
 }) {
-  const status = member.workStatus ?? 'idle'
+  const status = presence === 'working' ? 'working' : member.workStatus ?? 'idle'
   return <small className={css.workStatus} data-status={status}>{t(`workStatus${status.charAt(0).toUpperCase()}${status.slice(1)}` as 'workStatusIdle')}</small>
 }
 

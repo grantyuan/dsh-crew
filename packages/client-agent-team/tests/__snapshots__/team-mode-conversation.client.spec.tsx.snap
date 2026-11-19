@@ -454,9 +454,9 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                                       </strong>
                                       <small
                                         class="workStatus"
-                                        data-status="idle"
+                                        data-status="working"
                                       >
-                                        空闲
+                                        工作中
                                       </small>
                                     </span>
                                     <small>
