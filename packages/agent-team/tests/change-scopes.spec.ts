@@ -347,6 +347,28 @@ describe('ledger change scope and affected member derivation', () => {
     expect(ledger.affectedMembersOf(replyOperation!)).toEqual([AGENT_TEAM_HUMAN_MEMBER_ID])
   })
 
+  it('wakes the workspace scope for a Claim transition so the queue projection follows', async () => {
+    const { ctx, facility } = await harness()
+    const thread = await startThread(ctx, 'claim-scope')
+    const ledger = replayLedger(facility)
+    const actor = await addLedgerMember(ledger, thread.channelRef)
+    await ledger.queueAssign({ requestId: requestId('scope-assign'), workspaceId: alpha,
+      memberId: actor.memberId, items: [{ taskRef: thread.taskRef }], actor: agentTeamHumanActor() })
+    const claimed = (await ledger.changeClaim({ requestId: requestId('scope-claim'), workspaceId: alpha, taskRef: thread.taskRef,
+      baseRevision: thread.revision, action: 'claim', direction: 'Take the queued work', actor })).value
+    if (claimed.kind !== 'committed') throw new Error(`expected committed claim, received ${claimed.kind}`)
+    const claimOperation = ledger.getOperation(claimed.receipt.operationId)
+    expect(claimOperation).toBeDefined()
+    // The queue entry's standing derives from the Task's own Claims, so the
+    // Members panel's workspace-scoped queue strip must wake alongside the
+    // Channel and Thread scopes on every Claim transition.
+    expect(ledger.changeScopesOf(claimOperation!)).toEqual([
+      { kind: 'workspace', workspaceId: alpha },
+      { kind: 'channel', channelRef: thread.channelRef },
+      { kind: 'thread', threadRef: thread.threadRef },
+    ])
+  })
+
   it('derives follower membership from Attention state on an isolated ledger', async () => {
     const ctx = new Context()
     await ctx.plugin(Storage)

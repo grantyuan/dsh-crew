@@ -27,6 +27,7 @@ const UI08_SHOTS = join(BROWSER_ARTIFACTS, 'ui-08')
 const UI09_SHOTS = join(BROWSER_ARTIFACTS, 'ui-09')
 const UI10_SHOTS = join(BROWSER_ARTIFACTS, 'ui-10')
 const UI11_SHOTS = join(BROWSER_ARTIFACTS, 'ui-11')
+const UI12_SHOTS = join(BROWSER_ARTIFACTS, 'ui-12')
 let scaffold: WebScaffold | undefined
 let browser: Browser | undefined
 
@@ -266,6 +267,7 @@ async function installLocalBundle(clearArtifacts = true): Promise<void> {
   await mkdir(UI09_SHOTS, { recursive: true })
   await mkdir(UI10_SHOTS, { recursive: true })
   await mkdir(UI11_SHOTS, { recursive: true })
+  await mkdir(UI12_SHOTS, { recursive: true })
 }
 
 it('drives the complete opt-in Agent Team journey in real Web', async () => {
@@ -3443,6 +3445,105 @@ it('resets a supervised Member in place without a successor in real Web', async 
 
   expect(consoleWatch).toEqual({ warnings: [], pageErrors: [] })
 }, 240_000)
+
+/**
+ * The Member's working queue as the Agent row's second line: Host-side queue
+ * assignments and a real Claim land on builder's row as the working Task and
+ * the queued tail — the at-a-glance current + queued answer — and the strip
+ * opens the queue dialog. This is also the end-to-end proof that a Claim
+ * transition (workspace-scope wake) refreshes the strip while the page sits
+ * still.
+ */
+it('shows the Member working queue as the Agent row strip in real Web', async () => {
+  await installLocalBundle(false)
+  scaffold = await launchWebScaffold({ harnessHome: HOME, profile: { packages: [{ dir: STAGED_BUNDLE, enabled: true }] } })
+  browser = await chromium.launch({ headless: true, executablePath: CHROME })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN' })
+  const consoleWatch = watchConsole(page)
+  await page.goto(scaffold.authenticatedUrl)
+  await connectFreshWorkspaceZh(page, scaffold.workspaceCwd, 'team-workspace')
+
+  // --- Roster through the real Client dialogs ------------------------------
+  await page.getByRole('button', { name: '团队' }).click()
+  await page.getByRole('button', { name: '新建频道' }).click()
+  const channelDialog = page.getByRole('dialog', { name: '新建频道' })
+  await channelDialog.getByLabel('名称').fill('engineering')
+  await channelDialog.getByLabel('说明').fill('Queue strip')
+  await channelDialog.getByRole('button', { name: '创建频道' }).click()
+  await page.getByRole('button', { name: '添加 Agent' }).click()
+  const builderDialog = page.getByRole('dialog', { name: '添加 Agent' })
+  await builderDialog.getByLabel('名称').fill('builder')
+  await builderDialog.getByLabel('说明').fill('实现功能')
+  await builderDialog.getByRole('button', { name: '创建 Agent' }).click()
+  await page.getByRole('button', { name: '打开 builder 的会话' }).waitFor({ timeout: 20_000 })
+
+  await page.getByRole('button', { name: '# engineering' }).hover()
+  await page.getByRole('button', { name: 'engineering 的操作' }).click()
+  await page.getByRole('menuitem', { name: '编辑频道' }).click()
+  const joinEditor = page.getByRole('dialog', { name: '编辑频道' })
+  await joinEditor.waitFor()
+  const builderJoinRow = joinEditor.locator('[data-team-member-row]').filter({ hasText: '@builder' })
+  await expect.poll(async () => await builderJoinRow.getByRole('button', { name: '添加' }).isEnabled(), { timeout: 30_000 }).toBe(true)
+  await builderJoinRow.getByRole('button', { name: '添加' }).click()
+  await joinEditor.getByRole('button', { name: '关闭', exact: true }).click()
+
+  // --- Host side: two queued assignments, then a real Claim ----------------
+  const ws = scaffold.ctx.workspaceRegistry.list()[0]!
+  const statuses = () => scaffold.ctx.agentTeam.members({ workspaceId: ws.id }) as readonly {
+    member: { memberId: string; handle: string; sessionId: string }
+  }[]
+  const builderMember = () => statuses().find(entry => entry.member.handle === 'builder')!.member
+  const channelRef = scaffold.ctx.agentTeam.view({ workspaceId: ws.id }).channels.find(channel => channel.name === 'engineering')!.channelRef
+  const liveBuilderAgent = async () => {
+    let live = scaffold.ctx.agents.get(builderMember().sessionId)
+    for (let i = 0; i < 80 && live === undefined; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 250))
+      live = scaffold.ctx.agents.get(builderMember().sessionId)
+    }
+    expect(live).toBeDefined()
+    return live!
+  }
+
+  const task1 = await scaffold.ctx.agentTeam.sendMessage({ asTask: true, requestId: 'ui12-task-1' as never, workspaceId: ws.id, channelRef, body: 'Fix the login regression', recipients: [builderMember().memberId] })
+  if (task1.kind !== 'committed') throw new Error(`expected committed Task #1 start, received ${task1.kind}`)
+  const task2 = await scaffold.ctx.agentTeam.sendMessage({ asTask: true, requestId: 'ui12-task-2' as never, workspaceId: ws.id, channelRef, body: 'Write the handover note', recipients: [builderMember().memberId] })
+  if (task2.kind !== 'committed') throw new Error(`expected committed Task #2 start, received ${task2.kind}`)
+  const queued = await scaffold.ctx.agentTeam.queueAssign({ requestId: 'ui12-queue-1' as never, workspaceId: ws.id, memberId: builderMember().memberId, items: [{ taskRef: task1.task!.taskRef, note: '先做这条' }, { taskRef: task2.task!.taskRef }] })
+  if (queued.kind !== 'committed') throw new Error(`expected committed queue assignment, received ${queued.kind}`)
+
+  // Nothing claimed yet: the next pending entry stands in as the strip's line.
+  const strip = page.getByRole('button', { name: '查看 builder 的任务队列' })
+  await expect.poll(async () => ((await strip.textContent()) ?? '').includes('下一项 #1')).toBe(true)
+  await expect.poll(async () => ((await strip.textContent()) ?? '').includes('排队 2')).toBe(true)
+
+  // The claim turns the first entry into the working Task; the workspace-scope
+  // wake rides the same commit and the strip follows without any navigation.
+  const read1 = await scaffold.ctx.agentTeam.readThreadForAgent(await liveBuilderAgent(), { requestId: 'ui12-read-1' as never, workspaceId: ws.id, taskRef: task1.task!.taskRef })
+  const claim1 = await scaffold.ctx.agentTeam.changeClaimForAgent(await liveBuilderAgent(), { requestId: 'ui12-claim-1' as never, workspaceId: ws.id, taskRef: task1.task!.taskRef, action: 'claim', direction: 'fixes the login regression', baseRevision: read1.thread.revision })
+  if (claim1.kind !== 'committed') throw new Error(`expected committed Task #1 claim, received ${claim1.kind}`)
+  await expect.poll(async () => await strip.getByText('Task #1').count()).toBe(1)
+  await expect.poll(async () => ((await strip.textContent()) ?? '').includes('Fix the login regression')).toBe(true)
+  await expect.poll(async () => await strip.getByText('排队 1').count()).toBe(1)
+  await settleLayout(page)
+  await page.screenshot({ path: join(UI12_SHOTS, 'agent-queue-strip.png'), fullPage: true })
+
+  // The strip is the row's shortcut into the queue dialog, and the dialog is
+  // the queue's narrow-reachable face: the Agents column itself folds away
+  // below the sidebar breakpoint, so the phone-width beat verifies the
+  // click-through destination instead of the row.
+  await strip.click()
+  const queueDialog = page.getByRole('dialog', { name: '任务队列：builder' })
+  await queueDialog.waitFor()
+  await settleLayout(page)
+  await page.screenshot({ path: join(UI12_SHOTS, 'agent-queue-strip-dialog.png'), fullPage: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await settleLayout(page)
+  await page.screenshot({ path: join(UI12_SHOTS, 'agent-queue-strip-dialog-narrow.png'), fullPage: true })
+  await expect.poll(async () => await queueDialog.getByText('Task #1').count()).toBe(1)
+  await queueDialog.getByRole('button', { name: '关闭', exact: true }).last().click()
+
+  expect(consoleWatch).toEqual({ warnings: [], pageErrors: [] })
+}, 180_000)
 
 /** One real 1×1 RGBA PNG: the avatar store validates the payload as an image and
  * the page must decode it, so a placeholder byte string would prove nothing. The

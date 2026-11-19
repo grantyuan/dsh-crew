@@ -28,6 +28,10 @@ Workspace 概览是当前页时它携带 `aria-current='page'`，与原先被选
 
 每一行还有「已暂停任务」：经 `memberInterrupts` 打开该 Member 的 durable pending 打断栈对话框——按新→旧列出条目，附 Host 的可返回判定（lineage 遍历当日无法证明的锚点呈现为未验证，绝不乐观地显示为可返回），每个条目带一个经 `resolveMemberInterrupt` 的「释放」操作。栈对所有 lifecycle 状态可读，因为它是 ledger 读取；`resumed` 关闭始终是 Host 自己的，不在此提供。
 
+Agent 行的第二行是该 Member 的工作队列条：进行中的任务（`Task #N` 与主题，条目已交付时前置「待验收」标记）加上 `排队 N` 的队尾计数——当前没有进行中任务时则以 `下一项 #N {主题}` 顶替——「这个 Agent 正在做什么、接下来做什么」因此直接落在行上，而不是藏在两级菜单里。
+
+整行是一个按钮，打开行菜单里同一个「任务队列」对话框；队列条自身不承载任何队列写操作，空队列不渲染。队列条在面板每次刷新时随 roster 一起读 `memberTasks` 投影，因此与行本身同样新鲜——claim 状态变迁之所以唤醒 workspace 作用域，正是因为队列条把队列 standing 变成了 workspace 作用域的读。
+
 频道编辑器（`编辑频道`）：名称/说明输入框 + 成员增删字段集。保存钮无改动即禁用（dirty 门），提交走 `updateChannel` Remote（幂等 request 同载荷复用），成功后由投影刷新回填行文案——不做乐观行内改名；成员增删仍走既有 join/remove Remote（request 按 方向+成员+频道 键复用）。
 
 Agent 编辑器（`编辑 Agent`）：名称/说明输入框 + 模型选择。模型选择复用公共 `Menu` 原语：触发钮呈 Input 形态（当前值 + 旋转 chevron），选项首行「跟随全局默认」，其后按 provider 分组标题 + 模型行、选中尾勾；目录经宿主级 `llm.models` 取得，不依赖任何活跃会话。提交走 `updateMember` Remote：缺省模型即清除覆盖（回到 Host 默认继承）；改模型对活跃成员原地更新 live model selection，保持 Agent 与 Session 身份不变，后续请求使用新选择；纯展示编辑不重启。

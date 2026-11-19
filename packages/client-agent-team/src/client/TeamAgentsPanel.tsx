@@ -33,6 +33,9 @@ import { TeamAgentImport } from './TeamAgentImport.tsx'
 import createCss from './create.module.css'
 import css from './sidebar.module.css'
 
+/** Stable empty queue-entries list: a Member without a queue never re-renders from a fresh literal. */
+const EMPTY_ENTRIES: readonly AgentTeamQueueEntryItem[] = []
+
 interface TeamAgentsPanelProps {
   readonly workspaceId: WorkspaceId
   readonly loadMembers: TeamSidebarProps['loadMembers']
@@ -71,6 +74,7 @@ interface TeamAgentsPanelProps {
 
 export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, joinChannel, sendMessage, subscribeChanges, addMember, updateMember, loadPromptView, curateMemberPrompt, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, joinWorkspace, leaveWorkspace, loadChannels, loadModels, selectThread, memberSessionId, openMemberSession, onCreatingChange, t }: TeamAgentsPanelProps) {
   const [members, setMembers] = useState<readonly AgentTeamClientMemberStatus[]>([])
+  const [queues, setQueues] = useState<readonly AgentTeamMemberTaskQueue[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string>()
   const [formOpen, setFormOpen] = useState(false)
@@ -96,6 +100,7 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
     const byId = new Map(members.map(status => [status.member.memberId, status]))
     return orderedAgentRefs.map(memberId => byId.get(memberId)).filter(status => status !== undefined)
   }, [orderedAgentRefs, members])
+  const queueEntriesByMember = useMemo(() => new Map(queues.map(queue => [queue.memberId, queue.entries])), [queues])
   const applyMove = (movedRef: typeof agentRefs[number], targetRef: typeof agentRefs[number], marker: 'before' | 'after'): void => {
     void moveSidebarItem(workspaceId, 'agents', orderedAgentRefs, movedRef, targetRef, marker)
   }
@@ -157,20 +162,32 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
   const loadedRef = useRef(false)
   const refresh = useCallback(async () => {
     if (!loadedRef.current) setLoading(true)
-    const result = await loadMembers({ workspaceId })
-    if (result.ok) {
-      // Archived Members are hidden from every surface; the row disappears
-      // the moment the workspace-scope wake delivers the archived state.
-      const next = result.value.filter(status => status.member.state !== 'inactive' && status.member.state !== 'archived')
-      setMembers(next)
-      followRollover(next)
-      setError(undefined)
-      loadedRef.current = true
+    // The queue strip rides the same refresh as the roster: one wake refreshes
+    // both, so the working Task and the queued tail never outlive the row.
+    // Each read settles on its own — a rejected queue read hides the strip
+    // without failing the roster, whose dialog stays the surface that
+    // reports queue-read failures.
+    const [membersSettled, tasksSettled] = await Promise.allSettled([loadMembers({ workspaceId }), loadMemberTasks({ workspaceId })])
+    if (membersSettled.status === 'fulfilled') {
+      const result = membersSettled.value
+      if (result.ok) {
+        // Archived Members are hidden from every surface; the row disappears
+        // the moment the workspace-scope wake delivers the archived state.
+        const next = result.value.filter(status => status.member.state !== 'inactive' && status.member.state !== 'archived')
+        setMembers(next)
+        followRollover(next)
+        setError(undefined)
+        loadedRef.current = true
+      } else {
+        setError(result.error.message)
+      }
     } else {
-      setError(result.error.message)
+      setError(membersSettled.reason instanceof Error ? membersSettled.reason.message : String(membersSettled.reason))
     }
+    if (tasksSettled.status === 'fulfilled' && tasksSettled.value.ok) setQueues(tasksSettled.value.value.queues)
+    else setQueues([])
     setLoading(false)
-  }, [loadMembers, workspaceId, followRollover])
+  }, [loadMembers, loadMemberTasks, workspaceId, followRollover])
 
   useEffect(() => { void refresh() }, [refresh])
   // Warm the Host model catalog while the roster loads, so the create and
@@ -344,7 +361,7 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
         <div className={css.agentList}>
           {orderedMembers.map(status => (
             <SortableRow key={status.member.memberId} drag={drag} orderKey={status.member.memberId}>
-              <AgentRow workspaceId={workspaceId} leaveWorkspace={leaveWorkspace} status={status} {...(memberSessionId === undefined ? {} : { current: status.member.sessionId === memberSessionId })} updateMember={updateMember} loadPromptView={loadPromptView} curateMemberPrompt={curateMemberPrompt} recoverMember={recoverMember} clearMemberContext={clearMemberContext} compactMemberContext={compactMemberContext} loadMemberInterrupts={loadMemberInterrupts} releaseMemberInterrupt={releaseMemberInterrupt} selectSessionHistory={selectSessionHistory} diagnoseMember={diagnoseMember} archiveMember={archiveMember} loadChannels={loadChannels} loadModels={loadModels} openMemberSession={openMemberSession} members={members} loadMemberTasks={loadMemberTasks} loadTasks={loadTasks} queueAssign={queueAssign} queueAmend={queueAmend} queueReassign={queueReassign} joinChannel={joinChannel} sendMessage={sendMessage} selectThread={selectThread} onUpdated={refresh} t={t} />
+              <AgentRow workspaceId={workspaceId} leaveWorkspace={leaveWorkspace} status={status} queueEntries={queueEntriesByMember.get(status.member.memberId) ?? EMPTY_ENTRIES} {...(memberSessionId === undefined ? {} : { current: status.member.sessionId === memberSessionId })} updateMember={updateMember} loadPromptView={loadPromptView} curateMemberPrompt={curateMemberPrompt} recoverMember={recoverMember} clearMemberContext={clearMemberContext} compactMemberContext={compactMemberContext} loadMemberInterrupts={loadMemberInterrupts} releaseMemberInterrupt={releaseMemberInterrupt} selectSessionHistory={selectSessionHistory} diagnoseMember={diagnoseMember} archiveMember={archiveMember} loadChannels={loadChannels} loadModels={loadModels} openMemberSession={openMemberSession} members={members} loadMemberTasks={loadMemberTasks} loadTasks={loadTasks} queueAssign={queueAssign} queueAmend={queueAmend} queueReassign={queueReassign} joinChannel={joinChannel} sendMessage={sendMessage} selectThread={selectThread} onUpdated={refresh} t={t} />
             </SortableRow>
           ))}
         </div>
@@ -362,14 +379,16 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
 /**
  * One sidebar Agent row: the select button opens the Member's own Session
  * conversation page, the avatar carries identity plus the presence badge, and
- * the row menu opens the editor. The row menu's Task-queue entry opens the
- * Member's working queue — current Claims and unclaimed Channel work, each
- * row opening its Thread, each row asking the Team leader to reassign it.
+ * the row menu opens the editor. The row's second line is the Member's
+ * working-queue strip — the Task under way and the queued tail — whose click
+ * opens the Task-queue dialog, the one surface that manages the queue.
  */
-function AgentRow({ workspaceId, leaveWorkspace, status, current, updateMember, loadPromptView, curateMemberPrompt, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, loadChannels, loadModels, openMemberSession, members, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, joinChannel, sendMessage, selectThread, onUpdated, t }: {
+function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, updateMember, loadPromptView, curateMemberPrompt, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, loadChannels, loadModels, openMemberSession, members, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, joinChannel, sendMessage, selectThread, onUpdated, t }: {
   readonly workspaceId: WorkspaceId
   readonly leaveWorkspace: TeamSidebarProps['leaveWorkspace']
   readonly status: AgentTeamClientMemberStatus
+  /** This Member's queue projection entries, in execution order. */
+  readonly queueEntries: readonly AgentTeamQueueEntryItem[]
   /** This Member's Session is the one embedded in the conversation seat. */
   readonly current?: boolean
   readonly updateMember: TeamSidebarProps['updateMember']
@@ -580,6 +599,7 @@ function AgentRow({ workspaceId, leaveWorkspace, status, current, updateMember, 
             onOpenChange={setMenuOpen}
           />
         </span>
+        <AgentQueueStrip status={status} entries={queueEntries} onOpen={() => { setTasksOpen(true) }} t={t} />
       </div>
       {!archiving && !resetting && !compacting && rowAlert !== undefined && <div className={css.rowAlert} role="alert">{rowAlert}</div>}
       {resetting && (
@@ -673,6 +693,38 @@ function AgentRow({ workspaceId, leaveWorkspace, status, current, updateMember, 
         />
       )}
     </>
+  )
+}
+
+/**
+ * The Member's working queue, as the Agent row's second line: the Task under
+ * way (or handed off and awaiting acceptance) leads, and the queued tail
+ * follows as a count — the at-a-glance answer to "what is this Agent working
+ * on, and what comes next". The whole line opens the Member's queue dialog,
+ * the one surface that manages the queue, so the strip carries no writes of
+ * its own. An empty queue renders nothing and leaves the row untouched.
+ */
+function AgentQueueStrip({ status, entries, onOpen, t }: {
+  readonly status: AgentTeamClientMemberStatus
+  readonly entries: readonly AgentTeamQueueEntryItem[]
+  readonly onOpen: () => void
+  readonly t: TeamSidebarProps['t']
+}) {
+  const current = entries.find(entry => entry.standing === 'working') ?? entries.find(entry => entry.standing === 'awaiting')
+  const pending = entries.filter(entry => entry.standing === 'pending')
+  if (current === undefined && pending.length === 0) return null
+  return (
+    <button type="button" className={css.agentQueueStrip} aria-label={t('agentQueueStripOpen', { name: status.member.handle.replace(/^@/, '') })} onClick={onOpen}>
+      {current === undefined
+        ? <span className={css.agentQueueStripNext} title={pending[0]?.task.subject}>{t('agentQueueStripNext', { number: pending[0]!.task.taskNumber, subject: pending[0]!.task.subject })}</span>
+        : <>
+          <TeamStateDot state={taskStatusDot(current.task.status)} />
+          {current.standing === 'awaiting' && <span className={css.agentQueueStripFlag}>{t('agentQueueStripAwaiting')}</span>}
+          <strong className={css.agentQueueStripRef}>{t('taskLabel', { number: current.task.taskNumber })}</strong>
+          <span className={css.agentQueueStripSubject} title={current.task.subject}>{current.task.subject}</span>
+        </>}
+      {pending.length > 0 && <span className={css.agentQueueStripTail}>{t('agentQueueStripQueued', { count: pending.length })}</span>}
+    </button>
   )
 }
 

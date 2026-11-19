@@ -45,7 +45,70 @@ async function openQueueDialog(b: Awaited<ReturnType<typeof runtimeWithTeam>>): 
   return b.view.findByRole('dialog', { name: '任务队列：builder' })
 }
 
+/** The Agent row's queue strip: the at-a-glance current + queued line. */
+function queueStrip(b: Awaited<ReturnType<typeof runtimeWithTeam>>): Promise<HTMLElement> {
+  return b.view.findByRole('button', { name: '查看 builder 的任务队列' })
+}
+
 describe('Member task queue', () => {
+  it('shows the working Task and the queued tail on the Agent row; the strip opens the queue dialog', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedMemberTasks([{ queue: {
+      memberId: 'member:builder',
+      entries: [
+        queueEntry('entry:9', queueRow('task:9', 9, '拆分出的第一步', { status: 'in_progress', claimOwners: [{ memberId: 'member:builder', name: 'builder' }] }), 'working'),
+        queueEntry('entry:7', queueRow('task:7', 7, '叠放校验'), 'pending'),
+        queueEntry('entry:8', queueRow('task:8', 8, '回归测试'), 'pending'),
+      ],
+    } }])
+    const strip = await queueStrip(b)
+    // The working entry leads with its number and subject; the pending tail
+    // trails as a count.
+    expect(within(strip).getByText('Task #9')).toBeTruthy()
+    expect(within(strip).getByText('拆分出的第一步')).toBeTruthy()
+    expect(within(strip).getByText('排队 2')).toBeTruthy()
+    expect(within(strip).queryByText('待验收')).toBeNull()
+    // The strip is the row's shortcut into the queue dialog.
+    fireEvent.click(strip)
+    await b.view.findByRole('dialog', { name: '任务队列：builder' })
+    await b.runtime.dispose()
+  })
+
+  it('flags a handed-off Task as awaiting acceptance and names the next pending entry when nothing is under way', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedMemberTasks([{ queue: {
+      memberId: 'member:builder',
+      entries: [
+        queueEntry('entry:9', queueRow('task:9', 9, '拆分出的第一步', { status: 'in_review', claimOwners: [{ memberId: 'member:builder', name: 'builder' }] }), 'awaiting'),
+        queueEntry('entry:7', queueRow('task:7', 7, '叠放校验'), 'pending'),
+      ],
+    } }])
+    const strip = await queueStrip(b)
+    expect(within(strip).getByText('待验收')).toBeTruthy()
+    expect(within(strip).getByText('Task #9')).toBeTruthy()
+    expect(within(strip).getByText('排队 1')).toBeTruthy()
+    await b.runtime.dispose()
+
+    // Nothing under way at all: the next pending entry stands in as the line.
+    const idle = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    idle.seedMemberTasks([{ queue: {
+      memberId: 'member:builder',
+      entries: [queueEntry('entry:7', queueRow('task:7', 7, '叠放校验'), 'pending')],
+    } }])
+    const pendingOnly = await queueStrip(idle)
+    expect(within(pendingOnly).getByText('下一项 #7 叠放校验')).toBeTruthy()
+    expect(within(pendingOnly).getByText('排队 1')).toBeTruthy()
+    await idle.runtime.dispose()
+  })
+
+  it('leaves the Agent row without a strip when the queue is empty', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedMemberTasks([{ queue: { memberId: 'member:builder', entries: [] } }])
+    await b.view.findByText('builder')
+    expect(b.view.queryByRole('button', { name: '查看 builder 的任务队列' })).toBeNull()
+    await b.runtime.dispose()
+  })
+
   it('lists the private queue in order with standings, notes, and assignment provenance; a row click follows the Task', async () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
     b.seedMemberTasks([{ queue: {
@@ -173,9 +236,12 @@ describe('Member task queue', () => {
     expect(within(dialog).getByText('队列为空——负责人或你可以在看板上安排任务。')).toBeTruthy()
     await b.runtime.dispose()
 
+    // The row's queue strip degrades silently when the projection read fails;
+    // the queue dialog stays the surface that reports the failure.
     const failing = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', initialChannels: true })
-    failing.memberTasks.mockRejectedValueOnce(new Error('gateway gone'))
+    failing.memberTasks.mockRejectedValue(new Error('gateway gone'))
     await failing.view.findByText('builder')
+    expect(failing.view.queryByRole('button', { name: '查看 builder 的任务队列' })).toBeNull()
     fireEvent.click(failing.view.getByRole('button', { name: 'builder 的操作' }))
     fireEvent.click(await within(document.body).findByRole('menuitem', { name: '任务队列' }))
     const failed = await failing.view.findByRole('dialog', { name: '任务队列：builder' })

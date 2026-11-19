@@ -4217,7 +4217,16 @@ export class AgentTeamLedger {
       case 'team/claim-done':
       case 'team/claim-released':
       case 'team/task-changed':
-        return [{ kind: 'channel', channelRef: operation.data.task.channelRef }, { kind: 'thread', threadRef: operation.data.thread.threadRef }]
+        // Claim transitions and Task edits also move the Workspace-scoped
+        // queue projection: an entry's standing derives from the Task's own
+        // Claims, and a resolution change retires its queue entries. The
+        // Members panel's always-visible queue strip reads that projection,
+        // so it must wake with the Channel and Thread scopes.
+        return [
+          { kind: 'workspace', workspaceId: operation.data.workspaceId },
+          { kind: 'channel', channelRef: operation.data.task.channelRef },
+          { kind: 'thread', threadRef: operation.data.thread.threadRef },
+        ]
       case 'team/queue-assigned':
       case 'team/queue-amended':
       case 'team/queue-reassigned':

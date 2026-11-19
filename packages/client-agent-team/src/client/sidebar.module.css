@@ -475,6 +475,9 @@
   border-radius: var(--dsw-radius-md, 12px);
   color: var(--dsw-alias-label-primary);
   display: flex;
+  /* The queue strip wraps to the row's second line; without it the two
+     first-line items still fit one line and the wrap is a no-op. */
+  flex-wrap: wrap;
   min-height: 38px;
   position: relative;
 }
@@ -620,6 +623,51 @@
   flex: 1;
   font-size: 12px;
   line-height: 16px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The Agent row's queue strip: the working Task and the queued tail as the
+   row's second line. The 40px left padding seats the text under the identity
+   copy (avatar 24 + row padding 8 + grid gap 8); the whole line is one button
+   that opens the queue dialog, so it carries the row's leaf-button focus. */
+.agentQueueStrip {
+  align-items: baseline;
+  background: transparent;
+  border: 0;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  display: flex;
+  flex-basis: 100%;
+  font-size: 11px;
+  gap: 6px;
+  line-height: 15px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 1px 8px 4px 40px;
+  text-align: left;
+}
+.agentQueueStrip:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+.agentQueueStrip strong {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 15px;
+}
+.agentQueueStripFlag,
+.agentQueueStripTail {
+  color: var(--dsw-alias-label-tertiary);
+  flex: none;
+}
+.agentQueueStripSubject,
+.agentQueueStripNext {
+  color: var(--dsw-alias-label-secondary);
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

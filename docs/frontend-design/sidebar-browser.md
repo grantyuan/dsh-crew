@@ -30,6 +30,10 @@ Every row additionally carries 历史会话: it takes over the conversation seat
 
 Every row also carries 已暂停任务: a dialog over the Member's durable pending-interrupt stack through `memberInterrupts` — newest-first entries with the Host's restorable verdict (an anchor the lineage walk cannot prove today reads as unverified, never as optimistically returnable) and a 释放 control per entry through `resolveMemberInterrupt`. The stack reads for every lifecycle state because it is a ledger read; `resumed` closes stay the Host's own and are never offered here.
 
+The Agent row's second line is the Member's working-queue strip: the Task under way (its `Task #N` and subject, led by a 待验收 flag when the entry handed off) and the queued tail as a `排队 N` count — or, with nothing under way, `下一项 #N {subject}` in its place — so the answer to "what is this Agent working on, and what comes next" sits on the row instead of one menu deep.
+
+The whole line is one button that opens the same 任务队列 dialog the row menu offers; it carries no queue writes of its own, and an empty queue renders nothing. The strip reads the `memberTasks` projection alongside the roster on every panel refresh, so it is as live as the row itself — Claim transitions wake the workspace scope precisely because the strip makes queue standings a workspace-scope read.
+
 The narrow rail's five icon buttons read top-down Inbox (`IconQueueOutlineRegular` at 16px) → Tasks (`IconChecklistOutlineRegular`) → Message center (`IconBrowseOutlineRegular`) → Channels (`IconListPenOutline16`) → Agents (`IconAgentPresetOutline16`); no two faces share a glyph, and none reuse the checklist (Task) or member icons.
 
 The Inbox icon is a destination: clicking it opens the Inbox page and expands the sidebar; the Tasks icon opens the Tasks page; the Message center icon opens the Message center (see [Message center](message-center.md)); the Channels/Agents icons expand the sidebar and focus their section header.
