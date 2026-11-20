@@ -461,6 +461,20 @@ export interface AgentTeamDecideMemberFreeResult {
   readonly decision: 'granted' | 'denied'
 }
 
+/**
+ * Human intent to decide one Member's pending free request through the Web
+ * Client's row menu (`memberFreeDecide`). The decision rides the ledger's
+ * granted/denied vocabulary directly — the Human names the outcome, unlike
+ * the Leader tool whose agree/deny wording the Host translates — and the
+ * human actor is injected Host-side, never sent by the Client.
+ */
+export interface AgentTeamMemberFreeDecideRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly workspaceId: WorkspaceId
+  readonly memberId: AgentTeamMemberId
+  readonly decision: 'granted' | 'denied'
+}
+
 /** Human intent to archive one Agent Member: hidden everywhere, data kept. */
 export interface AgentTeamArchiveMemberRequest {
   readonly requestId: AgentTeamRequestId

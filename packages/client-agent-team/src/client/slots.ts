@@ -33,6 +33,8 @@ import type {
   AgentTeamPutAttachmentResult,
   AgentTeamMemberInterrupts,
   AgentTeamMemberInterruptsRequest,
+  AgentTeamMemberFreeDecideRequest,
+  AgentTeamDecideMemberFreeResult,
   AgentTeamMemberResult,
   AgentTeamMemberPromptView,
   AgentTeamMemberPromptViewRequest,
@@ -149,6 +151,12 @@ export type TeamSidebarProps = PropsRuntime<'sidebar.workspaces'>
     queueAssign: (request: AgentTeamQueueAssignRequest) => Promise<RemoteResult<AgentTeamQueueResult>>
     queueAmend: (request: AgentTeamQueueAmendRequest) => Promise<RemoteResult<AgentTeamQueueResult>>
     queueReassign: (request: AgentTeamQueueReassignRequest) => Promise<RemoteResult<AgentTeamQueueReassignResult>>
+    /**
+     * Human decision on one Member's pending free request behind the Agents
+     * panel's row menu; the human actor is injected Host-side and the row
+     * refreshes from the commit wake, never from the click.
+     */
+    memberFreeDecide: (request: AgentTeamMemberFreeDecideRequest) => Promise<RemoteResult<AgentTeamDecideMemberFreeResult>>
     /**
      * Human-sent Message into one Channel — the Agents panel's consultation
      * lane (rare; queue writes go through the queue remotes above).

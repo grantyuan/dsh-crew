@@ -44,6 +44,7 @@ import type {
   AgentTeamQueueAssignRequest,
   AgentTeamQueueAmendRequest,
   AgentTeamQueueReassignRequest,
+  AgentTeamMemberFreeDecideRequest,
   AgentTeamUpdateChannelRequest,
   AgentTeamUpdateMemberRequest,
   AgentTeamViewRequest,
@@ -338,6 +339,9 @@ function applyUi(ctx: ClientContext): void {
     queueAssign: (request: AgentTeamQueueAssignRequest) => ctx.remote.agentTeam.queueAssign(request),
     queueAmend: (request: AgentTeamQueueAmendRequest) => ctx.remote.agentTeam.queueAmend(request),
     queueReassign: (request: AgentTeamQueueReassignRequest) => ctx.remote.agentTeam.queueReassign(request),
+    // The Agents panel's row menu: the Human's free-approval decision. The
+    // human actor is injected Host-side — the Client posts only the decision.
+    memberFreeDecide: (request: AgentTeamMemberFreeDecideRequest) => ctx.remote.agentTeam.memberFreeDecide(request),
     // The Agents panel's reassignment consultation: one Human Message naming
     // the Task and the requested taker, delivered to the Team leader's Channel.
     sendMessage: (request: AgentTeamSendMessageRequest) => ctx.remote.agentTeam.sendMessage(request),

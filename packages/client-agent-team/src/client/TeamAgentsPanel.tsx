@@ -15,7 +15,7 @@ import type {
   AgentTeamView,
 } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconArchiveOutlineRegular, IconClockOutlineRegular, IconEditOutlineRegular, IconGaugeOutlineRegular, IconInspectOutlineRegular, IconNewChatOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, Input, Menu, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCheckCircleOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconCloseCircleFillRegular, IconArchiveOutlineRegular, IconClockOutlineRegular, IconEditOutlineRegular, IconGaugeOutlineRegular, IconInspectOutlineRegular, IconNewChatOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, Input, Menu, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatAbsoluteTime, formatInboxTime, taskStatusDot } from './team-formatters.ts'
 import type { TeamSidebarProps } from './slots.ts'
@@ -44,6 +44,8 @@ interface TeamAgentsPanelProps {
   readonly queueAssign: TeamSidebarProps['queueAssign']
   readonly queueAmend: TeamSidebarProps['queueAmend']
   readonly queueReassign: TeamSidebarProps['queueReassign']
+  /** Human free-approval decision behind the Agent row menu. */
+  readonly memberFreeDecide: TeamSidebarProps['memberFreeDecide']
   /** Human Channel-membership grant behind the queue dialog's join-and-reassign fallback. */
   readonly joinChannel: TeamSidebarProps['joinChannel']
   readonly subscribeChanges: TeamSidebarProps['subscribeChanges']
@@ -72,7 +74,7 @@ interface TeamAgentsPanelProps {
   readonly t: TeamSidebarProps['t']
 }
 
-export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, joinChannel, sendMessage, subscribeChanges, addMember, updateMember, loadPromptView, curateMemberPrompt, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, joinWorkspace, leaveWorkspace, loadChannels, loadModels, selectThread, memberSessionId, openMemberSession, onCreatingChange, t }: TeamAgentsPanelProps) {
+export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, joinChannel, sendMessage, subscribeChanges, addMember, updateMember, loadPromptView, curateMemberPrompt, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, joinWorkspace, leaveWorkspace, loadChannels, loadModels, selectThread, memberSessionId, openMemberSession, onCreatingChange, t }: TeamAgentsPanelProps) {
   const [members, setMembers] = useState<readonly AgentTeamClientMemberStatus[]>([])
   const [queues, setQueues] = useState<readonly AgentTeamMemberTaskQueue[]>([])
   const [loading, setLoading] = useState(true)
@@ -361,7 +363,7 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
         <div className={css.agentList}>
           {orderedMembers.map(status => (
             <SortableRow key={status.member.memberId} drag={drag} orderKey={status.member.memberId}>
-              <AgentRow workspaceId={workspaceId} leaveWorkspace={leaveWorkspace} status={status} queueEntries={queueEntriesByMember.get(status.member.memberId) ?? EMPTY_ENTRIES} {...(memberSessionId === undefined ? {} : { current: status.member.sessionId === memberSessionId })} updateMember={updateMember} loadPromptView={loadPromptView} curateMemberPrompt={curateMemberPrompt} recoverMember={recoverMember} clearMemberContext={clearMemberContext} compactMemberContext={compactMemberContext} loadMemberInterrupts={loadMemberInterrupts} releaseMemberInterrupt={releaseMemberInterrupt} selectSessionHistory={selectSessionHistory} diagnoseMember={diagnoseMember} archiveMember={archiveMember} loadChannels={loadChannels} loadModels={loadModels} openMemberSession={openMemberSession} members={members} loadMemberTasks={loadMemberTasks} loadTasks={loadTasks} queueAssign={queueAssign} queueAmend={queueAmend} queueReassign={queueReassign} joinChannel={joinChannel} sendMessage={sendMessage} selectThread={selectThread} onUpdated={refresh} t={t} />
+              <AgentRow workspaceId={workspaceId} leaveWorkspace={leaveWorkspace} status={status} queueEntries={queueEntriesByMember.get(status.member.memberId) ?? EMPTY_ENTRIES} {...(memberSessionId === undefined ? {} : { current: status.member.sessionId === memberSessionId })} updateMember={updateMember} loadPromptView={loadPromptView} curateMemberPrompt={curateMemberPrompt} recoverMember={recoverMember} clearMemberContext={clearMemberContext} compactMemberContext={compactMemberContext} loadMemberInterrupts={loadMemberInterrupts} releaseMemberInterrupt={releaseMemberInterrupt} selectSessionHistory={selectSessionHistory} diagnoseMember={diagnoseMember} archiveMember={archiveMember} loadChannels={loadChannels} loadModels={loadModels} openMemberSession={openMemberSession} members={members} loadMemberTasks={loadMemberTasks} loadTasks={loadTasks} queueAssign={queueAssign} queueAmend={queueAmend} queueReassign={queueReassign} memberFreeDecide={memberFreeDecide} joinChannel={joinChannel} sendMessage={sendMessage} selectThread={selectThread} onUpdated={refresh} t={t} />
             </SortableRow>
           ))}
         </div>
@@ -383,7 +385,7 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
  * working-queue strip — the Task under way and the queued tail — whose click
  * opens the Task-queue dialog, the one surface that manages the queue.
  */
-function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, updateMember, loadPromptView, curateMemberPrompt, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, loadChannels, loadModels, openMemberSession, members, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, joinChannel, sendMessage, selectThread, onUpdated, t }: {
+function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, updateMember, loadPromptView, curateMemberPrompt, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, loadChannels, loadModels, openMemberSession, members, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, joinChannel, sendMessage, selectThread, onUpdated, t }: {
   readonly workspaceId: WorkspaceId
   readonly leaveWorkspace: TeamSidebarProps['leaveWorkspace']
   readonly status: AgentTeamClientMemberStatus
@@ -414,6 +416,8 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
   readonly queueAssign: TeamSidebarProps['queueAssign']
   readonly queueAmend: TeamSidebarProps['queueAmend']
   readonly queueReassign: TeamSidebarProps['queueReassign']
+  /** Human free-approval decision behind this row's menu while a request pends. */
+  readonly memberFreeDecide: TeamSidebarProps['memberFreeDecide']
   /** Human Channel-membership grant behind the reassign dialog's join-and-reassign fallback. */
   readonly joinChannel: TeamSidebarProps['joinChannel']
   readonly selectThread: TeamSidebarProps['selectThread']
@@ -546,6 +550,53 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
       setDiagnosePending(false)
     }
   }
+  // The Human's free-approval decision. Each menu entry posts the decide
+  // remote under its own stable requestId — a failed click replays the same
+  // ledger operation instead of double-writing, and the ids live only while
+  // this request pends — and the click itself moves nothing: the committed
+  // answer lands as the row's feedback line, while the marker and the
+  // work-status chip wait for the workspace wake to deliver the refreshed
+  // projection, exactly like every other Member-scoped commit here. A
+  // committed acknowledgement stays until the next attempt (the panel's
+  // usual feedback lifetime); a failure notice belongs to its pending cycle
+  // and yields the moment the wake decides the request one way or another.
+  const freeRequestPending = status.member.freeRequest !== undefined
+  const freeDecisionRequestIds = useRef<Partial<Record<'granted' | 'denied', AgentTeamRequestId>>>({})
+  const [freeDecisionNotice, setFreeDecisionNotice] = useState<{ kind: 'committed' | 'failed'; text: string }>()
+  useEffect(() => {
+    // The idempotency ids belong to one pending cycle: the wake clearing the
+    // mark ends the cycle, and the next request mints fresh ids.
+    if (!freeRequestPending) {
+      freeDecisionRequestIds.current = {}
+      setFreeDecisionNotice(current => current?.kind === 'failed' ? undefined : current)
+    }
+  }, [freeRequestPending])
+  const decideFree = async (decision: 'granted' | 'denied'): Promise<void> => {
+    setFreeDecisionNotice(undefined)
+    let requestId = freeDecisionRequestIds.current[decision]
+    if (requestId === undefined) {
+      requestId = mintRequestId()
+      freeDecisionRequestIds.current[decision] = requestId
+    }
+    try {
+      const result = await memberFreeDecide({
+        requestId,
+        workspaceId: status.member.workspaceId,
+        memberId: status.member.memberId,
+        decision,
+      })
+      if (!result.ok) {
+        setFreeDecisionNotice({ kind: 'failed', text: t('freeDecisionFailed', { message: result.error.message }) })
+        return
+      }
+      // Both committed and resolved are durable ledger answers — resolved
+      // replays this same request's recorded decision — so the feedback names
+      // the Host's decision, never the requested one.
+      setFreeDecisionNotice({ kind: 'committed', text: t(result.value.decision === 'granted' ? 'freeDecisionApprovedCommitted' : 'freeDecisionDeniedCommitted', { name: status.member.handle.replace(/^@/, '') }) })
+    } catch (cause) {
+      setFreeDecisionNotice({ kind: 'failed', text: t('freeDecisionFailed', { message: cause instanceof Error ? cause.message : String(cause) }) })
+    }
+  }
   return (
     <>
       <div className={css.agentRow} data-agent-row data-menu-open={menuOpen || undefined}>
@@ -556,6 +607,15 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
           <TeamRowMenu
             label={t('actionsAgent', { name: status.member.handle })}
             items={[
+              // The pending free request is the row's one blocking decision:
+              // while it pends the approval pair leads the menu, and without
+              // a pending request none of it renders — the Human row and
+              // settled members never see these entries.
+              ...(freeRequestPending ? [
+                { id: 'approveFree', label: t('approveAgentFree'), icon: <IconCheckCircleOutlineRegular /> },
+                { id: 'denyFree', label: t('denyAgentFree'), icon: <IconCloseCircleFillRegular /> },
+                { type: 'separator', id: 'freeDecisionSep' } as MenuEntry,
+              ] : []),
               { id: 'edit', label: t('editAgent'), icon: <IconEditOutlineRegular /> },
               ...(status.presence === 'error' ? [
                 { id: 'resume', label: t('resumeAgent'), icon: <IconPlayOutlineRegular /> },
@@ -594,12 +654,15 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
                 setCompacting(true)
               }
               else if (id === 'diagnose') void diagnose()
+              else if (id === 'approveFree') void decideFree('granted')
+              else if (id === 'denyFree') void decideFree('denied')
               else void recover()
             }}
             onOpenChange={setMenuOpen}
           />
         </span>
         <AgentQueueStrip status={status} entries={queueEntries} onOpen={() => { setTasksOpen(true) }} t={t} />
+        {freeDecisionNotice !== undefined && <div className={`${css.rowAlert} ${css.freeDecisionNotice}`} role="alert">{freeDecisionNotice.text}</div>}
       </div>
       {!archiving && !resetting && !compacting && rowAlert !== undefined && <div className={css.rowAlert} role="alert">{rowAlert}</div>}
       {resetting && (

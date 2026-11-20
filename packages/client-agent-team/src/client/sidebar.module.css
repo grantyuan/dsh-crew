@@ -700,6 +700,13 @@
   padding: 2px 8px 6px;
 }
 
+/* The free-decision feedback renders inside the Agent row (the pending
+   marker and its outcome stay one read), so it wraps to the row's own line
+   the way the queue strip does instead of squeezing the identity line. */
+.freeDecisionNotice {
+  flex-basis: 100%;
+}
+
 /* A Panel's own failure line, on the rail's 11px alert scale. The 12px inset
    lands the text on the row labels (list padding 4px + row padding 8px), so a
    failed load reads as part of the list instead of loose rail text. A missing

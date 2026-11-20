@@ -36,10 +36,24 @@ export function TeamMemberIdentity({ status, name, className, t }: {
       <span className={css.handle}>
         <strong>{name ?? `@${status.member.handle.replace(/^@/, '')}`}{status.member.leader === true && <small className={css.leader}>{t('leaderBadge')}</small>}</strong>
         <WorkStatusChip member={status.member} presence={status.presence} t={t} />
+        {status.member.freeRequest !== undefined && <FreeRequestMarker name={status.member.handle.replace(/^@/, '')} t={t} />}
       </span>
       <small>{status.member.description}</small>
     </span>
   </>
+}
+
+/**
+ * The pending free request, as the handle line's trailing marker beside the
+ * work-status chip. The pending mark is the Host's durable fact — the row
+ * reads it off the projection, never from a local write — so the marker
+ * appears and clears only when the workspace wake refreshes the roster.
+ */
+function FreeRequestMarker({ name, t }: {
+  readonly name: string
+  readonly t: TeamSidebarProps['t']
+}) {
+  return <small className={css.freeRequest} title={t('freeRequestPending')} aria-label={t('freeRequestPendingAria', { name })}>{t('freeRequestPending')}</small>
 }
 
 /**

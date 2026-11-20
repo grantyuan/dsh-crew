@@ -421,4 +421,65 @@ describe('Agent Team free approval facade', () => {
     expect(refused.content.map(block => block.type === 'text' ? block.text : '').join('\n'))
       .toContain("only the Human or the designated Team leader can decide a Member's free request")
   })
+
+  it('the Human remote decides without a designated leader: human actor injected, the notice rides the Member Channel', async () => {
+    // No designated Leader exists here: the member-actor branch would refuse,
+    // so only the injected human authority can carry this decision.
+    const workspaceId = WorkspaceId('workspace:t10')
+    shared.workspaces.set(workspaceId, { id: workspaceId, path: shared.project, attachSession: async () => {} })
+    const channel = await shared.ctx.agentTeam.createChannel({ requestId: requestId('channel-t10'), workspaceId,
+      name: 'work-t10', description: '', memberIds: [] })
+    const asker = await addMember(workspaceId, channel.channel.channelRef, 't10-asker')
+    await shared.ctx.agentTeam.setMemberStatusForAgent(liveAgent(asker), {
+      requestId: requestId('t10-free'), workspaceId, memberId: asker.memberId, status: 'free',
+    })
+
+    const decided = await shared.ctx.agentTeam.memberFreeDecide({
+      requestId: requestId('t10-grant'), workspaceId, memberId: asker.memberId, decision: 'granted',
+    })
+    expect(decided.kind).toBe('committed')
+    expect(decided.decision).toBe('granted')
+    expect(decided.member.workStatus).toBe('free')
+    expect(decided.member.freeRequest).toBeUndefined()
+
+    const decisions = operationsOfKind('team/member-free-decided').filter(operation => operationMemberId(operation) === asker.memberId)
+    expect(decisions).toHaveLength(1)
+    // The Client sent no actor: the Remote injected the Human's authority.
+    expect(decisions[0]).toMatchObject({
+      actor: { kind: 'human' },
+      data: { memberId: asker.memberId, workspaceId, decision: 'granted', previous: 'waiting' },
+    })
+    const notice = await waitForNotice(() => decisionNoticeOperations('t10-asker', 'granted'))
+    expect(notice.actor).toMatchObject({ kind: 'human' })
+    expect(notice.workspaceId).toBe(workspaceId)
+    expect(notice.mentions).toContain(asker.memberId)
+    expect(replayedLedger().getMember(asker.memberId)?.workStatus).toBe('free')
+  })
+
+  it('the browser-safe roster projection carries the pending request, and a Human denial clears it', async () => {
+    const { workspaceId, asker } = await freeApprovalFixture('t11')
+    await shared.ctx.agentTeam.setMemberStatusForAgent(liveAgent(asker), {
+      requestId: requestId('t11-free'), workspaceId, memberId: asker.memberId, status: 'free',
+    })
+    // The pending mark rides the member entity, so the browser-safe Omit
+    // projection passes it through untouched: the row's marker reads this.
+    const pending = shared.ctx.agentTeam.membersForClient({ workspaceId })
+      .find(status => status.member.memberId === asker.memberId)
+    expect(pending?.member.workStatus).toBe('waiting')
+    expect(pending?.member.freeRequest).toEqual({ requestedAt: expect.any(String) })
+    expect(pending?.member).not.toHaveProperty('privateMemoryPath')
+
+    const denied = await shared.ctx.agentTeam.memberFreeDecide({
+      requestId: requestId('t11-deny'), workspaceId, memberId: asker.memberId, decision: 'denied',
+    })
+    expect(denied.decision).toBe('denied')
+    expect(denied.member.workStatus).toBe('idle')
+    const cleared = shared.ctx.agentTeam.membersForClient({ workspaceId })
+      .find(status => status.member.memberId === asker.memberId)
+    expect(cleared?.member.freeRequest).toBeUndefined()
+    expect(cleared?.member.workStatus).toBe('idle')
+    const notice = await waitForNotice(() => decisionNoticeOperations('t11-asker', 'denied'))
+    expect(notice.actor).toMatchObject({ kind: 'human' })
+    expect(notice.mentions).toContain(asker.memberId)
+  })
 })

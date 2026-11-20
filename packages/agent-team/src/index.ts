@@ -213,6 +213,7 @@ import type {
   AgentTeamSetMemberStatusRequest,
   AgentTeamSetMemberStatusToolResult,
   AgentTeamMemberFreeDecisionRequest,
+  AgentTeamMemberFreeDecideRequest,
   AgentTeamDecideMemberFreeResult,
   AgentTeamStatus,
   AgentTeamTask,
@@ -4338,6 +4339,32 @@ export default class AgentTeam extends TypertRemoteService {
     const result = await this.requireLedger().queueReassign({ ...request, actor: agentTeamHumanActor() })
     this.emitCommittedOutcome(result)
     if (result.committed) void this.announceQueueReassignment('the Human', request, result.value)
+    return result.value
+  }
+
+  /**
+   * The Human's decision on one Member's pending free request through the
+   * Web Client's row menu — the same ledger operation the Leader tool path
+   * serves, with the human actor injected HERE so the Client never fakes an
+   * authority. A committed decision wakes the Member's Workspace (the row
+   * refreshes from the projection, never from the click) and posts the
+   * decision notice under the Human's authority through the Member's own
+   * first Channel, exactly like the Leader path's fire-and-forget wake.
+   */
+  @Remote('memberFreeDecide')
+  async memberFreeDecide(request: AgentTeamMemberFreeDecideRequest): Promise<AgentTeamDecideMemberFreeResult> {
+    this.requireAccepting()
+    this.requireWorkspace(request.workspaceId)
+    const actor = agentTeamHumanActor()
+    const result = await this.requireLedger().decideMemberFree({
+      requestId: request.requestId,
+      workspaceId: request.workspaceId,
+      memberId: request.memberId,
+      decision: request.decision,
+      actor,
+    })
+    this.emitCommittedOutcome(result)
+    if (result.committed) void this.announceFreeDecision(actor, result.value.member, request.decision)
     return result.value
   }
 

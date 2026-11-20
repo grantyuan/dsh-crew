@@ -218,10 +218,12 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
     resolveDraftAttachments: () => [],
     releaseDraftAttachment: () => {},
   } as never)
-  const status = (memberId: string, workspaceId: string, handle: string, presence: 'available' | 'working' | 'error' | 'unavailable', diagnostic?: AgentTeamMemberDiagnostic) => ({
+  const status = (memberId: string, workspaceId: string, handle: string, presence: 'available' | 'working' | 'error' | 'unavailable', diagnostic?: AgentTeamMemberDiagnostic, memberOverrides?: { workStatus?: 'working' | 'busy' | 'idle' | 'waiting' | 'free'; freeRequest?: { requestedAt: string } }) => ({
     member: {
       memberId, workspaceId, handle, description: `${handle} description`,
       presetId: 'team-member', state: 'enabled', sessionId: `session:${memberId}`,
+      ...(memberOverrides?.workStatus === undefined ? {} : { workStatus: memberOverrides.workStatus }),
+      ...(memberOverrides?.freeRequest === undefined ? {} : { freeRequest: memberOverrides.freeRequest }),
     },
     workspaceIds: [workspaceId],
     availability: presence === 'unavailable' ? 'unavailable' : 'active',
@@ -646,6 +648,32 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
   const queueAssign = vi.fn(async () => ({ ok: true as const, value: { kind: 'committed' as const, receipt: {}, memberId: '', queue: [] } }))
   const queueAmend = vi.fn(async () => ({ ok: true as const, value: { kind: 'committed' as const, receipt: {}, memberId: '', queue: [] } }))
   const queueReassign = vi.fn(async () => ({ ok: true as const, value: { kind: 'committed' as const, receipt: {}, entry: {}, fromMemberId: '', toMemberId: '', toQueue: [] } }))
+  // The Human free-approval double: the Host injects its own actor, commits
+  // the ledger decision, and the Member row moves only through the workspace
+  // wake. The double moves the seeded row exactly the committed operation
+  // would (granted → free, denied → idle, mark cleared) but never wakes the
+  // change stream — specs fire `seedMemberRows` themselves, which is what
+  // proves the row never flips on the click.
+  const memberFreeDecide = vi.fn(async (request: { requestId: string; workspaceId: string; memberId: string; decision: 'granted' | 'denied' }) => {
+    memberRows = memberRows.map(entry => {
+      if (entry.member.memberId !== request.memberId) return entry
+      // The pending mark is dropped, not set to undefined: an optional that
+      // stays absent is what the projection (and exactOptionalPropertyTypes)
+      // expects of a cleared mark.
+      const { freeRequest: _cleared, ...member } = entry.member
+      return {
+        ...entry,
+        member: { ...member, workStatus: request.decision === 'granted' ? 'free' as const : 'idle' as const },
+      }
+    })
+    const member = memberRows.find(entry => entry.member.memberId === request.memberId)
+    return { ok: true as const, value: { kind: 'committed' as const, receipt: {}, member: member?.member ?? {}, decision: request.decision } }
+  })
+  /** Replace the roster every members read answers with, then wake the workspaces — the production refresh path after a Member-scoped commit. */
+  const seedMemberRows = (rows: ReadonlyArray<Record<string, unknown>>): void => {
+    memberRows = rows as typeof memberRows
+    wakeAll()
+  }
   const changes = vi.fn(async function* (request: AgentTeamChangesRequest, signal?: AbortSignal) {
     let pending = false
     let resume: (() => void) | undefined
@@ -776,7 +804,7 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
   // refuses by contract.
   runtime.remote.provideNamespaces({
     session: { modelCatalog },
-    agentTeam: { members, joinWorkspace, leaveWorkspace, addMember, view: viewChannels, inbox, messageCenter, tasks, memberTasks, queueAssign, queueAmend, queueReassign, readThread, threadHistory: loadThreadHistory, threadObservations, summarizeThread, putAttachment, getAttachment, createChannel, updateChannel, archiveChannel, updateMember, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, changes, environment, humanProfile, setHumanProfile, putHumanAvatar, getHumanAvatar, removeHumanAvatar },
+    agentTeam: { members, joinWorkspace, leaveWorkspace, addMember, view: viewChannels, inbox, messageCenter, tasks, memberTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, readThread, threadHistory: loadThreadHistory, threadObservations, summarizeThread, putAttachment, getAttachment, createChannel, updateChannel, archiveChannel, updateMember, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, changes, environment, humanProfile, setHumanProfile, putHumanAvatar, getHumanAvatar, removeHumanAvatar },
   })
   Object.assign(runtime.remote, {
     $stream: <T,>(options: ConstructorParameters<typeof RemoteStream<T>>[1]) => new RemoteStream(connection, options),
@@ -848,5 +876,5 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
   const disposeSettings = runtime.slots.register({ name: 'sidebar.settings', priority: 0 }, BaselineSettings as never)
   const team = await runtime.mount({ inject: [...inject], apply })
   const view = runtime.renderRoot()
-  return { runtime, team, view, sidebarTabTypes: tabTypes, openResource, openTab, teamTabs: () => tabStore.getSnapshot().tabs, failSidebarOpens: (active: boolean) => { throwOpens.active = active }, disposeWorkspace, disposeSettings, openRightbar, closeRightbar, sidebarColumn: { isExpanded, toggleExpanded }, members, humanProfile, setHumanProfile, getHumanAvatar, putHumanAvatar, removeHumanAvatar, seedHumanProfile, failHumanProfile, failHumanProfileWrite, environment, seedEnvironment, failEnvironment, joinWorkspace, leaveWorkspace, addMember, status, viewChannels, createChannel, updateChannel, archiveChannel, putAttachment, getAttachment, updateMember, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, modelCatalog, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, publishAgentReply, publishPresence, seedChannel, publishChannelUpdate, failChanges, recoverChanges, readThread, loadThreadHistory, threadObservations, changes, inbox, seedInbox, messageCenter, seedMessageCenterTopics, seedMessageCenterMessages, failMessageCenter, tasks, seedTasks, memberTasks, seedMemberTasks, queueAssign, queueAmend, queueReassign, openSession, summarizeThread, seedDigest, failDigest }
+  return { runtime, team, view, sidebarTabTypes: tabTypes, openResource, openTab, teamTabs: () => tabStore.getSnapshot().tabs, failSidebarOpens: (active: boolean) => { throwOpens.active = active }, disposeWorkspace, disposeSettings, openRightbar, closeRightbar, sidebarColumn: { isExpanded, toggleExpanded }, members, humanProfile, setHumanProfile, getHumanAvatar, putHumanAvatar, removeHumanAvatar, seedHumanProfile, failHumanProfile, failHumanProfileWrite, environment, seedEnvironment, failEnvironment, joinWorkspace, leaveWorkspace, addMember, status, viewChannels, createChannel, updateChannel, archiveChannel, putAttachment, getAttachment, updateMember, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, modelCatalog, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, publishAgentReply, publishPresence, seedChannel, publishChannelUpdate, failChanges, recoverChanges, readThread, loadThreadHistory, threadObservations, changes, inbox, seedInbox, messageCenter, seedMessageCenterTopics, seedMessageCenterMessages, failMessageCenter, tasks, seedTasks, memberTasks, seedMemberTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, seedMemberRows, openSession, summarizeThread, seedDigest, failDigest }
 }

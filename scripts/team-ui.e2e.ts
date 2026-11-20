@@ -28,6 +28,7 @@ const UI09_SHOTS = join(BROWSER_ARTIFACTS, 'ui-09')
 const UI10_SHOTS = join(BROWSER_ARTIFACTS, 'ui-10')
 const UI11_SHOTS = join(BROWSER_ARTIFACTS, 'ui-11')
 const UI12_SHOTS = join(BROWSER_ARTIFACTS, 'ui-12')
+const UI13_SHOTS = join(BROWSER_ARTIFACTS, 'ui-13')
 let scaffold: WebScaffold | undefined
 let browser: Browser | undefined
 
@@ -268,6 +269,7 @@ async function installLocalBundle(clearArtifacts = true): Promise<void> {
   await mkdir(UI10_SHOTS, { recursive: true })
   await mkdir(UI11_SHOTS, { recursive: true })
   await mkdir(UI12_SHOTS, { recursive: true })
+  await mkdir(UI13_SHOTS, { recursive: true })
 }
 
 it('drives the complete opt-in Agent Team journey in real Web', async () => {
@@ -3841,3 +3843,145 @@ it('states the local environment check on the Human profile page', async () => {
 
   expect(consoleWatch).toEqual({ warnings: [], pageErrors: [] })
 }, 180_000)
+
+/**
+ * The Human's free-approval entry on the Agent row: builder's self-declared
+ * free request — posted Host-side through the Member's own status remote, the
+ * same durable `team/member-free-requested` op the Leader tool path serves —
+ * pends on the row as 下班待审批 beside the waiting chip, and the row menu
+ * grows the 批准下班 / 拒绝下班 pair. Both decisions post the decide remote
+ * (the human actor is injected Host-side) and the row moves only when the
+ * commit's workspace wake refreshes the projection, never at click time.
+ */
+it('lets the Human approve a Member free request from the row in real Web', async () => {
+  await installLocalBundle(false)
+  scaffold = await launchWebScaffold({ harnessHome: HOME, profile: { packages: [{ dir: STAGED_BUNDLE, enabled: true }] } })
+  browser = await chromium.launch({ headless: true, executablePath: CHROME })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN' })
+  const consoleWatch = watchConsole(page)
+  await page.goto(scaffold.authenticatedUrl)
+  await connectFreshWorkspaceZh(page, scaffold.workspaceCwd, 'team-workspace')
+
+  // --- Roster through the real Client dialogs ------------------------------
+  await page.getByRole('button', { name: '团队' }).click()
+  await page.getByRole('button', { name: '新建频道' }).click()
+  const channelDialog = page.getByRole('dialog', { name: '新建频道' })
+  await channelDialog.getByLabel('名称').fill('engineering')
+  await channelDialog.getByLabel('说明').fill('Free approval')
+  await channelDialog.getByRole('button', { name: '创建频道' }).click()
+  await page.getByRole('button', { name: '添加 Agent' }).click()
+  const builderDialog = page.getByRole('dialog', { name: '添加 Agent' })
+  await builderDialog.getByLabel('名称').fill('builder')
+  await builderDialog.getByLabel('说明').fill('实现功能')
+  await builderDialog.getByRole('button', { name: '创建 Agent' }).click()
+  await page.getByRole('button', { name: '打开 builder 的会话' }).waitFor({ timeout: 20_000 })
+
+  await page.getByRole('button', { name: '# engineering' }).hover()
+  await page.getByRole('button', { name: 'engineering 的操作' }).click()
+  await page.getByRole('menuitem', { name: '编辑频道' }).click()
+  const joinEditor = page.getByRole('dialog', { name: '编辑频道' })
+  await joinEditor.waitFor()
+  const builderJoinRow = joinEditor.locator('[data-team-member-row]').filter({ hasText: '@builder' })
+  await expect.poll(async () => await builderJoinRow.getByRole('button', { name: '添加' }).isEnabled(), { timeout: 30_000 }).toBe(true)
+  await builderJoinRow.getByRole('button', { name: '添加' }).click()
+  await joinEditor.getByRole('button', { name: '关闭', exact: true }).click()
+
+  // --- Host side: builder declares free through its own live Session -------
+  const ws = scaffold.ctx.workspaceRegistry.list()[0]!
+  const statuses = () => scaffold.ctx.agentTeam.members({ workspaceId: ws.id }) as readonly {
+    member: { memberId: string; handle: string; sessionId: string }
+  }[]
+  const builderMember = () => statuses().find(entry => entry.member.handle === 'builder')!.member
+  const liveBuilderAgent = async () => {
+    let live = scaffold.ctx.agents.get(builderMember().sessionId)
+    for (let i = 0; i < 80 && live === undefined; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 250))
+      live = scaffold.ctx.agents.get(builderMember().sessionId)
+    }
+    expect(live).toBeDefined()
+    return live!
+  }
+
+  const builderRow = page.locator('[data-agent-row]').filter({ hasText: 'builder' })
+  const requestFree = async (requestId: string): Promise<void> => {
+    const requested = await scaffold.ctx.agentTeam.setMemberStatusForAgent(await liveBuilderAgent(), { requestId: requestId as never, workspaceId: ws.id, memberId: builderMember().memberId, status: 'free' })
+    if (requested.kind !== 'requested') throw new Error(`expected a pended free request, received ${requested.kind}`)
+  }
+
+  await requestFree('ui13-free-1')
+
+  // The pending marker rides the identity line beside the waiting chip; the
+  // rows without a request render neither.
+  await expect.poll(async () => await builderRow.getByText('下班待审批').count()).toBe(1)
+  await expect.poll(async () => await builderRow.getByText('等待反馈', { exact: true }).count()).toBe(1)
+  await settleLayout(page)
+  await page.screenshot({ path: join(UI13_SHOTS, 'free-request-marker.png'), fullPage: true })
+
+  // The row menu grows the approval pair for the pending Member...
+  await builderRow.hover()
+  await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
+  const approve = page.getByRole('menuitem', { name: '批准下班' })
+  const deny = page.getByRole('menuitem', { name: '拒绝下班' })
+  await approve.waitFor()
+  await deny.waitFor()
+  await settleLayout(page)
+  await page.screenshot({ path: join(UI13_SHOTS, 'free-decision-menu.png'), fullPage: true })
+
+  // ...and the pair is operable without a pointer: from the focused trigger
+  // one ArrowDown walks onto the first decision entry.
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(async () => await page.evaluate(() => document.activeElement?.getAttribute('role'))).toBe('menuitem')
+  await expect.poll(async () => await page.evaluate(() => document.activeElement?.textContent)).toBe('批准下班')
+  await page.keyboard.press('Escape')
+  await approve.waitFor({ state: 'detached' })
+
+  // Approve: the ledger commits, the row acknowledges the committed answer in
+  // place, and the workspace wake — not the click — clears the marker.
+  await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
+  await approve.click()
+  await expect.poll(async () => ((await builderRow.textContent()) ?? '').includes('已批准：builder 已下班。')).toBe(true)
+  await expect.poll(async () => await builderRow.getByText('下班待审批').count()).toBe(0)
+  await expect.poll(async () => await builderRow.getByText('下班', { exact: true }).count()).toBe(1)
+  await settleLayout(page)
+  await page.screenshot({ path: join(UI13_SHOTS, 'free-request-approved.png'), fullPage: true })
+
+  // Deny: a fresh request, refused from the same pair; the Member returns to
+  // idle and the mark clears with the wake all the same. A granted Member is
+  // already free — no request is needed — so builder declares itself back to
+  // idle before asking again.
+  const backToWork = await scaffold.ctx.agentTeam.setMemberStatusForAgent(await liveBuilderAgent(), { requestId: 'ui13-idle-1' as never, workspaceId: ws.id, memberId: builderMember().memberId, status: 'idle' })
+  if (backToWork.kind !== 'committed') throw new Error(`expected committed idle return, received ${backToWork.kind}`)
+  await expect.poll(async () => await builderRow.getByText('空闲', { exact: true }).count()).toBe(1)
+  await requestFree('ui13-free-2')
+  await expect.poll(async () => await builderRow.getByText('下班待审批').count()).toBe(1)
+  await builderRow.hover()
+  await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
+  await deny.click()
+  await expect.poll(async () => ((await builderRow.textContent()) ?? '').includes('已拒绝：builder 继续工作。')).toBe(true)
+  await expect.poll(async () => await builderRow.getByText('下班待审批').count()).toBe(0)
+  await expect.poll(async () => await builderRow.getByText('空闲', { exact: true }).count()).toBe(1)
+  await settleLayout(page)
+
+  // Phone width: the 390 breakpoint collapses the frame to the rail and
+  // unmounts the sidebar panels, so the marker is inspected from the
+  // narrow-expanded sidebar — the row remounts only after the opener.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('[data-sidebar-collapsed="true"]').waitFor()
+  await page.locator('[data-sidebar-opener="true"]').click()
+  await expect.poll(async () => await builderRow.count()).toBe(1)
+  await requestFree('ui13-free-3')
+  await expect.poll(async () => await builderRow.getByText('下班待审批').count()).toBe(1)
+  await settleLayout(page)
+  await page.screenshot({ path: join(UI13_SHOTS, 'free-request-marker-narrow.png'), fullPage: true })
+  await builderRow.hover()
+  await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
+  await approve.waitFor()
+  await settleLayout(page)
+  await page.screenshot({ path: join(UI13_SHOTS, 'free-decision-menu-narrow.png'), fullPage: true })
+  await approve.click()
+  await expect.poll(async () => await builderRow.getByText('下班待审批').count()).toBe(0)
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await settleLayout(page)
+
+  expect(consoleWatch).toEqual({ warnings: [], pageErrors: [] })
+}, 240_000)

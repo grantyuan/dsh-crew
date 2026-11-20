@@ -42,6 +42,7 @@ describe('Agent Team generated Typert boundary', () => {
       'joinChannel',
       'joinWorkspace',
       'leaveWorkspace',
+      'memberFreeDecide',
       'memberInterrupts',
       'memberPromptView',
       'memberSessionTranscript',
