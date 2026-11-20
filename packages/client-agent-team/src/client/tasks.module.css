@@ -1,22 +1,55 @@
-/* The Tasks page rides the shared conversation seat and the shared list row
-   grammar (rows.module.css); this sheet adds only what the Task board itself
-   needs: lanes, cards, and drag states. The multi-select bar stays exactly as
-   the Task list spoke it. */
+/* The Tasks page rides the shared conversation seat (conversation.module.css);
+   this sheet owns the Task board itself: the page column, lanes, cards, and
+   drag states. The multi-select bar stays exactly as the Task list spoke it. */
 
-/* One auto-fitting lane grid: as many lanes side by side as the tab's width
-   allows (a wide right sidebar holds all four) and one lane per row when the
-   tab is narrow — never a horizontal scrollbar at phone width. */
+/* The board's page column. The conversation seat's shared prose column caps at
+   880px for reading, and a four-lane board needs every pixel a wide tab gives,
+   so the page declares its own column without that cap. It is also the size
+   container the lane grid answers below: the Tasks tab lives in a sidebar
+   pane — a panel of the frame, not the viewport — so the lane breakpoints read
+   this column's width, exactly as the shared row sheet reads its own lines
+   (anonymous container: CSS modules hash container names per sheet). */
+.boardContent {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  min-width: 0;
+}
+
+/* The lane grid, in deliberate steps: one lane per row until the column fits
+   two (2 × 248px lane floor plus the gap), and four side by side once it fits
+   all four (4 × 248 + 3 gaps) — never three, so a half-wide tab doesn't park a
+   lone lane sideways. Every track is a shrinkable minmax(0, 1fr), so no lane's
+   content can push the board past its own edge: never a horizontal scrollbar. */
 .board {
   align-items: start;
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   padding-bottom: 8px;
+}
+@container (min-width: 520px) {
+  .board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 1080px) {
+  .board {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 /* A lane: its own bordered region so a drop target reads as a region, with
-   the brand border marking the lane a dragged card may legally land in. */
+   the brand border marking the lane a dragged card may legally land in. Each
+   lane also carries one accent from the standing dot vocabulary — todo the
+   hollow ring's quiet gray, in review the warning amber, done the success
+   green — and in progress the business blue, this package's standing "in
+   flight" hue (the selection checkbox and the drop border already speak it):
+   the ongoing dot is an animated spinner with no static color of its own. The
+   lane header's accent bar consumes the variable. */
 .boardColumn {
+  --lane-accent: var(--dsw-alias-label-tertiary);
   background: color-mix(in srgb, var(--dsw-alias-surface-primary) 72%, transparent);
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-lg, 8px);
@@ -25,10 +58,48 @@
   min-width: 0;
   padding: 8px;
 }
+.boardColumn[data-board-column='in_progress'] { --lane-accent: var(--dsw-alias-state-business-primary); }
+.boardColumn[data-board-column='in_review'] { --lane-accent: var(--dsw-alias-state-warn-primary); }
+.boardColumn[data-board-column='done'] { --lane-accent: var(--dsw-alias-state-success-primary); }
 .dropReady {
   border-color: var(--dsw-alias-state-business-primary);
 }
 
+/* The lane header: a thin accent bar from the lane's standing hue, the lane's
+   title, and how much the lane holds — always, zero included, because an empty
+   lane is a fact the reader scans for. The bar and the title open on the
+   column the cards' own text opens on (region inset 8px, then the card's 8px):
+   the bar sits in front of that column, so a lane reads down one line. */
+.laneHead {
+  align-items: center;
+  color: var(--dsw-alias-label-tertiary);
+  display: flex;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 6px;
+  line-height: 18px;
+  margin: 0;
+  min-width: 0;
+  padding: 2px 2px 0 8px;
+  position: relative;
+}
+.laneHead::before {
+  background: var(--lane-accent);
+  border-radius: 2px;
+  content: '';
+  height: 14px;
+  left: 0;
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  width: 4px;
+}
+.laneTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .columnCards {
   display: grid;
   gap: 6px;
@@ -42,7 +113,7 @@
   padding: 4px 2px;
 }
 
-/* One card: the selection checkbox (open cards only), the row itself — which
+/* One card: the selection checkbox (open cards only), the card itself — which
    is also the drag handle — and the overflow menu holding the same moves for
    the keyboard. The checkbox sits outside the row button and the menu stops
    its own clicks, so selecting, opening, and dragging never collide. The
@@ -67,8 +138,98 @@
   padding-top: 4px;
 }
 
-/* The owner stack closes the identity line: it is fixed-width content in the
-   row's flex line, so a squeezed seat shortens the crumb, never the faces. */
+/* The card body: three deliberate lines. The head names the Task — number
+   chip, standing dot, standing word; the subject speaks in the row's own ink
+   and clamps to two lines; the footer carries the people and facts. The
+   number, the lane count, and the progress chip share the row sheet's one
+   quiet-chip grammar (hairline box, 11/15, tabular where they count). */
+.card {
+  background: transparent;
+  border: 0;
+  border-radius: var(--dsw-radius-lg, 8px);
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px;
+  text-align: left;
+}
+.card:hover,
+.card:focus-visible {
+  /* On this state the card is no longer the lane's background, so the marks
+     it carries must cut themselves out of the surface they are actually on. */
+  --team-mark-ring: var(--dsw-alias-interactive-bg-hover);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.card:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+.cardNumber,
+.laneCount,
+.cardProgress {
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 6px);
+  color: var(--dsw-alias-label-secondary);
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 15px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+.cardHead {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.cardStatus {
+  color: var(--dsw-alias-label-secondary);
+  flex: none;
+  font-size: 12px;
+  line-height: 18px;
+}
+/* The card's subject: the one line that may wrap, clamped to two (the same
+   -webkit-box clamp the Thread opener speaks) — a long subject spends the
+   card's height, never the lane's width. */
+.cardSubject {
+  color: var(--dsw-alias-label-primary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: 13px;
+  line-height: 20px;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.cardFooter {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.cardTime {
+  color: var(--dsw-alias-label-tertiary);
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.cardProgress {
+  margin-left: auto;
+}
+
+/* The owner stack closes the footer: it is fixed-width content in the footer's
+   flex line, so a squeezed lane wraps the facts, never the faces. */
 .rowOwners {
   align-items: center;
   display: flex;

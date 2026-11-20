@@ -40,7 +40,7 @@ describe('Team Tasks surfaces', () => {
     expect(b.tasks).toHaveBeenCalledWith({ workspaceId: 'w1' })
     expect(b.tasks).not.toHaveBeenCalledWith({ workspaceId: 'w2' })
     expect(b.view.queryByRole('button', { name: /^Task #5/ })).toBeNull()
-    // The crumb opens with the Task number — no workspace-title prefix.
+    // The card opens with its Task number — no workspace-title prefix.
     expect(b.view.getByRole('button', { name: /^Task #1 进行中/ })).toBeTruthy()
     // The header names the browsed Workspace beside the title.
     expect(b.view.getByRole('heading', { name: '任务 · Alpha' })).toBeTruthy()
@@ -156,14 +156,17 @@ describe('Team Tasks surfaces', () => {
     await b.runtime.dispose()
   })
 
-  it('lays the board out by derived standing with a count per lane', async () => {
+  it('lays the board out by derived standing with a count per lane and the three-line card anatomy', async () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
     b.seedTasks([
       taskRow('w1', 'task:1', { status: 'todo' }),
-      taskRow('w1', 'task:2', { status: 'in_progress' }),
+      taskRow('w1', 'task:2', { status: 'in_progress', claimOwners: [{ memberId: 'member:builder', name: 'builder' }] }),
       taskRow('w1', 'task:3', { status: 'in_review' }),
       taskRow('w1', 'task:4', { status: 'done', resolution: 'accepted' }),
       taskRow('w1', 'task:5', { status: 'closed', resolution: 'closed' }),
+      // A split step under Task #1: the parent's footer carries the tree as a
+      // done/total chip — the board is flat, so the tree rides the card.
+      taskRow('w1', 'task:6', { status: 'todo', parentTaskRef: 'task:1' }),
     ])
     fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
     // The board renders after the per-Workspace reads answer; wait on a lane
@@ -175,7 +178,7 @@ describe('Team Tasks surfaces', () => {
       return lane
     }
     // Every lane renders — empty ones say so — and each card sits in the lane
-    // its derived standing names, one card per Task. The card's crumb names
+    // its derived standing names, one card per Task. The card's head line names
     // its standing, which separates it from its own overflow menu label.
     expect(within(laneFor('todo')).getByRole('button', { name: /^Task #1 待处理/ })).toBeTruthy()
     expect(within(laneFor('in_progress')).getByRole('button', { name: /^Task #2 进行中/ })).toBeTruthy()
@@ -185,6 +188,25 @@ describe('Team Tasks surfaces', () => {
     for (const key of ['todo', 'in_progress', 'in_review', 'done']) {
       expect(within(laneFor(key)).queryByText('暂无任务')).toBeNull()
     }
+    // Each lane header is a real heading naming the lane and how much it holds.
+    expect(within(laneFor('in_progress')).getByRole('heading', { name: '进行中 1' })).toBeTruthy()
+    // The card anatomy: the head line carries the Task number chip and the
+    // standing word, the subject is plain text on its own line, and the footer
+    // carries the owners' stack and the relative instant. The drag contract
+    // rides the same button: the ref and standing attributes stay on it.
+    const card = within(laneFor('todo')).getByRole('button', { name: /^Task #1 待处理/ })
+    expect(within(card).getByText('Task #1')).toBeTruthy()
+    expect(within(card).getByText('待处理')).toBeTruthy()
+    expect(within(card).getByText('Ship the rollout')).toBeTruthy()
+    expect(within(card).getByText('子任务 0/1')).toBeTruthy()
+    expect(card.getAttribute('data-task-ref')).toBe('task:1')
+    expect(card.getAttribute('data-task-status')).toBe('todo')
+    expect(card.querySelector('time')).not.toBeNull()
+    // The owner stack speaks the shared identity label in the footer.
+    const ownerCard = within(laneFor('in_progress')).getByRole('button', { name: /^Task #2 进行中/ })
+    expect(within(ownerCard).getByRole('img', { name: '由 @builder 处理' })).toBeTruthy()
+    // Terminal cards render no checkbox — the checkout is for open work only.
+    expect(within(laneFor('done')).queryByRole('checkbox')).toBeNull()
     await b.runtime.dispose()
   })
 

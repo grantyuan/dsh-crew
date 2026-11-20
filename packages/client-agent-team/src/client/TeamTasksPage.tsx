@@ -293,7 +293,7 @@ export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscrib
       </header>
     </div>
     <div className={css.timeline}>
-      <div className={css.timelineContent}>
+      <div className={taskCss.boardContent}>
         {workspaceId === undefined
           ? <div className={css.emptySurface}>
               <div className={css.emptyState}>
@@ -335,7 +335,11 @@ export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscrib
                           dropInto(column, task)
                         }}
                       >
-                        <h2 className={rowsCss.sectionTitle}>{t(column.titleKey)}<span className={rowsCss.sectionCount}>{columnTasks.length}</span></h2>
+                        <h2 className={taskCss.laneHead}>
+                          <span className={taskCss.laneTitle}>{t(column.titleKey)}</span>
+                          {' '}
+                          <span className={taskCss.laneCount}>{columnTasks.length}</span>
+                        </h2>
                         <div className={taskCss.columnCards}>
                           {columnTasks.length === 0 && <p className={taskCss.columnEmpty}>{t('tasksColumnEmpty')}</p>}
                           {columnTasks.map(task => <TaskCard
@@ -402,12 +406,14 @@ function menuItems(task: AgentTeamTaskRow, t: TeamPagePayload['t']): readonly Me
 }
 
 /**
- * One Task card: the shared list row shape (rows.module.css) — status dot,
- * identity line (Task number, standing, sub-tree progress), owner stack,
- * relative time, bounded subject — with the board's two additions: the card is
- * the drag handle for a lane move, and it carries the overflow menu holding the
- * same moves for the keyboard. The checkbox stays outside the row button and
- * the menu stops its own clicks, so selecting and opening never collide.
+ * One Task card, the board's own three-line anatomy: a head line naming the
+ * Task (number chip, standing dot and word), the subject clamped to two lines,
+ * and a footer carrying the people and facts — owner stack, relative instant,
+ * sub-tree progress chip. The card is also the drag handle for a lane move, and
+ * it carries the overflow menu holding the same moves for the keyboard. The
+ * checkbox stays outside the row button and the menu stops its own clicks, so
+ * selecting, opening, and dragging never collide. The subject stays plain text:
+ * the Task body's Markdown rendering is the detail view's job, not the card's.
  */
 function TaskCard({ task, progress, human, dragging, selected, selectable, onToggle, onOpen, onDragStart, onDragEnd, menu, onMenuSelect, t }: {
   readonly task: AgentTeamTaskRow
@@ -427,7 +433,7 @@ function TaskCard({ task, progress, human, dragging, selected, selectable, onTog
   const owners = namedAvatarOwners(task.claimOwners, human)
   const rowButton = <button
     type="button"
-    className={rowsCss.row}
+    className={taskCss.card}
     draggable
     onDragStart={event => {
       // The native dataTransfer is null where a test double never builds one
@@ -444,23 +450,20 @@ function TaskCard({ task, progress, human, dragging, selected, selectable, onTog
     data-task-ref={task.taskRef}
     data-task-status={task.status}
   >
-    <span className={rowsCss.rowActor} aria-hidden="true">
+    <span className={taskCss.cardHead}>
+      <span className={taskCss.cardNumber}>{t('taskLabel', { number: task.taskNumber })}</span>
+      {' '}
       <TeamStateDot state={taskStatusDot(task.status)} />
+      {' '}
+      <span className={taskCss.cardStatus}>{formatTaskStatus(task.status, t)}</span>
     </span>
-    <span className={rowsCss.rowLine}>
-      <span className={rowsCss.rowCrumb}>
-        <span className={rowsCss.rowTask}>{t('taskLabel', { number: task.taskNumber })}</span>
-        {' '}
-        <span>{formatTaskStatus(task.status, t)}</span>
-        {progress !== undefined && <span> · {t('tasksSubtaskProgress', { done: progress.done, total: progress.total })}</span>}
-      </span>
+    <span className={taskCss.cardSubject}>{task.subject}</span>
+    <span className={taskCss.cardFooter}>
       {owners.length > 0 && <span className={taskCss.rowOwners}>
         <TeamAvatarStack owners={owners} label={claimersLabel(owners, t)} human={human} />
       </span>}
-      <time className={rowsCss.rowTime} dateTime={task.lastActivityAt} title={formatAbsoluteTime(task.lastActivityAt)}>{formatInboxTime(task.lastActivityAt, t)}</time>
-    </span>
-    <span className={rowsCss.rowSecond}>
-      <span className={rowsCss.rowPreview}>{task.subject}</span>
+      <time className={taskCss.cardTime} dateTime={task.lastActivityAt} title={formatAbsoluteTime(task.lastActivityAt)}>{formatInboxTime(task.lastActivityAt, t)}</time>
+      {progress !== undefined && <span className={taskCss.cardProgress}>{t('tasksSubtaskProgress', { done: progress.done, total: progress.total })}</span>}
     </span>
   </button>
   return <div className={[taskCss.cardShell, ...(dragging ? [taskCss.cardDragging] : [])].join(' ')}>
