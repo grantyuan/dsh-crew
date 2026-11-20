@@ -2,7 +2,7 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, expect, it } from 'vitest'
-import { chromium, type Browser, type Locator, type Page } from 'playwright'
+import { chromium, type Browser, type Page } from 'playwright'
 import { launchWebScaffold, acknowledgeReloadConnectionLoss, watchConsole, type WebScaffold } from './scaffold.ts'
 import { connectFreshWorkspaceZh } from './support.ts'
 // This file is rendered into the adjacent harness checkout and runs from there,
@@ -601,16 +601,19 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('role') ?? '')).toBe('menuitem')
   await page.keyboard.press('Escape')
   await expect.poll(() => page.evaluate(() => document.activeElement?.matches('[data-team-workspace-trigger]') ?? false)).toBe(true)
-  // The Inbox is the one entry that crosses Workspaces — its total sums every
-  // one of them — so it stands above the selector that scopes the sections
-  // below it rather than inside that scope.
-  const [workspaceTriggerBox, inboxCardBox] = await Promise.all([
+  // The cross-Workspace list pages — Tasks and Message Center — stand above
+  // the selector that scopes the sections below it rather than inside that
+  // scope.
+  const [workspaceTriggerBox, tasksCardBox, messagesCardBox] = await Promise.all([
     workspaceTrigger.boundingBox(),
-    page.locator('button[class*="inboxCard"]').boundingBox(),
+    page.locator('button[class*="tasksCard"]').boundingBox(),
+    page.locator('button[class*="messagesCard"]').boundingBox(),
   ])
   expect(workspaceTriggerBox).not.toBeNull()
-  expect(inboxCardBox).not.toBeNull()
-  expect(workspaceTriggerBox!.y).toBeGreaterThan(inboxCardBox!.y)
+  expect(tasksCardBox).not.toBeNull()
+  expect(messagesCardBox).not.toBeNull()
+  expect(workspaceTriggerBox!.y).toBeGreaterThan(tasksCardBox!.y)
+  expect(workspaceTriggerBox!.y).toBeGreaterThan(messagesCardBox!.y)
 
   const builderRow = page.locator('[class*="agentRow"]').filter({ hasText: 'builder' }).first()
   await builderRow.hover()
@@ -2095,499 +2098,33 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   await expect.poll(() => narrowMembersKeyboard.evaluate(element => element === document.activeElement)).toBe(true)
   await page.setViewportSize({ width: 1440, height: 960 })
 
-  // ── Human Inbox (收件箱) ─────────────────────────────────────────────────
-  // mention Human → badge; an Agent's ordinary reply on a followed Thread →
-  // badge too; open Inbox → row; open Thread → badge/row clear. Deltas ride a
-  // fresh taskless Thread so the assertions stay independent of earlier
-  // segments.
-  const inboxWorkspace = scaffold.ctx.workspaceRegistry.list()[0]!
-  const inboxCard = page.locator('button[class*="inboxCard"]')
-  const railInboxButton = page.locator('nav[class*="railWorkspace"] button[aria-label*="收件箱"]')
-  // The sidebar states unread as a mark rather than a number, so the entry's own
-  // accessible name is the only place the quantity is written down — which is how
-  // a screen reader reaches it, and why this reads the name instead of a visible
-  // digit. `null` is the zero case: no count in the name at all.
-  const sidebarUnread = async (): Promise<string | null> => {
-    const scope = await inboxCard.count() > 0 ? inboxCard : railInboxButton
-    const match = /(\d+)/.exec((await scope.getAttribute('aria-label')) ?? '')
-    return match === null ? null : match[1]
-  }
-  /** The visible half of the same fact: the dot stands exactly while the name states a count. */
-  const sidebarDot = async (): Promise<number> => {
-    const scope = await inboxCard.count() > 0 ? inboxCard : railInboxButton
-    return await scope.locator('[data-team-inbox-dot]').count()
-  }
-  const expectSidebarUnread = async (expected: string | null): Promise<void> => {
-    await expect.poll(async () => await sidebarUnread(), { timeout: 10_000 }).toBe(expected)
-    await expect.poll(async () => await sidebarDot()).toBe(expected === null ? 0 : 1)
-  }
-  await inboxCard.waitFor()
-  const baseUnread = scaffold.ctx.agentTeam.inbox({ workspaceId: inboxWorkspace.id }).totalUnreadCount
-  await expectSidebarUnread(baseUnread === 0 ? null : String(baseUnread))
-
-  await page.getByRole('button', { name: '# delivery' }).click()
-  await page.getByRole('heading', { name: '# delivery' }).waitFor()
-  const inboxComposer = page.getByRole('textbox', { name: '消息内容' })
-  await inboxComposer.fill('请 Human 决策的讨论')
-  await page.getByRole('button', { name: '发送', exact: true }).click()
-  await page.locator('[data-team-channel] article').filter({ hasText: '请 Human 决策的讨论' }).waitFor()
-  const inboxChannels = scaffold.ctx.agentTeam.view({ workspaceId: inboxWorkspace.id }).channels
-  const deliveryChannel = inboxChannels.find((channel: { name: string }) => channel.name === 'delivery')!
-  // 'after' is the oldest window; the fresh opener is the newest top-level fact.
-  const inboxView = scaffold.ctx.agentTeam.view({ workspaceId: inboxWorkspace.id, channelRef: deliveryChannel.channelRef, topLevelOnly: true, includeActivities: false, direction: 'before', limit: 50 })
-  const inboxThreadItem = inboxView.items.find((item: { message: { body: string } }) => item.message.body === '请 Human 决策的讨论')!
-  const inboxThreadRef = (inboxThreadItem.thread as { threadRef: string }).threadRef
-  // builder is archived earlier in the journey; reviewer stays an active
-  // delivery Member and drives the mention on the Human's behalf.
-  const inboxReviewer = scaffold.ctx.agentTeam.members({ workspaceId: inboxWorkspace.id }).find((entry: { member: { handle: string } }) => entry.member.handle === 'reviewer')!
-  const inboxAgent = scaffold.ctx.agents.get(inboxReviewer.member.sessionId)!
-  const inboxRead = await scaffold.ctx.agentTeam.readThreadForAgent(inboxAgent, {
-    requestId: 'm2-09-builder-read' as never, workspaceId: inboxWorkspace.id, threadRef: inboxThreadRef as never,
-  })
-  const inboxMention = await scaffold.ctx.agentTeam.replyForAgent(inboxAgent, {
-    requestId: 'm2-09-builder-mention' as never,
-    workspaceId: inboxWorkspace.id,
-    threadRef: inboxThreadRef as never,
-    body: '需要 Human 拍板：默认走 A 方案',
-    baseRevision: inboxRead.thread.revision,
-    recipients: [scaffold.ctx.agentTeam.status().humanMemberId],
-  })
-  expect(inboxMention.kind).toBe('committed')
-  const mentionedInbox = scaffold.ctx.agentTeam.inbox({ workspaceId: inboxWorkspace.id })
-  expect(mentionedInbox.totalUnreadCount).toBe(baseUnread + 1)
-  // The row preview is the Thread anchor's first line — the Human's own opener.
-  expect(mentionedInbox.items.find((item: { thread: { threadRef: string } }) => item.thread.threadRef === inboxThreadRef)).toMatchObject({
-    channelName: 'delivery', previewText: '请 Human 决策的讨论',
-  })
-  const inboxRow = page.locator('[data-team-inbox] button').filter({ hasText: '请 Human 决策的讨论' })
-  await expectSidebarUnread(String(baseUnread + 1))
-  await page.screenshot({ path: join(UI07_SHOTS, 'inbox-dot-desktop.png'), fullPage: true })
-
-  // An ordinary Agent reply needs no mention: the Human follows their own
-  // Thread, so it lands in the queue and moves the badge by its own fact.
-  const inboxOrdinary = await scaffold.ctx.agentTeam.replyForAgent(inboxAgent, {
-    requestId: 'm2-09-builder-ordinary' as never,
-    workspaceId: inboxWorkspace.id,
-    threadRef: inboxThreadRef as never,
-    body: '继续推进实现细节，无需 Human 介入',
-    baseRevision: inboxMention.thread.revision,
-  })
-  expect(inboxOrdinary.kind).toBe('committed')
-  expect(scaffold.ctx.agentTeam.inbox({ workspaceId: inboxWorkspace.id }).totalUnreadCount).toBe(baseUnread + 2)
-  await expectSidebarUnread(String(baseUnread + 2))
-
-  // A second Thread the Human opens and follows whose only unread fact is an
-  // Agent reply that names nobody. The queue now mixes the two kinds of unread
-  // the surface has to keep apart: one row that named the reader, one that
-  // merely moved, both waiting.
-  await inboxComposer.fill('工程侧同步，无需决策')
-  await page.getByRole('button', { name: '发送', exact: true }).click()
-  await page.locator('[data-team-channel] article').filter({ hasText: '工程侧同步，无需决策' }).waitFor()
-  const plainView = scaffold.ctx.agentTeam.view({ workspaceId: inboxWorkspace.id, channelRef: deliveryChannel.channelRef, topLevelOnly: true, includeActivities: false, direction: 'before', limit: 50 })
-  const plainThreadRef = (plainView.items.find((item: { message: { body: string } }) => item.message.body === '工程侧同步，无需决策').thread as { threadRef: string }).threadRef
-  const plainRead = await scaffold.ctx.agentTeam.readThreadForAgent(inboxAgent, {
-    requestId: 'm2-09-plain-read' as never, workspaceId: inboxWorkspace.id, threadRef: plainThreadRef as never,
-  })
-  const plainReply = await scaffold.ctx.agentTeam.replyForAgent(inboxAgent, {
-    requestId: 'm2-09-plain-reply' as never,
-    workspaceId: inboxWorkspace.id,
-    threadRef: plainThreadRef as never,
-    body: '收到，先按计划推进',
-    baseRevision: plainRead.thread.revision,
-  })
-  expect(plainReply.kind).toBe('committed')
-  expect(scaffold.ctx.agentTeam.inbox({ workspaceId: inboxWorkspace.id }).totalUnreadCount).toBe(baseUnread + 3)
-  await expectSidebarUnread(String(baseUnread + 3))
-
-  // Drawer era: at 390 the collapsed sidebar is a closed full-width drawer, and
-  // the sidebar owner keeps `wide` true for the whole narrow cut, so the team
-  // browser renders its wide card surface inside — the retired rail never
-  // mounts. The opener expands the drawer, the Inbox card's accessible name
-  // carries the unread quantity there, and clicking it lands the Inbox page.
-  // The Team Channel tab overlays the narrow viewport, so fold the right
-  // Sidebar back before opening the drawer.
-  await page.setViewportSize({ width: 390, height: 844 })
-  await foldRightSidebar()
-  await page.locator('[data-sidebar-opener="true"]').click()
-  const drawerBrowser = page.locator('section[class*="workspaceBrowser"]')
-  await drawerBrowser.waitFor()
-  await expectSidebarUnread(String(baseUnread + 3))
-  // The drawer settles after the expand crossfade; screenshot the settled
-  // surface with the Inbox card wearing its unread name.
-  await settleAnimations(page)
-  await page.screenshot({ path: join(UI07_SHOTS, 'inbox-narrow-drawer.png'), fullPage: true })
-  await page.locator('button[class*="inboxCard"]').click()
-  await page.locator('[data-team-inbox]').waitFor()
-  // The card is a destination: on a phone the page it opens runs fullscreen in
-  // the right Sidebar over the drawer — the drawer stays behind it.
-  await page.locator('[data-rightbar-fullscreen="true"]').waitFor()
-  await expect.poll(() => page.locator('button[class*="inboxCard"]').count()).toBe(1)
-  // The card's current-page fill is read while it is still on screen, because
-  // the icon that replaces it has to wear exactly that. At this width the
-  // breakpoint re-collapses the column on its own once the page settles in the
-  // Sidebar, so the read happens at the moment the card is guaranteed present.
-  const currentCardFill = await page.locator('button[class*="inboxCard"]').evaluate(card => ({
-    label: card.getAttribute('aria-current'),
-    background: getComputedStyle(card).backgroundColor,
-  }))
-  expect(currentCardFill.label).toBe('page')
-  await expect.poll(async () => await inboxRow.count()).toBe(1)
-  // The row no longer prints its own 「Workspace / #Channel」 crumb — the group
-  // headings above it state both names once — so the Channel membership is read
-  // off the group the row sits under rather than off the row's own text.
-  await expect.poll(async () => await page.locator('[data-team-inbox] div[class*="channelGroup"]')
-    .filter({ hasText: '#delivery' })
-    .locator('button').filter({ hasText: '请 Human 决策的讨论' }).count()).toBe(1)
-  const plainRow = page.locator('[data-team-inbox] button').filter({ hasText: '工程侧同步，无需决策' })
-  await expect.poll(async () => await plainRow.count()).toBe(1)
-  // The queue carries the shared header band plus its own count line, and that
-  // line is now segments the reader scans rather than a clause: the Thread
-  // count, the Host's whole unread slice, and — only while the queue holds one
-  // — the mentions inside it.
-  const inboxPage = page.locator('[data-team-inbox]')
-  await expect.poll(async () => await inboxPage.getByRole('heading', { name: '收件箱' }).count()).toBe(1)
-  // The page holds two slices, so each one is counted on its own: the queue
-  // shows every Thread the Host admits with unread, and the 「最近活跃」 tail
-  // shows what the Client caps it at. One whole-page row count would have to
-  // move every time an unrelated Thread joins the tail — which is exactly what
-  // a slice the reader's own writing admits does. Each slice is found by its own
-  // heading text: `filter({ has <locator> })` matches nothing in this page —
-  // even `has: locator('h2')` resolves to zero sections — while the text form
-  // this file already uses does.
-  const queueSection = inboxPage.locator('section').filter({ hasText: '需要我' })
-  const recentSection = inboxPage.locator('section').filter({ hasText: '最近活跃' })
-  const queue = scaffold.ctx.agentTeam.inbox({ workspaceId: inboxWorkspace.id })
-  await expect.poll(async () => await queueSection.locator('button[class*="row"]').count()).toBe(queue.items.length)
-  await expect.poll(async () => await recentSection.locator('button[class*="row"]').count()).toBeLessThanOrEqual(5)
-  const queueUnread = queue.items.reduce((sum, item) => sum + item.unreadCount, 0)
-  const queueMentions = queue.items.reduce((sum, item) => sum + item.directCount, 0)
-  await expect.poll(async () => await inboxPage.getByText(`${queue.items.length} 个 Thread`, { exact: true }).count()).toBe(1)
-  await expect.poll(async () => await inboxPage.getByText(`${queueUnread} 条未读`, { exact: true }).count()).toBe(1)
-  await expect.poll(async () => await inboxPage.getByText(`${queueMentions} 条提及`, { exact: true }).count()).toBe(1)
-  // The row time is the newest unread fact's instant (the Human follows their
-  // own opener, so the ordinary inter-chat reply advances it past the mention).
-  await expect.poll(async () => await inboxRow.locator('time').count()).toBe(1)
-  // A mention raised today is a bare clock time — no day word to print down
-  // every row — and the precise instant stays on the element behind that label.
-  const inboxRowTime = inboxRow.locator('time').first()
-  await expect.poll(async () => await inboxRowTime.textContent()).toMatch(/^\d{2}:\d{2}$/)
-  expect(await inboxRowTime.getAttribute('title')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
-  // The count closes the row's identity line, and it is where the split between
-  // a named Thread and one that merely moved reaches assistive tech: the row's
-  // visible text stays the Thread itself, never a second count.
-  const namedCapsule = inboxRow.locator('[data-team-count-badge]')
-  const plainCapsule = plainRow.locator('[data-team-count-badge]')
-  await expect.poll(async () => await namedCapsule.getAttribute('aria-label')).toBe('2 条未读，其中 1 条提及')
-  await expect.poll(async () => await plainCapsule.getAttribute('aria-label')).toBe('1 条未读')
-  expect(await namedCapsule.getAttribute('title')).toBe('2 条未读，其中 1 条提及')
-  expect(await namedCapsule.textContent()).toBe('2')
-  expect(await plainCapsule.textContent()).toBe('1')
-  // A squeezed seat: the provenance shortens with an ellipsis instead of folding
-  // one row into three lines, nothing spills out of a row, and the page still
-  // does not scroll sideways. The clock keeps the identity's own line wherever
-  // the line has the room to draw it: a line too narrow for the count and the
-  // clock together yields the clock entirely (inbox.module.css), and that face
-  // of the row is asserted where the seat has the room again — the collapsed
-  // rail below.
-  const narrowFit = await inboxPage.evaluate(root => {
-    const rows = [...root.querySelectorAll('button[class*="row"]')] as HTMLElement[]
-    const crumbs = rows.map(row => row.querySelector('[class*="rowCrumb"]') as HTMLElement)
-    const lines = rows.map(row => row.querySelector('[class*="rowLine"]') as HTMLElement)
-    const times = rows.map(row => row.querySelector('time') as HTMLElement)
-    const crumbStyle = getComputedStyle(crumbs[0]!)
-    return {
-      documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      rowSpill: Math.max(...rows.map(row => row.scrollWidth - row.clientWidth)),
-      crumbNowrap: crumbStyle.whiteSpace,
-      crumbEllipsis: crumbStyle.textOverflow,
-      clockOnIdentityLine: rows.every((_, index) => {
-        // A yielded clock draws no box at all, which is this row's own answer to
-        // a line that cannot hold it; a drawn one shares the identity's line.
-        // The line container is the anchor: the crumb is empty on rows whose
-        // provenance the group headings state, and a zero-height face centers
-        // its box mid-line, so its top no longer names the line's top.
-        const time = times[index]!.getBoundingClientRect()
-        if (time.width === 0) return true
-        const line = lines[index]!.getBoundingClientRect()
-        return time.top >= line.top - 1 && time.bottom <= line.bottom + 1
-      }),
-      rowHeight: Math.round(rows[0]!.getBoundingClientRect().height),
-    }
-  })
-  expect(narrowFit.documentOverflow).toBeLessThanOrEqual(0)
-  expect(narrowFit.rowSpill).toBeLessThanOrEqual(0)
-  expect(narrowFit.crumbNowrap).toBe('nowrap')
-  expect(narrowFit.crumbEllipsis).toBe('ellipsis')
-  expect(narrowFit.clockOnIdentityLine).toBe(true)
-  // A wrapped provenance costs this seat three lines' worth of row; two lines
-  // with a clipped one is the shape the row keeps now.
-  expect(narrowFit.rowHeight).toBeLessThanOrEqual(60)
-  await settleAnimations(page)
-  await page.screenshot({ path: join(UI07_SHOTS, 'inbox-page-narrow.png'), fullPage: true })
-  // The expanded seat above is the side effect of the drawer card being a
-  // destination; on a phone the ordinary reading state is the collapsed drawer,
-  // so the queue gets that face too — and there the row keeps its compact shape
-  // rather than the folded one the crushed seat forces. The breakpoint may
-  // already have folded the column back by now, so the collapse is taken from
-  // the UI only while its control is still on screen.
-  const collapseSidebar = page.getByRole('button', { name: '收起侧边栏' })
-  if (await collapseSidebar.count() > 0) await collapseSidebar.click()
-  await page.locator('[data-sidebar-collapsed="true"]').waitFor()
-  await settleLayout(page)
-  const collapsedRow = await inboxPage.locator('button[class*="row"]').first().evaluate(row => {
-    const box = (selector: string): DOMRect => (row.querySelector(selector) as HTMLElement).getBoundingClientRect()
-    // The clock shares the row's identity line, and that line — not its
-    // provenance slot — is what the clock is measured against: the slot is an
-    // empty spacer on a taskless row, so it has no baseline of its own and its
-    // box would report the line's baseline rather than the line's top.
-    const line = box('[class*="rowLine"]')
-    const clock = box('time')
-    return {
-      height: Math.round(row.getBoundingClientRect().height),
-      sameLine: clock.top >= line.top - 2 && clock.bottom <= line.bottom + 2,
-    }
-  })
-  expect(collapsedRow.height).toBeLessThanOrEqual(62)
-  expect(collapsedRow.sameLine).toBe(true)
-  await page.screenshot({ path: join(UI07_SHOTS, 'inbox-page-narrow-collapsed.png'), fullPage: true })
-  await foldRightSidebar()
-  await settleLayout(page)
-  await page.setViewportSize({ width: 1440, height: 960 })
-  // The drawer-era narrow leg folded the fullscreen page away with the right
-  // Sidebar, and a folded column's content is inert under the certified
-  // sidebar — the desktop Inbox card re-opens the page so the rows can take
-  // focus for the keyboard leg below.
-  await page.locator('button[class*="inboxCard"]').click()
-  await page.locator('[data-team-inbox]').waitFor()
-  // The queue's settled desktop face, before a row is opened: the two rows the
-  // queue now mixes, in the two inks, at the width most reading happens at.
-  await settleLayout(page)
-  const ink = async (locator: Locator) => await locator.evaluate(element => {
-    const style = getComputedStyle(element)
-    const box = element.getBoundingClientRect()
-    return {
-      background: style.backgroundColor, border: style.borderTopColor, color: style.color,
-      width: Math.round(box.width), height: Math.round(box.height), left: Math.round(box.x),
-    }
-  })
-  const namedInk = await ink(namedCapsule)
-  const plainInk = await ink(plainCapsule)
-  // One grammar, two inks: the row that named the reader wears the solid fill,
-  // and the row that merely moved wears the same capsule as a hairline.
-  expect(plainInk.background).not.toBe(namedInk.background)
-  expect(plainInk.border).not.toBe('rgba(0, 0, 0, 0)')
-  // The sidebar states that same fact as a mark instead of a number: the count
-  // left the surface for the entry's accessible name, and what is left on screen
-  // is the ink the row that named the reader wears. It is a mark rather than a
-  // shrunken capsule, so it is measured as one — a count that comes back here
-  // would fail the first assertion.
-  expect(await page.locator('button[class*="inboxCard"] [data-team-count-badge]').count()).toBe(0)
-  const inboxDot = page.locator('button[class*="inboxCard"] [data-team-inbox-dot]')
-  await expect.poll(async () => await inboxDot.count()).toBe(1)
-  const dotInk = await ink(inboxDot)
-  expect(dotInk.background).toBe(namedInk.background)
-  expect(dotInk.width).toBe(8)
-  expect(dotInk.height).toBe(8)
-  // Identical geometry either way: a Thread does not shift its row when it is
-  // named again, and the counts open one column down the page.
-  expect(namedInk.height).toBe(plainInk.height)
-  expect(namedInk.width).toBe(plainInk.width)
-  expect(namedInk.left).toBe(plainInk.left)
-  // One capsule, two surfaces: the Channel feed's Thread entry and both Inbox
-  // queue rows are the same component, so the shape that decides where the digit
-  // sits cannot drift between them — which is exactly how the feed's copy ended
-  // up on a different line box from the other two. The sidebar left this set: it
-  // draws the mark asserted above rather than a count.
-  const namedCapsuleRead = await namedCapsule.evaluate(readCountCapsule)
-  const plainCapsuleRead = await plainCapsule.evaluate(readCountCapsule)
-  const capsuleReads = [namedCapsuleRead, plainCapsuleRead, unreadCapsule]
-  for (const read of capsuleReads.slice(1)) {
-    if (read === null) continue
-    expect(read.shape).toEqual(namedCapsuleRead.shape)
-  }
-  // The two tones spend their inset differently on purpose — the hairline draws
-  // a 1px border where the fill has none, and pays for it out of the padding — so
-  // what has to agree is the inset that reaches the digit, not the declaration:
-  // 4px of padding behind a 1px border is the solid tone's 5px. Reading only the
-  // declaration would let the hairline capsule run a pixel wider than the fill
-  // beside it and still pass.
-  expect(capsuleReads.map(read => read?.inset))
-    .toEqual([namedCapsuleRead.inset, namedCapsuleRead.inset, namedCapsuleRead.inset])
-  for (const read of capsuleReads) {
-    // One character keeps the box square: the shared rule's 18px floor, not the
-    // digit's own advance, decides the width — which is what seats one digit in
-    // a circle instead of an oval. A wider count is allowed to widen the pill
-    // (`99+` is the widest), so the square is claimed only where the content is
-    // one character. This is read as a box rather than as a declaration because
-    // `min-width` is a floor the content can still push past.
-    if (read === null || read.text.length !== 1) continue
-    expect(read.box.height).toBe(read.box.width)
-  }
-  const edgeLeft = async (locator: Locator): Promise<number> => Math.round(await locator.evaluate(element => element.getBoundingClientRect().x))
-  const edgeRight = async (locator: Locator): Promise<number> => Math.round(await locator.evaluate(element => element.getBoundingClientRect().right))
-  // One content column, measured rather than assumed: a Member circle hangs in
-  // the row's gutter on every row — counted or not — and everything the row says
-  // opens on the column after it, in both sections; the section heading opens on
-  // that same column. The whole promise of this layout is that heading, identity,
-  // and gist read down one inset instead of three, so a row that drifts sideways
-  // fails here. The count then closes the identity line one line-gap left of the
-  // instant, which is where a reader scans for what is still waiting.
-  const column = await inboxPage.evaluate(root => [...root.querySelectorAll('section')].map(section => {
-    const heading = section.querySelector('h2') as HTMLElement
-    const range = document.createRange()
-    range.selectNodeContents(heading)
-    const box = (selector: string, row: Element): DOMRect => (row.querySelector(selector) as HTMLElement).getBoundingClientRect()
-    const left = (selector: string, row: Element): number => Math.round(box(selector, row).left)
-    return {
-      heading: Math.round(range.getBoundingClientRect().left),
-      rows: [...section.querySelectorAll('button')].map(row => {
-        const badge = row.querySelector('[data-team-count-badge]') as HTMLElement | null
-        const actor = row.querySelector('[class*="rowActor"]') as HTMLElement
-        return {
-          actor: left('[class*="rowActor"]', row),
-          actorWidth: Math.round((actor.querySelector('[role="img"]') as HTMLElement).getBoundingClientRect().width),
-          actorLabel: (actor.querySelector('[role="img"]') as HTMLElement).getAttribute('aria-label'),
-          badgeToTime: badge === null ? null : Math.round(box('time', row).left - badge.getBoundingClientRect().right),
-          crumb: left('[class*="rowCrumb"]', row),
-          preview: left('[class*="rowPreview"]', row),
-          text: (row.querySelector('[class*="rowPreview"]') as HTMLElement).textContent,
-          // One Workspace on screen, so no row prints the name that never varies.
-          workspace: row.querySelector('[class*="rowWorkspace"]') === null ? null : 1,
-        }
-      }),
-    }
-  }))
-  expect(column.length).toBeGreaterThan(0)
-  // The leading cluster is the Host's own roster, drawn: one 18px face per owner,
-  // —6px of overlap per neighbour, and the same again for a `+N` chip. The two
-  // names below are the Channel feed's own words, so 「谁在这个 Task 上」 reads the
-  // same on both surfaces; a Thread with no live owner falls back to whoever its
-  // newest fact came from, which is what the taskless rows above exercise.
-  const inboxNow = scaffold.ctx.agentTeam.inbox({ workspaceId: inboxWorkspace.id })
-  const hostRows = [...inboxNow.items, ...inboxNow.recent]
-  const clusterWidth = (owners: number): number => owners === 0 ? 18 : 18 + 12 * (Math.min(owners, 3) - 1) + (owners > 3 ? 12 : 0)
-  for (const section of column) {
-    for (const row of section.rows) {
-      const item = hostRows.find(candidate => (candidate.previewText ?? '') === row.text)
-      expect(item).toBeDefined()
-      expect(row.actorLabel).toBe(item!.claimOwners.length === 0
-        ? `最新来自 @${item!.newestActor.name}`
-        : `由 ${item!.claimOwners.map(owner => `@${owner.name}`).join(', ')} 处理`)
-      expect(row.actorWidth).toBe(clusterWidth(item!.claimOwners.length))
-      // The text column follows the cluster that is really drawn: a row pays one
-      // face's width per face it has and nothing for the stack it could have had.
-      // Reserving the widest stack is what used to put 36px of empty space in
-      // front of the identity on every single-face row.
-      expect(row.crumb).toBe(row.actor + row.actorWidth + 8)
-      expect(row.preview).toBe(row.crumb)
-      // The section heading is pinned to the one-face column — the row's own 8px
-      // inset plus one 18px face plus the line's 8px gap — which is the column
-      // every row without a stack opens on, so the section still reads as one
-      // block wherever a row is not actually carrying a stack.
-      expect(section.heading).toBe(row.actor + 26)
-      if (row.badgeToTime !== null) expect(row.badgeToTime).toBe(8)
-      expect(row.workspace).toBeNull()
-    }
-  }
-  // The two times close one column on the right.
-  expect(await edgeRight(inboxRow.locator('time'))).toBe(await edgeRight(plainRow.locator('time')))
-  await page.screenshot({ path: join(UI07_SHOTS, 'inbox-page-desktop.png'), fullPage: true })
-  // Keyboard: a row is one control, and the ring is the only chrome it grows —
-  // around both of its lines, not around the count. Tab first, because a script
-  // `focus()` alone leaves the browser's focus-visible heuristic cold.
-  await page.keyboard.press('Tab')
-  await inboxRow.focus()
-  await inboxRow.scrollIntoViewIfNeeded()
-  const rowRing = await focusRing(page, '[data-team-inbox] button[data-named]')
-  expect(rowRing?.focusVisible).toBe(true)
-  expect(rowRing?.outlineStyle).toBe('solid')
-  expect(rowRing?.outlineWidth).toBe('2px')
-  await settleAnimations(page)
-  await page.screenshot({ path: join(UI07_SHOTS, 'inbox-row-focus.png'), fullPage: true })
-
-  // Opening the row's Thread acknowledges the mention durably: the badge and the
-  // row drop through the existing auto-ack read, and Back remembers the Inbox it
-  // was entered from — it reads 「返回收件箱列表」 and lands back on this list. The
-  // row that merely moved is still waiting, so the badge lands on its count rather
-  // than zero — and the row just read is not gone from the page either: it comes
-  // back under 「最近活跃」 without a count, while the queue keeps the one still
-  // waiting.
-  await inboxRow.click()
-  await page.locator('[data-team-thread]').waitFor()
-  await expectSidebarUnread(baseUnread === 0 ? '1' : String(baseUnread + 1))
-  await page.getByRole('button', { name: '返回收件箱列表' }).click()
-  await page.locator('[data-team-inbox]').waitFor()
-  // Wait on the section rather than on a row count: a row count of zero is also
-  // what the entry frame shows, so only the section proves the fetch settled.
-  await page.locator('[data-team-inbox]').getByRole('heading', { name: '最近活跃' }).waitFor({ timeout: 30_000 })
-  await expect.poll(async () => await inboxRow.count()).toBe(1)
-  await expect.poll(async () => await inboxRow.locator('[data-team-count-badge]').count()).toBe(0)
-  await expect.poll(async () => await plainRow.count()).toBe(1)
-  await expect.poll(async () => await plainRow.textContent()).toContain('工程侧同步，无需决策')
-  await expect.poll(async () => await plainRow.locator('[data-team-count-badge]').count()).toBe(1)
-  // A read row keeps the leading column instead of sliding left: the same Thread
-  // moves between the two sections, so it reads down one column either way, and
-  // a read row is the queue row minus its count rather than a differently shaped
-  // object — both still open on the person who moved them.
-  expect(await edgeLeft(inboxRow.locator('[class*="rowActor"]'))).toBe(await edgeLeft(plainRow.locator('[class*="rowActor"]')))
-  expect(await edgeLeft(inboxRow.locator('[class*="rowCrumb"]'))).toBe(await edgeLeft(plainRow.locator('[class*="rowCrumb"]')))
-  // Reading the second row drains the queue the same way, and a drained queue is
-  // no longer the empty page: both Threads the reader took part in come back as
-  // the 「最近活跃」 tail, so the settled face is that section. The queue's own
-  // heading and count line go with its rows, and the tail's rows carry no count
-  // capsule — zero is the absence of a badge rather than a badge reading zero.
-  // The empty copy is left to the reader who has neither, which the component
-  // spec covers, since this journey's reader always took part somewhere. Wait
-  // for the section rather than for rows: rows are absent while the page loads.
-  await plainRow.click()
-  await page.locator('[data-team-thread]').waitFor()
-  await expectSidebarUnread(baseUnread === 0 ? null : String(baseUnread))
-  await page.getByRole('button', { name: '返回收件箱列表' }).click()
-  await page.locator('[data-team-inbox]').waitFor()
-  await page.locator('[data-team-inbox]').getByRole('heading', { name: '最近活跃' }).waitFor({ timeout: 30_000 })
-  // The two rows this test read must have left the 「需要我」 queue. The queue
-  // itself may still hold other unread — the supervision notices this
-  // credential-free journey's failed model turns mint along the way — so the
-  // assertion is about the read rows' seat, not about the section vanishing.
-  await expect.poll(async () => await page.locator('[data-team-inbox] section')
-    .filter({ hasText: '需要我' })
-    .getByText('请 Human 决策的讨论').count()).toBe(0)
-  await expect.poll(async () => await page.locator('[data-team-inbox] section')
-    .filter({ hasText: '需要我' })
-    .getByText('工程侧同步，无需决策').count()).toBe(0)
-  await expect.poll(async () => await inboxRow.count()).toBe(1)
-  await expect.poll(async () => await plainRow.count()).toBe(1)
-  await expect.poll(async () => await inboxRow.locator('[data-team-count-badge]').count()).toBe(0)
-  await expect.poll(async () => await plainRow.locator('[data-team-count-badge]').count()).toBe(0)
-  await page.screenshot({ path: join(UI07_SHOTS, 'inbox-page-recent.png'), fullPage: true })
-  await expect.poll(async () => await page.locator('button[class*="inboxCard"]').getAttribute('aria-current')).toBe('page')
-
-  // Both Threads above are taskless, so they only ever exercise the fallback: a
-  // row names whoever moved a Thread nobody claimed. A Task's row is the case the
-  // leading column is laid out for, and it leads with the same stack, the same
-  // rule, and the same words the Channel feed's Thread entry row leads with.
-  // Seeded here on real Host facts — a Task thread an Agent opens, plus the Claims
-  // its peers put on it — because a stack is the one thing a fake row could too
-  // easily fake. Every enabled Member still live in this Channel claims it, and the
-  // row is read against whatever roster the Host really has: this journey archives
-  // builder before it reaches the Inbox, and a peer cannot be provisioned here at
-  // all — a direct `agentTeam.addMember` call mounts no `team-member` preset in
-  // this lane (that call path resolves the shipped presets only, at boot as much as
-  // at the end), while the Client's own dialog provisions Members normally — so the
-  // count is asserted rather than assumed. The stack's geometry is what scales — one
-  // face or three, the row pays for exactly the faces it draws — and the multi-face
-  // shape itself is pinned in the Client component spec and the Host's claim-owner
-  // spec.
-  const stackStarted = await scaffold.ctx.agentTeam.sendMessageForAgent(inboxAgent, {
-    requestId: 'm2-09-stack-task' as never, workspaceId: inboxWorkspace.id, channelRef: deliveryChannel.channelRef,
+  // ── Task stack fixture for the Tasks board ───────────────────────────────
+  // The Tasks page below reads its lanes against a Task seeded here on real
+  // Host facts — a Task thread an Agent opens, plus the Claims its peers put
+  // on it — because a Claim-driven lane is the one shape a fake row could too
+  // easily fake. Every enabled Member still live in the Task's Channel claims
+  // it, and the board is read against whatever roster the Host really has:
+  // this journey archives builder before this leg, and a peer cannot be
+  // provisioned here at all — a direct `agentTeam.addMember` call mounts no
+  // `team-member` preset in this lane (that call path resolves the shipped
+  // presets only, at boot as much as at the end), while the Client's own
+  // dialog provisions Members normally — so the count is asserted rather than
+  // assumed. reviewer stays an active delivery Member and drives the fixtures
+  // on the Human's behalf.
+  const fixtureWorkspace = scaffold.ctx.workspaceRegistry.list()[0]!
+  const fixtureChannels = scaffold.ctx.agentTeam.view({ workspaceId: fixtureWorkspace.id }).channels
+  const deliveryChannel = fixtureChannels.find((channel: { name: string }) => channel.name === 'delivery')!
+  const fixtureReviewer = scaffold.ctx.agentTeam.members({ workspaceId: fixtureWorkspace.id }).find((entry: { member: { handle: string } }) => entry.member.handle === 'reviewer')!
+  const fixtureAgent = scaffold.ctx.agents.get(fixtureReviewer.member.sessionId)!
+  const stackStarted = await scaffold.ctx.agentTeam.sendMessageForAgent(fixtureAgent, {
+    requestId: 'm2-09-stack-task' as never, workspaceId: fixtureWorkspace.id, channelRef: deliveryChannel.channelRef,
     asTask: true, body: '叠放校验：谁在这个 Task 上', recipients: [scaffold.ctx.agentTeam.status().humanMemberId],
   })
   if (stackStarted.kind !== 'committed') throw new Error(`stack fixture was rejected: ${stackStarted.kind}`)
   const stackTaskRef = stackStarted.task!.taskRef
-  const stackThreadRef = stackStarted.thread.threadRef
   // Only a Member of the Task's own Channel may claim it, so the roster to draw
   // from is the Channel's, not the Workspace's.
-  const channelMemberIds = new Set(scaffold.ctx.agentTeam.view({ workspaceId: inboxWorkspace.id }).members
+  const channelMemberIds = new Set(scaffold.ctx.agentTeam.view({ workspaceId: fixtureWorkspace.id }).members
     .filter((membership: { channelRef: string }) => membership.channelRef === deliveryChannel.channelRef)
     .map((membership: { memberId: string }) => membership.memberId))
   const claimants = scaffold.ctx.agentTeam.members()
@@ -2596,8 +2133,7 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
       && scaffold.ctx.agents.get(entry.member.sessionId as never) !== undefined)
     .slice(0, 3)
   // A Member of this Channel is live, so the Task has an owner to lead with rather
-  // than falling back to `newestActor` — which is the branch the two rows above
-  // already covered.
+  // than falling back to whoever its newest fact came from.
   expect(claimants.length).toBeGreaterThanOrEqual(1)
   for (const [index, entry] of claimants.entries()) {
     const claimant = scaffold.ctx.agents.get(entry.member.sessionId as never)!
@@ -2605,75 +2141,23 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
     // the read that also hands back the revision the write is based on. The
     // Claim itself is what makes the claimant a follower.
     const read = await scaffold.ctx.agentTeam.readThreadForAgent(claimant, {
-      requestId: `m2-09-stack-read-${index}` as never, workspaceId: inboxWorkspace.id, taskRef: stackTaskRef,
+      requestId: `m2-09-stack-read-${index}` as never, workspaceId: fixtureWorkspace.id, taskRef: stackTaskRef,
     })
     const claimed = await scaffold.ctx.agentTeam.changeClaimForAgent(claimant, {
-      requestId: `m2-09-stack-claim-${index}` as never, workspaceId: inboxWorkspace.id, taskRef: stackTaskRef,
+      requestId: `m2-09-stack-claim-${index}` as never, workspaceId: fixtureWorkspace.id, taskRef: stackTaskRef,
       action: 'claim', direction: `叠放校验 ${index + 1}`, baseRevision: read.thread.revision,
     })
     if (claimed.kind !== 'committed') throw new Error(`stack Claim was rejected: ${claimed.kind}`)
   }
-  const stackRow = page.locator('[data-team-inbox] button').filter({ hasText: '叠放校验：谁在这个 Task 上' })
-  await expect.poll(async () => await stackRow.count(), { timeout: 30_000 }).toBe(1)
-  // The cluster is the Host's own roster made pixels: one face per owner, in
-  // claim order, under the same words the Channel feed uses — and the row around
-  // it pays for exactly those faces, so the widest stack costs the rows that
-  // carry one and no row a pixel more.
-  const stackBox = await stackRow.evaluate(row => {
-    const cluster = row.querySelector('[class*="rowActor"] [role="img"]') as HTMLElement
-    const gutter = row.querySelector('[class*="rowActor"]') as HTMLElement
-    const crumb = row.querySelector('[class*="rowCrumb"]') as HTMLElement
-    return {
-      label: cluster.getAttribute('aria-label'),
-      width: Math.round(cluster.getBoundingClientRect().width),
-      circles: cluster.querySelectorAll('span').length,
-      // The faces the row really has, then the line's own 8px gap.
-      inset: Math.round(crumb.getBoundingClientRect().left - gutter.getBoundingClientRect().left),
-    }
-  })
-  const stackItem = scaffold.ctx.agentTeam.inbox({ workspaceId: inboxWorkspace.id }).items
-    .find(item => item.thread.threadRef === stackThreadRef)!
-  // Every claimant the Host accepted is an owner on the row, and the row paid one
-  // face per owner rather than the width of the stack it could have carried.
-  expect(stackItem.claimOwners.length).toBe(claimants.length)
-  expect(stackItem.claimOwners.map(owner => owner.name).sort()).toEqual(
-    claimants.map((entry: { member: { handle: string } }) => entry.member.handle).sort())
-  expect(stackBox.circles).toBe(Math.min(stackItem.claimOwners.length, 3) + (stackItem.claimOwners.length > 3 ? 1 : 0))
-  expect(stackBox.label).toBe(`由 ${stackItem.claimOwners.map(owner => `@${owner.name}`).join(', ')} 处理`)
-  expect(stackBox.width).toBe(clusterWidth(stackItem.claimOwners.length))
-  expect(stackBox.inset).toBe(stackBox.width + 8)
-  await page.screenshot({ path: join(UI07_SHOTS, 'inbox-row-owners-desktop.png'), fullPage: true })
 
-  // The whole queue clears in one action: 「全部已读」 reads every Thread that
-  // still holds unread for this reader, so the one row the queue holds here — the
-  // Task Thread that named the Human — leaves the queue, the queue's own heading
-  // and count line go with it, and the entry's dot drops to whatever unread the
-  // read left behind rather than to a number this button prints. Where the row
-  // lands afterwards is the Host's admission rule, not this button's promise: the
-  // tail is the Threads this reader wrote in, and nobody wrote in this one, so the
-  // row leaves the page for both slices while the ledger still holds the Thread.
-  const inboxMarkAll = page.locator('[data-team-inbox]').getByRole('button', { name: '全部已读' })
-  await expect.poll(async () => await inboxMarkAll.count()).toBe(1)
-  expect(await inboxMarkAll.evaluate(button => button.closest('[class*="headerActions"]') !== null)).toBe(true)
-  await expect.poll(async () => await page.locator('[data-team-inbox]').getByRole('heading', { name: '需要我' }).count()).toBe(1)
-  expect(await inboxMarkAll.isDisabled()).toBe(false)
-  await inboxMarkAll.click()
-  await page.locator('[data-team-inbox]').getByRole('heading', { name: '最近活跃' }).waitFor({ timeout: 30_000 })
-  await expect.poll(async () => await page.locator('[data-team-inbox]').getByRole('heading', { name: '需要我' }).count()).toBe(0)
-  await expect.poll(async () => await stackRow.count()).toBe(0)
-  const drainedUnread = scaffold.ctx.agentTeam.inbox({ workspaceId: inboxWorkspace.id }).totalUnreadCount
-  await expectSidebarUnread(drainedUnread === 0 ? null : String(drainedUnread))
-  await settleAnimations(page)
-  await page.screenshot({ path: join(UI07_SHOTS, 'inbox-mark-all-read-desktop.png'), fullPage: true })
-
-  // The Tasks page is the Human's whole-Team view of the same ledger the Inbox
-  // queue reads: every Task with its live standing, and the sub-tasks an Agent
+  // The Tasks page is the Human's whole-Team view of the ledger the Channel
+  // rows write: every Task with its live standing, and the sub-tasks an Agent
   // split underneath their parent, the parent carrying the done/total progress
   // count. The sub-task is seeded here on a real Host fact — a taskful start
   // naming the stack Task as its parent — because the indented child and the
   // count beside the parent are the one shape this page exists for.
-  const subtaskStarted = await scaffold.ctx.agentTeam.sendMessageForAgent(inboxAgent, {
-    requestId: 'm2-09-stack-subtask' as never, workspaceId: inboxWorkspace.id, channelRef: deliveryChannel.channelRef,
+  const subtaskStarted = await scaffold.ctx.agentTeam.sendMessageForAgent(fixtureAgent, {
+    requestId: 'm2-09-stack-subtask' as never, workspaceId: fixtureWorkspace.id, channelRef: deliveryChannel.channelRef,
     asTask: true, parentTaskRef: stackTaskRef, body: '叠放校验：拆分出的第一步',
   })
   if (subtaskStarted.kind !== 'committed') throw new Error(`subtask fixture was rejected: ${subtaskStarted.kind}`)
@@ -2766,7 +2250,7 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   // Narrow: the Tasks entry rides the drawer-era wide surface — the opener
   // expands the closed drawer and the Tasks card sits in the browser it
   // reveals — and the page it opens keeps every row inside the 390px frame.
-  // The Inbox page still overlays the phone width, so fold it back before
+  // The Tasks page still overlays the phone width, so fold it back before
   // opening the drawer.
   await page.setViewportSize({ width: 390, height: 844 })
   await foldRightSidebar()
@@ -2910,15 +2394,15 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
 
   await page.getByRole('button', { name: '# delivery' }).click()
   await page.getByRole('heading', { name: '# delivery' }).waitFor()
-  await page.locator('button[class*="inboxCard"]').focus()
+  await page.locator('button[class*="tasksCard"]').focus()
   await page.keyboard.press('Space')
-  await page.locator('[data-team-inbox]').waitFor()
-  const inboxEntry = page.locator('button[class*="inboxCard"]')
-  await expect.poll(async () => await inboxEntry.getAttribute('aria-current')).toBe('page')
+  await page.locator('[data-team-tasks]').waitFor()
+  const tasksEntry = page.locator('button[class*="tasksCard"]')
+  await expect.poll(async () => await tasksEntry.getAttribute('aria-current')).toBe('page')
 
   // An Agent card is the one Team row that hands the center seat to a Member
   // Session, so the two claims must never both stand: the Agent card takes the
-  // sidebar's current-page marker and the Inbox entry stands down — it is the
+  // sidebar's current-page marker and the Tasks entry stands down — it is the
   // remembered face underneath, not a second current page — while the seat
   // itself swaps from the Human's own conversation to the Member's, which the
   // shipped conversation content records as its bound session id.
@@ -2926,24 +2410,24 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   const liveAgentName = await liveAgentCard.getAttribute('aria-label')
   const humanConversationSession = await page.locator('[data-conversation-content]').first().getAttribute('data-conversation-session')
   await liveAgentCard.click()
-  await page.locator('[data-team-inbox]').waitFor({ state: 'detached' })
+  await page.locator('[data-team-tasks]').waitFor({ state: 'detached' })
   await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor()
   await expect.poll(async () => await page.locator('[aria-current="page"]').count()).toBe(1)
   await expect.poll(async () => await page.locator('[aria-current="page"]').getAttribute('aria-label')).toBe(liveAgentName)
-  await expect.poll(async () => await inboxEntry.getAttribute('aria-current')).toBeNull()
+  await expect.poll(async () => await tasksEntry.getAttribute('aria-current')).toBeNull()
   await expect.poll(async () => await page.locator('[data-conversation-content]').first().getAttribute('data-conversation-session')).not.toBe(humanConversationSession)
   await settleLayout(page)
   await page.screenshot({ path: join(UI07_SHOTS, 'center-under-member-session.png'), fullPage: true })
-  // Asking for the Inbox is Team navigation: it releases the Member Session and
-  // puts the reader back on the page they were reading, marker included — one
-  // marked row at every step, never two and never none. The seat matters as
-  // much as the sidebar here: the shipped conversation always keeps some
-  // session's composer, so the page the reader asked for is only really back
-  // once the seat rebinds the Human's own conversation.
-  await inboxEntry.click()
-  await page.locator('[data-team-inbox]').waitFor()
+  // Asking for the Tasks page is Team navigation: it releases the Member
+  // Session and puts the reader back on the page they were reading, marker
+  // included — one marked row at every step, never two and never none. The
+  // seat matters as much as the sidebar here: the shipped conversation always
+  // keeps some session's composer, so the page the reader asked for is only
+  // really back once the seat rebinds the Human's own conversation.
+  await tasksEntry.click()
+  await page.locator('[data-team-tasks]').waitFor()
   await expect.poll(async () => await page.locator('[aria-current="page"]').count()).toBe(1)
-  await expect.poll(async () => await inboxEntry.getAttribute('aria-current')).toBe('page')
+  await expect.poll(async () => await tasksEntry.getAttribute('aria-current')).toBe('page')
   await expect.poll(async () => await page.locator('[data-conversation-content]').first().getAttribute('data-conversation-session')).toBe(humanConversationSession)
 
   // The session-history audit page assembles in the real Web bundle: the Agent
@@ -2985,16 +2469,16 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   // queued entry (assigned through the same queueAssign Remote the dialog
   // writes), and the dialog renders 正在处理/待开始 with the Task, note, and
   // assigner. Screenshots carry the desktop and 390×844 dialog surfaces.
-  const queueReviewer = scaffold.ctx.agentTeam.members({ workspaceId: inboxWorkspace.id })
+  const queueReviewer = scaffold.ctx.agentTeam.members({ workspaceId: fixtureWorkspace.id })
     .find((status: { member: { handle: string } }) => status.member.handle === 'reviewer')
   expect(queueReviewer).toBeDefined()
   const queueTask = (await scaffold.ctx.agentTeam.sendMessage({
-    requestId: 'm2-10-queue-task' as never, workspaceId: inboxWorkspace.id, channelRef: deliveryChannel.channelRef,
+    requestId: 'm2-10-queue-task' as never, workspaceId: fixtureWorkspace.id, channelRef: deliveryChannel.channelRef,
     body: '队列验收任务', asTask: true,
   })) as { task?: { taskRef: string } }
   expect(queueTask.task).toBeDefined()
   const queueAssigned = await scaffold.ctx.agentTeam.queueAssign({
-    requestId: 'm2-10-queue-assign' as never, workspaceId: inboxWorkspace.id, memberId: (queueReviewer! as unknown as { member: { memberId: string } }).member.memberId,
+    requestId: 'm2-10-queue-assign' as never, workspaceId: fixtureWorkspace.id, memberId: (queueReviewer! as unknown as { member: { memberId: string } }).member.memberId,
     items: [{ taskRef: queueTask.task!.taskRef, note: '按队列顺序执行' }],
   })
   expect(queueAssigned).toMatchObject({ kind: 'committed' })
@@ -3649,8 +3133,9 @@ it('configures the Human profile from Settings in real Web', async () => {
   await expect.poll(async () => await panel.locator('img').count()).toBe(0)
   await expect.poll(() => scaffold!.ctx.agentTeam.humanProfile().avatarRef).toBeUndefined()
   await expect.poll(async () => await panel.getByRole('button', { name: '上传头像' }).count()).toBe(1)
-  // The readable bytes go back in: the Inbox leg below draws the compact stack
-  // from the same profile, and a seat can only prove that with a picture.
+  // The readable bytes go back in: the Message Center leg below draws the
+  // compact stack from the same profile, and a seat can only prove that with a
+  // picture.
   await panel.locator('input[type="file"]').setInputFiles(avatarPath)
   await expect.poll(async () => await panel.locator('img').count()).toBe(1)
   await panel.getByRole('button', { name: '关闭' }).click()
@@ -3678,25 +3163,6 @@ it('configures the Human profile from Settings in real Web', async () => {
   expect(await humanPicture.getAttribute('src')).toMatch(/^data:image\/png;base64,/)
   await page.screenshot({ path: join(UI09_SHOTS, 'renamed-human-in-timeline.png'), fullPage: true })
 
-  // The identity is not page-local either. The Inbox row that names the Human
-  // leads with the profile picture in the very circle an Agent's initial fills
-  // — the same seat, the same 18px geometry — and the row reads the display
-  // name rather than the durable `member:human` id no Agent roster holds.
-  await page.locator('button[class*="inboxCard"]').click()
-  const identityRow = page.locator('[data-team-inbox] button').filter({ hasText: 'PROFILE-NAME-MARKER' })
-  await expect.poll(async () => await identityRow.count(), { timeout: 30_000 }).toBe(1)
-  const identityStack = identityRow.locator('[class*="rowActor"] [role="img"]')
-  const identityPicture = identityStack.locator('img')
-  await expect.poll(async () => await identityPicture.count()).toBe(1)
-  expect(await identityPicture.getAttribute('src')).toMatch(/^data:image\/png;base64,/)
-  expect(await identityStack.getAttribute('aria-label')).toContain('@Ada')
-  const identityGeometry = await identityStack.evaluate(cluster => {
-    const rect = cluster.getBoundingClientRect()
-    return { width: Math.round(rect.width), height: Math.round(rect.height), radius: getComputedStyle(cluster.firstElementChild!).borderTopLeftRadius }
-  })
-  expect(identityGeometry).toEqual({ width: 18, height: 18, radius: '50%' })
-  await page.screenshot({ path: join(UI09_SHOTS, 'human-identity-in-inbox-stack.png'), fullPage: true })
-
   // ── Human Message center (消息中枢) ────────────────────────────────────
   // The third global face, over the ledger this journey already seeded: the
   // topics tab lists the Threads the flow created, the messages tab the
@@ -3709,6 +3175,23 @@ it('configures the Human profile from Settings in real Web', async () => {
   await center.waitFor()
   const topicRows = center.locator('[data-team-messages-topic]')
   await expect.poll(async () => await topicRows.count()).toBeGreaterThan(0)
+  // The identity is not page-local either. The topic row that names the Human's
+  // own Thread leads with the profile picture in the very circle an Agent's
+  // initial fills — the same seat, the same 18px geometry — drawn from the
+  // Client's one Human projection rather than the durable `member:human` id no
+  // Agent roster holds.
+  const identityRow = topicRows.filter({ hasText: 'PROFILE-NAME-MARKER' })
+  await expect.poll(async () => await identityRow.count(), { timeout: 30_000 }).toBe(1)
+  const identityStack = identityRow.locator('[class*="rowActor"] [role="img"]')
+  const identityPicture = identityStack.locator('img')
+  await expect.poll(async () => await identityPicture.count()).toBe(1)
+  expect(await identityPicture.getAttribute('src')).toMatch(/^data:image\/png;base64,/)
+  const identityGeometry = await identityStack.evaluate(cluster => {
+    const rect = cluster.getBoundingClientRect()
+    return { width: Math.round(rect.width), height: Math.round(rect.height), radius: getComputedStyle(cluster.firstElementChild!).borderTopLeftRadius }
+  })
+  expect(identityGeometry).toEqual({ width: 18, height: 18, radius: '50%' })
+  await page.screenshot({ path: join(UI09_SHOTS, 'human-identity-in-message-center-stack.png'), fullPage: true })
   await settleAnimations(page)
   await page.screenshot({ path: join(UI09_SHOTS, 'message-center-topics.png'), fullPage: true })
   // One search box drives both faces through the Host: the subject the flow
@@ -3728,6 +3211,9 @@ it('configures the Human profile from Settings in real Web', async () => {
   // both directions on a seeded ledger.
   await expect.poll(async () => await messageRows.locator('[data-direction="sent"]').count()).toBeGreaterThan(0)
   await expect.poll(async () => await center.locator('[class*="processingPill"]').count()).toBeGreaterThan(0)
+  // The rows read the Human by the display name rather than the durable
+  // `member:human` id no Agent roster holds.
+  await expect.poll(async () => await messageRows.filter({ hasText: 'PROFILE-NAME-MARKER' }).locator('[class*="senderName"]').textContent()).toBe('Ada')
   // The inline reply runs the real Human path: the composer anchors on the
   // Thread's revision, Enter sends, and — when the answer names a Member who
   // does not follow the Thread — the confirmation detour continues the same
