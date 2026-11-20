@@ -413,6 +413,34 @@ export interface AgentTeamSetMemberStatusResult {
 }
 
 /**
+ * Result of the Member status tool path. A plain declaration commits or
+ * resolves as before; `free` is intercepted into the approval flow and answers
+ * `requested` — the declared status sits at `waiting` under the pending mark,
+ * and the Human or the designated Leader decides the request.
+ */
+export type AgentTeamSetMemberStatusToolResult =
+  | AgentTeamSetMemberStatusResult
+  | {
+    readonly kind: 'requested'
+    readonly receipt: AgentTeamOperationReceipt
+    readonly member: AgentTeamAgentMember
+    readonly status: 'waiting'
+  }
+
+/**
+ * Leader intent to decide one Member's pending free request through
+ * `team_agree_agent_free`. The tool's agree/deny wording translates into the
+ * ledger's granted/denied at the Host boundary; the ledger never sees the
+ * tool enum.
+ */
+export interface AgentTeamMemberFreeDecisionRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly workspaceId: WorkspaceId
+  readonly memberId: AgentTeamMemberId
+  readonly decision: 'agree' | 'deny'
+}
+
+/**
  * Result of a self-declared free request: the declared status moved to
  * `waiting` and the pending `freeRequest` mark sits on the Member record.
  */

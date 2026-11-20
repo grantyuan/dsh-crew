@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import AgentTeam, { AGENT_TEAM_ASSISTANT_HANDLE, AGENT_TEAM_ASSISTANT_MEMBER_ID, AGENT_TEAM_RECALLED_BODY_TOMBSTONE, AgentTeamDmDeliveryError, markAgentTeamPreset } from '@grantyuan/dsh-crew/host'
+import AgentTeam, { AGENT_TEAM_ASSISTANT_HANDLE, AGENT_TEAM_ASSISTANT_MEMBER_ID, AGENT_TEAM_RECALLED_BODY_TOMBSTONE, AgentTeamDmDeliveryError, agentTeamWorkStatusOf, markAgentTeamPreset } from '@grantyuan/dsh-crew/host'
 import { formatTeamTimestamp } from '@grantyuan/dsh-crew/time-format'
 import { registerContextTools } from './context-tools.ts'
 import { member, service, workspaceOf, workspaceParam, type TeamToolAgent } from './host-access.ts'
@@ -588,16 +588,23 @@ function messageOutcome(result: Awaited<ReturnType<AgentTeam['sendMessageForAgen
 
 const teamSetStatus = markAgentTeamPreset(defineTool({
   name: 'team_set_status',
-  description: 'Declare your own work status — how reachable you are, visible to the whole Team. `idle` when nothing is assigned to you; `waiting` when you have stopped to await another Member\'s or the Human\'s feedback and cannot progress; `free` when you are off duty between stretches or outside working time — while free, only the Human and your designated leader can reach you; `busy` when the Human or your leader asked you to hold a focused stretch and declined external messages — same reachability as free. `working` is not settable here: the Host lands it automatically whenever a Human or leader message reaches you. Close every turn whose owed work is delivered with one of idle, waiting, or free — that call is your turn\'s completion signal, and a stop without any tool call is treated as a faulty round.',
+  description: 'Declare your own work status — how reachable you are, visible to the whole Team. `idle` when nothing is assigned to you; `waiting` when you have stopped to await another Member\'s or the Human\'s feedback and cannot progress; `free` when you are off duty between stretches or outside working time — free is approval-gated: this call submits a request instead of changing your status, you stay `waiting` and keep working while the Human or your designated leader decides it, and a denied request means you continue working (once granted, only the Human and your designated leader can reach you); `busy` when the Human or your leader asked you to hold a focused stretch and declined external messages — same reachability as free. `working` is not settable here: the Host lands it automatically whenever a Human or leader message reaches you. Close every turn whose owed work is delivered with one of idle, waiting, or free — that call is your turn\'s completion signal, and a stop without any tool call is treated as a faulty round.',
   parameters: {
-    status: { type: 'string', required: true, enum: ['busy', 'idle', 'waiting', 'free'], description: 'The declared work status. idle = unassigned; waiting = blocked on someone else\'s feedback; free = off duty, only the Human or your leader can summon you; busy = focused stretch requested by the Human or leader, external messages declined.' },
+    status: { type: 'string', required: true, enum: ['busy', 'idle', 'waiting', 'free'], description: 'The declared work status. idle = unassigned; waiting = blocked on someone else\'s feedback; free = request to go off duty — submitted for approval to the Human or your leader, and you keep working meanwhile; busy = focused stretch requested by the Human or leader, external messages declined.' },
     workspace: workspaceParam,
   },
   output: {
     schema: { type: 'object', additionalProperties: false, properties: {
       kind: { type: 'string', required: true }, status: { type: 'string', required: true }, memberId: { type: 'string' }, handle: { type: 'string' }, occurredAt: { type: 'string' },
     } },
-    render: (_args, value) => [{ type: 'text', text: `Status committed — @${value.handle} is now ${value.status}.` }],
+    // `free` lands as a request, never a commit: the answer states the
+    // routing and the keep-working discipline instead of a status change.
+    render: (_args, value) => {
+      if (value.kind === 'requested') {
+        return [{ type: 'text', text: 'Free request submitted — awaiting approval from the Human or your Team leader; keep working meanwhile.' }]
+      }
+      return [{ type: 'text', text: `Status committed — @${value.handle} is now ${value.status}.` }]
+    },
   },
   async execute(args, exec) {
     const agent = exec.agent
@@ -613,6 +620,40 @@ const teamSetStatus = markAgentTeamPreset(defineTool({
     return { kind: result.kind, status: result.status, memberId: result.member.memberId, handle: result.member.handle, occurredAt: result.receipt.occurredAt }
   },
 }))
+
+const teamAgreeAgentFree = defineTool({
+  name: 'team_agree_agent_free',
+  description: 'Decide a fellow Member\'s pending free request — the approval gate behind team_set_status\'s `free`. Only the designated leader of the Workspace may decide through this tool, and the ledger refuses any other caller; the Human decides the same requests in the Web Client. A request arrives as a Team Assistant notice naming the asking Member, who stays `waiting` and keeps working until you decide. decision=agree grants it: the Member is marked free — only the Human and its leader can reach it — until called back; decision=deny refuses it: the Member returns to idle and keeps working, so tell it directly when the timing matters. One pending request per Member, decided one call at a time.',
+  parameters: {
+    member: { type: 'string', required: true, description: "Full branded Member ref exactly as returned by Team tools, including the 'member:' prefix. An unambiguous abbreviation of the first 6+ UUID hex characters also resolves. The Member whose pending free request you are deciding." },
+    decision: { type: 'string', required: true, enum: ['agree', 'deny'], description: 'agree grants the request — the Member becomes free until called back; deny refuses it — the Member returns to idle and keeps working.' },
+    workspace: workspaceParam,
+  },
+  output: {
+    schema: { type: 'object', additionalProperties: false, properties: {
+      decision: { type: 'string', required: true }, memberId: { type: 'string', required: true }, handle: { type: 'string', required: true }, status: { type: 'string', required: true },
+    } },
+    render: (_args, value) => {
+      const granted = value.decision === 'granted'
+      return [{ type: 'text', text: [
+        `Committed — @${value.handle}'s free request ${granted ? 'granted' : 'denied'}; @${value.handle} is now ${value.status}.`,
+        ...(granted ? [] : ['The Member keeps working; it can ask again when genuinely off duty.']),
+      ].join('\n') }]
+    },
+  },
+  async execute(args, exec) {
+    const agent = exec.agent
+    if (agent === undefined) throw new Error('team_agree_agent_free requires an Agent session')
+    const host = service(agent)
+    const workspaceId = workspaceOf(args, agent)
+    if (args.member === undefined) throw new Error('team_agree_agent_free requires member')
+    if (args.decision !== 'agree' && args.decision !== 'deny') throw new Error('team_agree_agent_free decision must be agree or deny')
+    const result = await host.agreeAgentFreeForAgent(agent, {
+      requestId: requestId(agent.id, exec.callId), workspaceId, memberId: args.member as AgentTeamMemberId, decision: args.decision,
+    })
+    return { decision: result.decision, memberId: result.member.memberId, handle: result.member.handle, status: agentTeamWorkStatusOf(result.member) }
+  },
+})
 
 const teamClaim = defineTool({
   name: 'team_claim',
@@ -1309,6 +1350,7 @@ export function apply(ctx: Context): void {
   ctx.tools.register(teamThread)
   ctx.tools.register(teamMessage)
   ctx.tools.register(teamSetStatus)
+  ctx.tools.register(teamAgreeAgentFree)
   ctx.tools.register(teamClaim)
   ctx.tools.register(teamQueue)
   ctx.tools.register(teamView)

@@ -60,6 +60,7 @@ import { CompletionLiaison, INTERRUPT_PUSH_SUMMARY, LIAISON_REPORT_CHECK_MARKER,
 import { TruncationEscalator, truncationEscalationText, type TruncationLeader } from './truncation-escalation.ts'
 import { MemberWatchMonitor, memberWatchNoticeText, type MemberWatchNotice, type MemberWatchSample, type MemberWatchTask } from './member-watch.ts'
 import { queueAssignmentNotice, queueAdvanceNotice, queueReassignedNotice } from './queue-advance.ts'
+import { freeRequestNotice, freeDecisionNotice } from './free-request.ts'
 import { clearRouteStreak, modelFailoverNoticeText, noteRouteFailure, routeKeyOf, settlePromotion, supervisionExhaustedNoticeText, type RouteFailureState } from './model-failover.ts'
 import { ModelScheduleMonitor, modelScheduleSwitchNoticeText, sameScheduleRoute, type ModelScheduleBoundary } from './model-schedule.ts'
 import { StopScheduleMonitor } from './stop-schedule.ts'
@@ -210,7 +211,9 @@ import type {
   AgentTeamSetGatewayConfigResult,
   AgentTeamSetMemberStateRequest,
   AgentTeamSetMemberStatusRequest,
-  AgentTeamSetMemberStatusResult,
+  AgentTeamSetMemberStatusToolResult,
+  AgentTeamMemberFreeDecisionRequest,
+  AgentTeamDecideMemberFreeResult,
   AgentTeamStatus,
   AgentTeamTask,
   AgentTeamTaskRequest,
@@ -253,7 +256,7 @@ import type {
 
 export { agentTeamDomainSpec, agentTeamOperationSchema } from './spec.ts'
 export type * from './types.ts'
-export { AGENT_TEAM_HUMAN_HANDLE, AGENT_TEAM_HUMAN_MEMBER_ID, AGENT_TEAM_ASSISTANT_HANDLE, AGENT_TEAM_ASSISTANT_MEMBER_ID, AGENT_TEAM_INITIALIZE_REQUEST_ID, AGENT_TEAM_RECALLED_BODY_TOMBSTONE } from './ledger.ts'
+export { AGENT_TEAM_HUMAN_HANDLE, AGENT_TEAM_HUMAN_MEMBER_ID, AGENT_TEAM_ASSISTANT_HANDLE, AGENT_TEAM_ASSISTANT_MEMBER_ID, AGENT_TEAM_INITIALIZE_REQUEST_ID, AGENT_TEAM_RECALLED_BODY_TOMBSTONE, agentTeamWorkStatusOf } from './ledger.ts'
 export { HUMAN_PROFILE_DEFAULT_NAME, HUMAN_PROFILE_REPO_URL, HUMAN_PROFILE_SETTINGS_NAMESPACE, HUMAN_PROFILE_SETTINGS_SCHEMA, HUMAN_PROFILE_VERSION, assertValidHumanName, normalizeHumanName } from './human-profile.ts'
 export { humanAvatarsRoot } from './human-avatar.ts'
 export { AGENT_TEAM_TOOL_NAMES } from './member-runtime.ts'
@@ -5032,13 +5035,123 @@ export default class AgentTeam extends TypertRemoteService {
    * Agent-authored declared work status through `team_set_status`. The ledger
    * holds the Member-self authority: the caller may only declare its own
    * status, and `working` is rejected there because it lands only through the
-   * Host's delivery automation.
+   * Host's delivery automation. `free` never commits here: the free-approval
+   * rule intercepts it into the ledger's request op (status `waiting`, one
+   * pending mark), the committed request wakes the approvers with the
+   * request notice, and the tool-visible answer is `requested`.
    */
-  async setMemberStatusForAgent(agent: Agent, request: AgentTeamSetMemberStatusRequest): Promise<AgentTeamSetMemberStatusResult> {
+  async setMemberStatusForAgent(agent: Agent, request: AgentTeamSetMemberStatusRequest): Promise<AgentTeamSetMemberStatusToolResult> {
     const actor = this.memberCall(agent, request.workspaceId)
+    if (request.status === 'free') {
+      const requested = await this.requireLedger().requestMemberFree({ requestId: request.requestId, workspaceId: request.workspaceId, actor })
+      if (requested.committed) {
+        this.emitCommitted(requested.value.receipt)
+        void this.announceFreeRequest(requested.value.member)
+      }
+      return { kind: 'requested', receipt: requested.value.receipt, member: requested.value.member, status: 'waiting' }
+    }
     const result = await this.requireLedger().setMemberStatus({ ...request, actor })
     if (result.committed) this.emitCommitted(result.value.receipt)
     return result.value
+  }
+
+  /**
+   * The designated Leader's `team_agree_agent_free` decision (the Human's
+   * equivalent arrives through the Web Client remote): the tool's agree/deny
+   * wording translates into the ledger's granted/denied at THIS boundary —
+   * the ledger never sees the tool enum — and the ledger holds the
+   * human-or-leader authority. A committed decision wakes the Member and
+   * posts the decision notice under the deciding actor's authority, so a
+   * granted (sealed) Member still hears it.
+   */
+  async agreeAgentFreeForAgent(agent: Agent, request: AgentTeamMemberFreeDecisionRequest): Promise<AgentTeamDecideMemberFreeResult> {
+    const actor = this.memberCall(agent, request.workspaceId)
+    if (request.decision !== 'agree' && request.decision !== 'deny') {
+      throw new Error(`'${request.decision}' is not a free decision; a decision is 'agree' or 'deny'`)
+    }
+    const decision = request.decision === 'agree' ? 'granted' as const : 'denied' as const
+    const result = await this.requireLedger().decideMemberFree({
+      requestId: request.requestId, workspaceId: request.workspaceId, memberId: request.memberId, decision, actor,
+    })
+    if (result.committed) {
+      this.emitCommitted(result.value.receipt)
+      void this.announceFreeDecision(actor, result.value.member, decision)
+    }
+    return result.value
+  }
+
+  /**
+   * The free-approval wake: one ordinary Message from the given actor into
+   * one Channel, addressed to the explicit recipients. Failures log, never
+   * throw: the request and the decision are already durable ledger facts, so
+   * a sealed or unreachable recipient must not crash the commit path.
+   */
+  private async announceFreeNotice(actor: AgentTeamHumanActor | AgentTeamAssistantActor | AgentTeamMemberActor, input: {
+    readonly kind: 'request' | 'decision'
+    readonly workspaceId: WorkspaceId
+    readonly channelRef: AgentTeamChannelRef
+    readonly recipients: readonly AgentTeamMemberId[]
+    readonly body: string
+  }): Promise<void> {
+    try {
+      await this.sendMessageAs(actor, {
+        requestId: randomUUID() as AgentTeamRequestId,
+        workspaceId: input.workspaceId,
+        channelRef: input.channelRef,
+        body: input.body,
+        recipients: [...input.recipients],
+        asTask: false,
+      })
+    } catch (error) {
+      this.ctx.logger.warn(`agent-team: free ${input.kind} notice for '${input.recipients.join(', ')}' was not delivered: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * Request wake: the Team Assistant tells the Human and the Workspace's
+   * designated Leader that a Member is waiting for a decision — the Leader's
+   * own Channel carries it (the Human needs no Channel membership), falling
+   * back to the requester's Channel when nobody is designated.
+   */
+  private async announceFreeRequest(member: AgentTeamAgentMember): Promise<void> {
+    try {
+      const ledger = this.requireLedger()
+      const leader = this.designatedLeaderOf(member.workspaceId)
+      const recipients = leader === undefined ? [AGENT_TEAM_HUMAN_MEMBER_ID] : [AGENT_TEAM_HUMAN_MEMBER_ID, leader.memberId]
+      const channelRef = ledger.channelsForMember(leader === undefined ? member.memberId : leader.memberId, member.workspaceId)[0]
+      if (channelRef === undefined) throw new Error(`no Channel carries the free request of '${member.handle}'`)
+      await this.announceFreeNotice(agentTeamAssistantActor(), {
+        kind: 'request', workspaceId: member.workspaceId, channelRef, recipients, body: freeRequestNotice(member.handle),
+      })
+    } catch (error) {
+      this.ctx.logger.warn(`agent-team: free request notice for '${member.handle}' was not delivered: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * Decision wake: the deciding actor's own voice reaches the Member. A
+   * member actor (the Leader tool path) needs a Channel it joined that the
+   * Member is also in — the first shared Channel, like the queue's
+   * assignment routing; the Human path takes the Member's own first Channel.
+   */
+  private async announceFreeDecision(actor: AgentTeamHumanActor | AgentTeamMemberActor, member: AgentTeamAgentMember, decision: 'granted' | 'denied'): Promise<void> {
+    try {
+      const ledger = this.requireLedger()
+      const memberChannels = ledger.channelsForMember(member.memberId, member.workspaceId)
+      const deciderChannels = actor.kind === 'member'
+        ? new Set(ledger.channelsForMember(actor.memberId, member.workspaceId))
+        : undefined
+      const channelRef = deciderChannels === undefined
+        ? memberChannels[0]
+        : memberChannels.find(channelRef => deciderChannels.has(channelRef)) ?? memberChannels[0]
+      if (channelRef === undefined) throw new Error(`Member '${member.handle}' has no Channel in workspace '${member.workspaceId}'`)
+      await this.announceFreeNotice(actor, {
+        kind: 'decision', workspaceId: member.workspaceId, channelRef, recipients: [member.memberId],
+        body: freeDecisionNotice(member.handle, decision),
+      })
+    } catch (error) {
+      this.ctx.logger.warn(`agent-team: free decision notice for '${member.handle}' was not delivered: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**
