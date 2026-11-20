@@ -406,6 +406,15 @@ export interface AgentTeamAgentMember {
    */
   readonly workStatus?: AgentTeamMemberWorkStatus | undefined
   /**
+   * The Member's pending free request. Present only while a self-declared
+   * request for `free` awaits the Human's or Leader's decision: written by
+   * the `team/member-free-requested` operation (which also moves the declared
+   * status to `waiting`) and cleared by `team/member-free-decided`, whatever
+   * it decides. One per Member — a second request is refused until the first
+   * is decided. Members written before the request existed omit the field.
+   */
+  readonly freeRequest?: { readonly requestedAt: string } | undefined
+  /**
    * Durable lifecycle state. `enabled`/`suspended` are the reversible working
    * pair; `archived` hides the Member from every surface while keeping its
    * Session log and private memory recoverable (no restore entry point yet,

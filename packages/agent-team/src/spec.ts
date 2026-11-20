@@ -214,6 +214,10 @@ const memberSchema = z.object({
   autoCapabilityAssessment: z.boolean().optional(),
   // Ledgers written before the declared work status existed omit the field.
   workStatus: z.union([z.literal('working'), z.literal('busy'), z.literal('idle'), z.literal('waiting'), z.literal('free')]).optional(),
+  // The pending free request; written by team/member-free-requested and
+  // cleared by team/member-free-decided. Ledgers written before the request
+  // existed omit the field.
+  freeRequest: z.object({ requestedAt: z.string().datetime() }).strict().optional(),
   privateMemoryPath: z.string().min(1),
   state: z.union([z.literal('enabled'), z.literal('suspended'), z.literal('inactive'), z.literal('archived')]),
 }).strict()
@@ -574,6 +578,29 @@ const storedAgentTeamOperationSchema = z.discriminatedUnion('kind', [
       memberId: memberIdSchema,
       workspaceId: workspaceIdSchema,
       status: z.union([z.literal('working'), z.literal('busy'), z.literal('idle'), z.literal('waiting'), z.literal('free')]),
+      previous: z.union([z.literal('working'), z.literal('busy'), z.literal('idle'), z.literal('waiting'), z.literal('free')]),
+    }).strict(),
+  }).strict(),
+  z.object({
+    ...operationBase,
+    previousOperationId: operationIdSchema.nullable(),
+    kind: z.literal('team/member-free-requested'),
+    data: z.object({
+      memberId: memberIdSchema,
+      workspaceId: workspaceIdSchema,
+      requestedAt: z.string().datetime(),
+      previous: z.union([z.literal('working'), z.literal('busy'), z.literal('idle'), z.literal('waiting'), z.literal('free')]),
+    }).strict(),
+  }).strict(),
+  z.object({
+    ...operationBase,
+    previousOperationId: operationIdSchema.nullable(),
+    kind: z.literal('team/member-free-decided'),
+    data: z.object({
+      memberId: memberIdSchema,
+      workspaceId: workspaceIdSchema,
+      decision: z.union([z.literal('granted'), z.literal('denied')]),
+      requestedAt: z.string().datetime(),
       previous: z.union([z.literal('working'), z.literal('busy'), z.literal('idle'), z.literal('waiting'), z.literal('free')]),
     }).strict(),
   }).strict(),

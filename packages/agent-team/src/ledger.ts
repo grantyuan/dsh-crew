@@ -71,6 +71,8 @@ import type {
   AgentTeamScheduleRecurrence,
   AgentTeamMemberCapabilityChangedOperation,
   AgentTeamMemberStatusChangedOperation,
+  AgentTeamMemberFreeRequestedOperation,
+  AgentTeamMemberFreeDecidedOperation,
   AgentTeamMemberWorkStatus,
   AgentTeamQuestionAnalyzedOperation,
   AgentTeamModelScheduleWindow,
@@ -136,6 +138,8 @@ import type {
   AgentTeamSetMemberStateRequest,
   AgentTeamSetMemberStatusRequest,
   AgentTeamSetMemberStatusResult,
+  AgentTeamRequestMemberFreeResult,
+  AgentTeamDecideMemberFreeResult,
   AgentTeamStaleRevision,
   AgentTeamStatus,
   AgentTeamStoredMessage,
@@ -301,6 +305,32 @@ export interface AgentTeamAuthorizedSetMemberStateRequest extends AgentTeamSetMe
  */
 export interface AgentTeamAuthorizedSetMemberStatusRequest extends AgentTeamSetMemberStatusRequest {
   readonly actor: AgentTeamMemberActor
+}
+
+/**
+ * Ledger-authorized free request: the actor is the Member itself — the
+ * self-declared half of the free-approval rule. The request never lands
+ * `free` directly; it moves the declared status to `waiting` and stamps the
+ * one pending mark a later decide operation resolves.
+ */
+export interface AgentTeamAuthorizedRequestMemberFreeRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly workspaceId: WorkspaceId
+  readonly actor: AgentTeamMemberActor
+}
+
+/**
+ * Ledger-authorized decision on one Member's pending free request: the
+ * Human, or the Workspace's designated Leader Member (the
+ * queue-administration branch). Granted commits `free`, denied commits
+ * `idle`; the pending mark clears either way.
+ */
+export interface AgentTeamAuthorizedDecideMemberFreeRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly workspaceId: WorkspaceId
+  readonly memberId: AgentTeamMemberId
+  readonly decision: 'granted' | 'denied'
+  readonly actor: AgentTeamHumanActor | AgentTeamMemberActor
 }
 
 /** Host-authorized intent to move one enabled Member onto a fresh Session id. */
@@ -1486,6 +1516,83 @@ export class AgentTeamLedger {
       await this.table.put(operation.operationId, operation)
       this.apply(operation)
       return this.committed(this.memberStatusResult(operation))
+    })
+  }
+
+  /**
+   * Declare one Member's request for `free`. The free-approval rule replaces
+   * the direct `free` commit: the request itself never lands `free` — it
+   * moves the declared status to `waiting` and stamps the Member's one
+   * pending `freeRequest` mark, and only the following decide operation may
+   * grant it. The actor is the Member itself; a request is refused while one
+   * is already pending or the Member is already `free`. An exact retry
+   * resolves to the recorded outcome.
+   */
+  requestMemberFree(request: AgentTeamAuthorizedRequestMemberFreeRequest): Promise<AgentTeamLedgerResult<AgentTeamRequestMemberFreeResult>> {
+    return this.enqueue(async () => {
+      const existing = this.state.byRequest.get(request.requestId)
+      if (existing !== undefined) {
+        this.assertSameMemberFreeRequested(existing, request)
+        const resolved = this.memberFreeRequestResult(existing)
+        return this.resolved(Object.freeze({ ...resolved, kind: 'resolved' as const }))
+      }
+      const member = this.assertMemberActor(request.actor)
+      if (!this.participatesIn(member.memberId, request.workspaceId)) throw new Error(`Agent Member '${member.memberId}' is not in Workspace '${request.workspaceId}'`)
+      if (member.freeRequest !== undefined) throw new Error(`Agent Member '${member.handle}' already has a pending free request; wait for it to be decided`)
+      if (agentTeamWorkStatusOf(member) === 'free') throw new Error(`Agent Member '${member.handle}' is already free; no request is needed`)
+      const base = this.operationBase(request, this.nextSequence())
+      const operation: AgentTeamMemberFreeRequestedOperation = Object.freeze({
+        ...base, kind: 'team/member-free-requested',
+        data: Object.freeze({
+          memberId: member.memberId, workspaceId: request.workspaceId,
+          requestedAt: base.occurredAt, previous: agentTeamWorkStatusOf(member),
+        }),
+      })
+      await this.table.put(operation.operationId, operation)
+      this.apply(operation)
+      return this.committed(this.memberFreeRequestResult(operation))
+    })
+  }
+
+  /**
+   * Decide one Member's pending free request. The authority is the Human or
+   * the Workspace's designated Leader (the queue-administration branch):
+   * granted commits the `free` status, denied commits `idle`, and either way
+   * the pending `freeRequest` mark clears so the Member can ask again.
+   * Refused when the Member carries no pending request. An exact retry
+   * resolves to the recorded outcome.
+   */
+  decideMemberFree(request: AgentTeamAuthorizedDecideMemberFreeRequest): Promise<AgentTeamLedgerResult<AgentTeamDecideMemberFreeResult>> {
+    return this.enqueue(async () => {
+      const existing = this.state.byRequest.get(request.requestId)
+      if (existing !== undefined) {
+        this.assertSameMemberFreeDecided(existing, request)
+        const resolved = this.memberFreeDecisionResult(existing)
+        return this.resolved(Object.freeze({ ...resolved, kind: 'resolved' as const }))
+      }
+      const target = this.requireMember(request.memberId)
+      if (request.actor.kind === 'human') {
+        this.assertHumanActor(request.actor)
+      } else {
+        // The Leader decides inside its own participation; the target's own
+        // Workspace participation is checked below for both branches — the
+        // request may live in a joined Workspace, not the default one.
+        this.assertWatchLeader(request.actor, request.workspaceId)
+      }
+      if (target.state !== 'enabled') throw new Error(`Agent Member '${target.handle}' is ${target.state}; only enabled Members carry a pending free request`)
+      if (!this.participatesIn(target.memberId, request.workspaceId)) throw new Error(`Agent Member '${target.memberId}' is not in Workspace '${request.workspaceId}'`)
+      if (target.freeRequest === undefined) throw new Error(`Agent Member '${target.handle}' has no pending free request`)
+      const base = this.operationBase(request, this.nextSequence())
+      const operation: AgentTeamMemberFreeDecidedOperation = Object.freeze({
+        ...base, kind: 'team/member-free-decided',
+        data: Object.freeze({
+          memberId: target.memberId, workspaceId: request.workspaceId, decision: request.decision,
+          requestedAt: target.freeRequest.requestedAt, previous: agentTeamWorkStatusOf(target),
+        }),
+      })
+      await this.table.put(operation.operationId, operation)
+      this.apply(operation)
+      return this.committed(this.memberFreeDecisionResult(operation))
     })
   }
 
@@ -4172,6 +4279,12 @@ export class AgentTeamLedger {
         // The declared status is visible on every panel that lists the Member,
         // but it moves no shared Thread projection.
         return this.memberWorkspaceScopes(operation.data.memberId)
+      case 'team/member-free-requested':
+      case 'team/member-free-decided':
+        // The pending free request and its decision are member-level facts
+        // for the panels that list the Member; neither moves a Thread
+        // projection.
+        return this.memberWorkspaceScopes(operation.data.memberId)
       case 'team/member-archived':
         return this.withReleasedActivityScopes(
           this.memberWorkspaceScopes(operation.data.member.memberId),
@@ -4335,6 +4448,8 @@ export class AgentTeamLedger {
       case 'team/member-model-scheduled':
       case 'team/member-capability-changed':
       case 'team/member-status-changed':
+      case 'team/member-free-requested':
+      case 'team/member-free-decided':
       case 'team/question-analyzed':
       case 'team/channel-member-added':
       case 'team/thread-read':
@@ -4594,6 +4709,38 @@ export class AgentTeamLedger {
       if (!this.participatesInFrom(projection, operation.data.memberId, operation.data.workspaceId)) throw new Error('invalid Member status change')
       if (operation.data.status !== 'working' && !(AGENT_TEAM_SELF_STATUSES as readonly string[]).includes(operation.data.status)) throw new Error('invalid Member status change')
       if (agentTeamWorkStatusOf(member) !== operation.data.previous) throw new Error('invalid Member status change')
+      return
+    }
+    if (operation.kind === 'team/member-free-requested') {
+      // The request actor is the Member itself. Every commit guard replays
+      // against the same projection: one pending request per Member, an
+      // already-free Member needs no request, the recorded previous must
+      // match the declared state at that instant, and the request stamp is
+      // the committing operation's own instant (the queue-entry rule).
+      const member = assertMember()
+      if (member.memberId !== operation.data.memberId) throw new Error('invalid Member free request')
+      if (!this.participatesInFrom(projection, operation.data.memberId, operation.data.workspaceId)) throw new Error('invalid Member free request')
+      if (member.freeRequest !== undefined) throw new Error('invalid Member free request')
+      if (agentTeamWorkStatusOf(member) === 'free') throw new Error('invalid Member free request')
+      if (agentTeamWorkStatusOf(member) !== operation.data.previous) throw new Error('invalid Member free request')
+      if (operation.data.requestedAt !== operation.occurredAt) throw new Error('invalid Member free request')
+      return
+    }
+    if (operation.kind === 'team/member-free-decided') {
+      // The deciding authority mirrors the commit branch: the Human, or an
+      // enabled Leader Member participating in the Workspace. The decision
+      // binds to the one pending request the projection carries (the stamp
+      // echo), the recorded previous must match the declared state at that
+      // instant, and the move touches exactly workStatus and freeRequest.
+      if (operation.actor.kind === 'human') assertHuman()
+      else if (!this.participatesInFrom(projection, operation.actor.memberId, operation.data.workspaceId)
+        || assertMember().leader !== true) throw new Error('invalid Member free decision')
+      const target = projection.members.get(operation.data.memberId)
+      if (target === undefined || target.state !== 'enabled') throw new Error('invalid Member free decision')
+      if (!this.participatesInFrom(projection, operation.data.memberId, operation.data.workspaceId)) throw new Error('invalid Member free decision')
+      if (operation.data.decision !== 'granted' && operation.data.decision !== 'denied') throw new Error('invalid Member free decision')
+      if (target.freeRequest === undefined || target.freeRequest.requestedAt !== operation.data.requestedAt) throw new Error('invalid Member free decision')
+      if (agentTeamWorkStatusOf(target) !== operation.data.previous) throw new Error('invalid Member free decision')
       return
     }
     if (operation.kind === 'team/question-analyzed') {
@@ -5424,6 +5571,24 @@ export class AgentTeamLedger {
     if (operation.kind === 'team/member-status-changed') {
       const member = target.members.get(operation.data.memberId)
       if (member !== undefined) target.members.set(operation.data.memberId, Object.freeze({ ...member, workStatus: operation.data.status }))
+      return
+    }
+    if (operation.kind === 'team/member-free-requested') {
+      const member = target.members.get(operation.data.memberId)
+      if (member !== undefined) target.members.set(operation.data.memberId, Object.freeze({ ...member, workStatus: 'waiting', freeRequest: { requestedAt: operation.data.requestedAt } }))
+      return
+    }
+    if (operation.kind === 'team/member-free-decided') {
+      const member = target.members.get(operation.data.memberId)
+      if (member !== undefined) {
+        // The mark clears as an omitted field, matching the stored shape of
+        // Members that never carried one.
+        const { freeRequest: _pending, ...withoutPendingRequest } = member
+        target.members.set(operation.data.memberId, Object.freeze({
+          ...withoutPendingRequest,
+          workStatus: operation.data.decision === 'granted' ? 'free' : 'idle',
+        }))
+      }
       return
     }
     if (operation.kind === 'team/member-updated') {
@@ -7310,6 +7475,17 @@ export class AgentTeamLedger {
       || (request.status !== undefined && operation.data.status !== request.status)) this.throwRequestCollision(request.requestId)
   }
 
+  private assertSameMemberFreeRequested(operation: AgentTeamOperation, request: AgentTeamAuthorizedRequestMemberFreeRequest): asserts operation is AgentTeamMemberFreeRequestedOperation {
+    if (operation.kind !== 'team/member-free-requested' || !this.sameActor(operation.actor, request.actor)
+      || operation.data.workspaceId !== request.workspaceId) this.throwRequestCollision(request.requestId)
+  }
+
+  private assertSameMemberFreeDecided(operation: AgentTeamOperation, request: AgentTeamAuthorizedDecideMemberFreeRequest): asserts operation is AgentTeamMemberFreeDecidedOperation {
+    if (operation.kind !== 'team/member-free-decided' || !this.sameActor(operation.actor, request.actor)
+      || operation.data.memberId !== request.memberId || operation.data.workspaceId !== request.workspaceId
+      || operation.data.decision !== request.decision) this.throwRequestCollision(request.requestId)
+  }
+
   private assertSameMemberSessionRenewed(operation: AgentTeamOperation, request: AgentTeamAuthorizedRenewMemberSessionRequest): asserts operation is AgentTeamMemberSessionRenewedOperation {
     if (operation.kind !== 'team/member-session-renewed' || !this.sameActor(operation.actor, request.actor)
       || operation.data.member.memberId !== request.memberId || operation.data.member.sessionId !== request.sessionId) this.throwRequestCollision(request.requestId)
@@ -7704,6 +7880,16 @@ export class AgentTeamLedger {
   private memberStatusResult(operation: AgentTeamMemberStatusChangedOperation): AgentTeamSetMemberStatusResult {
     const member = this.requireMember(operation.data.memberId)
     return Object.freeze({ kind: 'committed', receipt: this.receipt(operation), member, status: operation.data.status })
+  }
+
+  private memberFreeRequestResult(operation: AgentTeamMemberFreeRequestedOperation): AgentTeamRequestMemberFreeResult {
+    const member = this.requireMember(operation.data.memberId)
+    return Object.freeze({ kind: 'committed', receipt: this.receipt(operation), member })
+  }
+
+  private memberFreeDecisionResult(operation: AgentTeamMemberFreeDecidedOperation): AgentTeamDecideMemberFreeResult {
+    const member = this.requireMember(operation.data.memberId)
+    return Object.freeze({ kind: 'committed', receipt: this.receipt(operation), member, decision: operation.data.decision })
   }
 
   /** The recorded value of one interrupt operation; the same shape the stack query and the replay return. */

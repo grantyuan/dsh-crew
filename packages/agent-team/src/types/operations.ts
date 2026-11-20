@@ -235,6 +235,45 @@ export interface AgentTeamMemberStatusChangedOperation extends AgentTeamOperatio
 }
 
 /**
+ * Durable record of one Member's self-declared request for `free`. Under the
+ * free-approval rule the request never lands `free` itself: it moves the
+ * declared status to `waiting`, stamps the Member's one pending `freeRequest`
+ * mark, and only the following `team/member-free-decided` operation may grant
+ * it. The actor is the Member itself; `requestedAt` is the committing
+ * operation's own instant and `previous` records the declared state the
+ * request replaced.
+ */
+export interface AgentTeamMemberFreeRequestedOperation extends AgentTeamOperationBase {
+  readonly kind: 'team/member-free-requested'
+  readonly data: {
+    readonly memberId: AgentTeamMemberId
+    readonly workspaceId: WorkspaceId
+    readonly requestedAt: string
+    readonly previous: AgentTeamMemberWorkStatus
+  }
+}
+
+/**
+ * Durable Human-or-Leader decision on one Member's pending free request:
+ * granted commits the `free` status, denied commits `idle`, and either way
+ * the pending `freeRequest` mark clears so the Member can ask again. The
+ * actor rides the queue-administration branch — the Human, or the
+ * Workspace's designated Leader Member. `requestedAt` echoes the stamp of
+ * the pending request being decided and `previous` the declared state the
+ * decision replaces; the move touches exactly those two Member fields.
+ */
+export interface AgentTeamMemberFreeDecidedOperation extends AgentTeamOperationBase {
+  readonly kind: 'team/member-free-decided'
+  readonly data: {
+    readonly memberId: AgentTeamMemberId
+    readonly workspaceId: WorkspaceId
+    readonly decision: 'granted' | 'denied'
+    readonly requestedAt: string
+    readonly previous: AgentTeamMemberWorkStatus
+  }
+}
+
+/**
  * Durable record of one semantic question analysis: after the Human posted
  * a top-level message that reads as a question, the Host compared it with
  * the Human's own past top-level messages (one bounded model call) and
@@ -710,6 +749,8 @@ export type AgentTeamOperation =
   | AgentTeamMemberModelScheduledOperation
   | AgentTeamMemberCapabilityChangedOperation
   | AgentTeamMemberStatusChangedOperation
+  | AgentTeamMemberFreeRequestedOperation
+  | AgentTeamMemberFreeDecidedOperation
   | AgentTeamQuestionAnalyzedOperation
   | AgentTeamChannelMemberAddedOperation
   | AgentTeamChannelMemberRemovedOperation

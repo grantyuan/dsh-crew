@@ -412,6 +412,27 @@ export interface AgentTeamSetMemberStatusResult {
   readonly status: AgentTeamMemberWorkStatus
 }
 
+/**
+ * Result of a self-declared free request: the declared status moved to
+ * `waiting` and the pending `freeRequest` mark sits on the Member record.
+ */
+export interface AgentTeamRequestMemberFreeResult {
+  readonly kind: 'committed' | 'resolved'
+  readonly receipt: AgentTeamOperationReceipt
+  readonly member: AgentTeamAgentMember
+}
+
+/**
+ * Result of a free decision: granted commits `free`, denied commits `idle`;
+ * the pending mark cleared either way.
+ */
+export interface AgentTeamDecideMemberFreeResult {
+  readonly kind: 'committed' | 'resolved'
+  readonly receipt: AgentTeamOperationReceipt
+  readonly member: AgentTeamAgentMember
+  readonly decision: 'granted' | 'denied'
+}
+
 /** Human intent to archive one Agent Member: hidden everywhere, data kept. */
 export interface AgentTeamArchiveMemberRequest {
   readonly requestId: AgentTeamRequestId
