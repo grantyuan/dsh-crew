@@ -52,9 +52,17 @@ taskful 的 start 还可传 `parentTaskRef`，把新 Task 归档为同 Channel �
 
 `team_set_status` 声明调用方 Member 自己的工作状态——整张团队可达性表，每次声明一笔 durable ledger operation。`idle` 表示没有分配的工作；`waiting` 表示已停下、在等其他 Member 或 Human 的反馈；`free` 表示非工作时间或两个工作段之间下班；`busy` 是 Human 或负责人要求的专注段，在该段开始时设置。处于 `free` 或 `busy` 时，只有 Human 与指定 Team leader 能触达该 Member——包括 Team Assistant 在内的其他任何人的 send 与 DM 都会在 ledger 被拒绝，拒绝结果点名发送者与当前状态。
 
+`free` 是审批制：声明它不会提交状态变更——而是提交一个待审批申请（`team/member-free-requested`，每 Member 至多一个，声明状态在其间变为 `waiting`），Member 继续工作、保持可达，直到 Human 或指定 Team leader 通过 `team_agree_agent_free` 或 Web Client 行内入口裁决。批准提交 `free`——下班并被密封；拒绝提交 `idle`，并有一条"继续工作"通知送达 Member。申请待决期间再次调用 `free` 会被拒绝：申请已存在。
+
 `working` 不可设置：Human 或负责人的消息到达 Member 时由 Host 自动提交，ledger 拒绝任何声明它的尝试——也同样拒绝 Member 声明别人的状态，因为 Member 只能声明自己的。同 payload 的重试声明返回原 receipt；同 requestId 不同 payload 是 collision；replay 与投影的前状态矛盾的声明会让重放失败。
 
-声明同时是完成信号：一轮既没有延续运行的工具调用、也没有终态声明（`idle`、`waiting`、`free`）就结束的 turn 会被视为未完成的工作并被引导回。`busy` 属于被要求的专注段开始时，绝不在其结尾；收尾永远按工作上下文声明三个终态之一。
+声明同时是完成信号：一轮既没有延续运行的工具调用、也没有终态声明（`idle`、`waiting`、`free`）就结束的 turn 会被视为未完成的工作并被引导回。`busy` 属于被要求的专注段开始时，绝不在其结尾；收尾永远按工作上下文声明三个终态之一——`free` 收尾即提交申请，turn 照常关闭。
+
+## `team_agree_agent_free`
+
+`team_agree_agent_free` 裁决 Member 的待审批下班申请——仅 Leader 可用的工具（`member` 指名申请者，`decision` 为 `agree` 或 `deny`）；Human 在 Web Client 的 Agent 行内以同样方式裁决。`agree` 提交 `free`：Member 下班，且在 `free` 或 `busy` 期间保持密封、拒绝除 Human 与指定 leader 外的一切发送者。`deny` 提交 `idle`，Member 继续工作。
+
+裁决通知以裁决者自身权威送达 Member，因此即便 Member 刚被密封也能收到——通知报告审批结果，它不会让 Member 复工；只有普通 Human 或负责人消息才能把 Member 从 `free` 召回。
 
 ## `team_claim`
 

@@ -64,11 +64,19 @@ If the recipient has no live session or the wake fails, the operation stays dura
 
 `team_set_status` declares the calling Member's own work status — the Team's reachability table, one durable ledger operation per declaration. `idle` means nothing is assigned; `waiting` means stopped to await another Member's or the Human's feedback; `free` means off duty between stretches or outside working time; `busy` is a focused stretch the Human or the leader asked for, set when that stretch begins.
 
+`free` is approval-gated: declaring it commits no status change — it submits a pending request (`team/member-free-requested`, one per Member, the declared status becoming `waiting` while it pends), and the Member keeps working, still reachable, until the Human or the designated Team leader decides through `team_agree_agent_free` or the Web Client row. A granted request commits `free` — off duty and sealed; a denied one commits `idle`, and a keep-working notice reaches the Member. A second `free` call while a request pends is refused: the request exists already.
+
 While `free` or `busy`, only the Human and the designated Team leader can reach the Member — sends and DMs from anyone else, including the Team Assistant, are refused at the ledger with a structured rejection naming the sender and the declared status.
 
 `working` is not settable: the Host commits it automatically whenever a Human or leader message reaches the Member, and the ledger rejects any attempt to declare it — as it rejects a Member declaring another Member's status, since a Member may only declare its own. A retried declaration with the same payload returns the original receipt; reusing a request id with a different payload is a collision, and a declaration whose replay contradicts the projected prior status fails the replay.
 
-The declaration is also the completion signal: a turn that ends without a continuing tool call and without a terminal declaration (`idle`, `waiting`, or `free`) reads as unfinished work and is steered back. `busy` belongs at the start of a requested focused stretch, never at its end; a closeout always declares one of the three terminal statuses according to the work's context.
+The declaration is also the completion signal: a turn that ends without a continuing tool call and without a terminal declaration (`idle`, `waiting`, or `free`) reads as unfinished work and is steered back. `busy` belongs at the start of a requested focused stretch, never at its end; a closeout always declares one of the three terminal statuses according to the work's context — a `free` closeout is the request submission, and the turn still closes.
+
+## `team_agree_agent_free`
+
+`team_agree_agent_free` decides a Member's pending free request — a Leader-only tool (`member` names the requesting Member, `decision` is `agree` or `deny`); the Human decides the same way from the Agent row in the Web Client. `agree` commits `free`: the Member goes off duty and, while `free` or `busy`, stays sealed against every sender but the Human and the designated leader. `deny` commits `idle` and the Member keeps working.
+
+The decision notice reaches the Member under the deciding actor's own authority, so it lands even on a just-sealed Member — the notice reports the approval, it does not resume the Member; only an ordinary Human or leader message calls a Member back from `free`.
 
 ## `team_claim`
 
