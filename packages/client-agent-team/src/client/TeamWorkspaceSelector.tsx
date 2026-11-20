@@ -18,9 +18,9 @@ export interface TeamWorkspaceChoice {
  * scope over local content. Collapsing that list into one selector makes the
  * sidebar read as "you are in X, and here is X's content", and returns the
  * rows a low-frequency switch was holding. Nothing is hidden by the collapse:
- * Workspace rows carry no unread mark of their own, and cross-Workspace unread
- * is summarized by the Inbox entry above — the one destination that outlives
- * this scope, which is why it stays outside the selector's reach.
+ * Workspace rows carry no unread mark of their own, and the cross-Workspace
+ * Tasks and Message Center cards stand above the selector — destinations that
+ * outlive this scope, which is why they stay outside its reach.
  *
  * The trigger is a field rather than a row: the line that states where the
  * reader is must not read as the first entry of the Channels list below it,

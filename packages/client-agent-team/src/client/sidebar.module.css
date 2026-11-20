@@ -33,7 +33,6 @@
 }
 .railButton:hover,
 .railButton:focus-visible {
-  --team-mark-ring: var(--dsw-alias-interactive-bg-hover);
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
@@ -47,8 +46,8 @@
    line that states where the reader is does not read as the first entry of the
    list below it. Its folder icon keeps the selected tint the list rows used to
    carry, because the trigger is always showing a selection. It leads the sections
-   it scopes rather than the whole browser: the Inbox entry above it crosses
-   Workspaces, so that entry stays outside this selector's reach. */
+   it scopes rather than the whole browser: the cross-Workspace list cards above
+   it stay outside this selector's reach. */
 .workspaceTrigger {
   align-items: center;
   background: var(--dsw-alias-bg-layer-1);
@@ -115,15 +114,10 @@
   margin: 8px;
 }
 
-/* The cross-Workspace queue entries — mention-Inbox and Tasks — as twin cards
-   above the Workspace selector on the wide rail, queue icons on the narrow rail.
-   Both mark unread the same way — a dot on the icon's corner rather than a
-   number beside it. The quantity is not gone, it moved into the control's own
-   name: what a reader scans the sidebar for is whether anything waits, and the
-   count answers a question asked on purpose. Each entry keeps its own class —
-   they read as one family, not one control, and a reader addressing one by
-   name never lands on the other. */
-.inboxCard,
+/* The Team's cross-Workspace list pages — Tasks and Message Center — as twin
+   cards above the Workspace selector on the wide rail, page icons on the narrow
+   rail. Each entry keeps its own class — they read as one family, not one
+   control, and a reader addressing one by name never lands on the other. */
 .tasksCard,
 .messagesCard {
   align-items: center;
@@ -142,7 +136,7 @@
   width: 100%;
 }
 
-/* The Team page dock's toggle rides above the Inbox card: pressed, the dock
+/* The Team page dock's toggle rides above the list cards: pressed, the dock
    column stands beside the conversation; released, it is closed and the next
    card click reopens it. Same hover/focus surface as the cards it leads. */
 .dockToggleRow {
@@ -178,36 +172,25 @@
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
 }
-.inboxCard:hover,
-.inboxCard:focus-visible,
-.inboxCard[aria-current='page'],
 .tasksCard:hover,
 .tasksCard:focus-visible,
 .tasksCard[aria-current='page'],
 .messagesCard:hover,
 .messagesCard:focus-visible,
 .messagesCard[aria-current='page'] {
-  /* The mark on the card cuts itself out of the card, not out of the page. */
-  --team-mark-ring: var(--dsw-alias-interactive-bg-hover);
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.inboxCard:focus-visible,
 .tasksCard:focus-visible,
 .messagesCard:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
-}
-.inboxCard .inboxMark,
-.tasksCard .inboxMark,
-.messagesCard .inboxMark {
-  color: var(--dsw-alias-label-tertiary);
 }
 .tasksCard > svg,
 .messagesCard > svg {
   color: var(--dsw-alias-label-tertiary);
   flex: 0 0 16px;
 }
-.inboxCardLabel {
+.cardLabel {
   font-size: 14px;
   line-height: 20px;
   min-width: 0;
@@ -216,36 +199,6 @@
   white-space: nowrap;
 }
 
-/* The mark is anchored to the glyph rather than to the control, so the wide card
-   and the 36px rail button put the same dot on the same corner of the same icon.
-   Zero renders no mark at all, which is the absence of unread rather than an
-   empty dot. */
-.inboxMark {
-  display: inline-flex;
-  flex: 0 0 16px;
-  position: relative;
-}
-/* Everything the sidebar still says about unread: the solid ink the queue uses
-   for a Thread that named the reader, at the size of a mark instead of a count.
-   The ring is the surface's own background — the sidebar fill, as the Agent
-   badge's ring is — so the dot reads as a mark laid over the icon's strokes
-   rather than one blending into them. A hovered or current-page card adds a
-   translucent wash on top of that fill, so the ring paints both in order: the wash
-   alone would darken the already-washed card a second time and ring the dot with a
-   halo the reader would read as a smudge. */
-.inboxDot {
-  background: var(--dsw-alias-state-business-primary);
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 2px var(--team-mark-ring, var(--dsw-specific-sidebar-fill)),
-    0 0 0 2px var(--dsw-specific-sidebar-fill);
-  corner-shape: round;
-  height: 8px;
-  left: -2px;
-  position: absolute;
-  top: -2px;
-  width: 8px;
-}
 .railWorkspace {
   align-items: center;
   display: flex;
@@ -261,12 +214,10 @@
   width: 36px;
 }
 /* The rail's own current-page marker: the icon-only rail reads the same
-   `aria-current="page"` the wide card does, and while the Inbox is the page on
-   screen its icon wears the card's own fill — which is also the surface its
-   unread dot has to cut itself out of. The rail carries no label, so this fill
-   is the only thing that says where the reader is. */
+   `aria-current="page"` the wide card does, and while a Team page is the page
+   on screen its icon wears the card's own fill. The rail carries no label, so
+   this fill is the only thing that says where the reader is. */
 .railButton[aria-current='page'] {
-  --team-mark-ring: var(--dsw-alias-interactive-bg-hover);
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }

@@ -1,6 +1,7 @@
-/* The Tasks page rides the shared conversation seat and the Inbox row grammar;
-   this sheet adds only what the Task board itself needs: lanes, cards, and
-   drag states. The multi-select bar stays exactly as the Task list spoke it. */
+/* The Tasks page rides the shared conversation seat and the shared list row
+   grammar (inbox.module.css); this sheet adds only what the Task board itself
+   needs: lanes, cards, and drag states. The multi-select bar stays exactly as
+   the Task list spoke it. */
 
 /* One auto-fitting lane grid: as many lanes side by side as the tab's width
    allows (a wide right sidebar holds all four) and one lane per row when the

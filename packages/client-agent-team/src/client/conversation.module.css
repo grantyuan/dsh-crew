@@ -94,7 +94,7 @@
   margin-top: 10px;
 }
 /* The Workspace heading opens on the column the page's rows open their text on
-   — the shared 34px inset the Inbox sections already use — and speaks in the
+   — the shared 34px inset the list sections already use — and speaks in the
    caption voice: it names a boundary, it is not a subject itself. */
 .groupTitle {
   color: var(--dsw-alias-label-secondary);

@@ -118,28 +118,6 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                   class="workspaceBrowser"
                 >
                   <button
-                    aria-label="收件箱"
-                    class="inboxCard"
-                    type="button"
-                  >
-                    <span
-                      class="inboxMark"
-                    >
-                      <svg
-                        aria-hidden="true"
-                        data-content="4b39aa7b"
-                        data-icon="dsw-icon-queue-outline-regular"
-                        height="16"
-                        width="16"
-                      />
-                    </span>
-                    <span
-                      class="inboxCardLabel"
-                    >
-                      收件箱
-                    </span>
-                  </button>
-                  <button
                     aria-label="任务"
                     class="tasksCard"
                     type="button"
@@ -152,7 +130,7 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                       width="16"
                     />
                     <span
-                      class="inboxCardLabel"
+                      class="cardLabel"
                     >
                       任务
                     </span>
@@ -170,7 +148,7 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                       width="16"
                     />
                     <span
-                      class="inboxCardLabel"
+                      class="cardLabel"
                     >
                       消息中心
                     </span>

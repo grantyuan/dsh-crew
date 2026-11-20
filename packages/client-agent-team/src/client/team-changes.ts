@@ -119,8 +119,8 @@ export class TeamChangeStream {
  * The Host's `changes` stream never wakes on a Thread read — a read advances
  * only the reader's private watermark, so no shared projection changes. A
  * durable read does consume the reader's own mention markers, so the Human's
- * badge and Inbox page refresh from the completed read itself instead of
- * waiting for the next unrelated commit.
+ * toast refreshes from the completed read itself instead of waiting for the
+ * next unrelated commit.
  */
 export class TeamReadStream {
   private version = 0

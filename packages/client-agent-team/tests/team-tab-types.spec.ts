@@ -6,8 +6,6 @@ import { teamChannelAddress, teamThreadAddress } from '../src/client/team-addres
 import {
   TEAM_CHANNEL_ID,
   TEAM_CHANNEL_KIND,
-  TEAM_INBOX_ID,
-  TEAM_INBOX_KIND,
   TEAM_MESSAGES_ID,
   TEAM_MESSAGES_KIND,
   TEAM_SESSION_HISTORY_ID,
@@ -35,9 +33,9 @@ describe('Team right-sidebar tab definitions', () => {
   const definitions = teamTabDefinitions(t)
 
   it('contributes one definition per Team page with unique ids and kinds', () => {
-    expect(definitions).toHaveLength(6)
+    expect(definitions).toHaveLength(5)
     expect(definitions.map(definition => definition.id)).toEqual([...TEAM_TAB_IDS])
-    expect(new Set(definitions.map(definition => definition.kind)).size).toBe(6)
+    expect(new Set(definitions.map(definition => definition.kind)).size).toBe(5)
     for (const definition of definitions) expect(definition.id).toBe(`agent-team.${definition.kind}`)
   })
 
@@ -58,21 +56,25 @@ describe('Team right-sidebar tab definitions', () => {
   })
 
   it('keeps list pages as parameterless page types with guide entries, and session history per Member', () => {
-    const inbox = definitions.find(definition => definition.kind === TEAM_INBOX_KIND)!
-    expect(inbox.patterns).toBeUndefined()
-    expect(inbox.multiple).toBeUndefined()
-    expect(inbox.title('sidebar://page/team-inbox')).toBe('#inboxTitle')
-    expect(inbox.guide?.map(entry => entry.id)).toEqual(['agent-team-inbox'])
+    const tasks = definitions.find(definition => definition.kind === TEAM_TASKS_KIND)!
+    expect(tasks.patterns).toBeUndefined()
+    expect(tasks.multiple).toBeUndefined()
+    expect(tasks.title('sidebar://page/team-tasks')).toBe('#tasksTitle')
+    expect(tasks.guide?.map(entry => entry.id)).toEqual(['agent-team-tasks'])
+    const messages = definitions.find(definition => definition.kind === TEAM_MESSAGES_KIND)!
+    expect(messages.patterns).toBeUndefined()
+    expect(messages.multiple).toBeUndefined()
+    expect(messages.title('sidebar://page/team-message-center')).toBe('#messagesTitle')
+    expect(messages.guide?.map(entry => entry.id)).toEqual(['agent-team-messages'])
     const orders = definitions.flatMap(definition => (definition.guide ?? []).map(entry => entry.order))
     expect(orders).toEqual([...orders].sort((left, right) => left - right))
     const history = definitions.find(definition => definition.kind === TEAM_SESSION_HISTORY_KIND)!
     expect(history.multiple).toBe(true)
     expect(history.guide).toBeUndefined()
-    expect(definitions.find(definition => definition.kind === TEAM_MESSAGES_KIND)!.id).toBe(TEAM_MESSAGES_ID)
-    expect(definitions.find(definition => definition.kind === TEAM_TASKS_KIND)!.id).toBe(TEAM_TASKS_ID)
+    expect(messages.id).toBe(TEAM_MESSAGES_ID)
+    expect(tasks.id).toBe(TEAM_TASKS_ID)
     expect(definitions.find(definition => definition.kind === TEAM_CHANNEL_KIND)!.id).toBe(TEAM_CHANNEL_ID)
     expect(definitions.find(definition => definition.kind === TEAM_THREAD_KIND)!.id).toBe(TEAM_THREAD_ID)
-    expect(definitions.find(definition => definition.kind === TEAM_INBOX_KIND)!.id).toBe(TEAM_INBOX_ID)
     expect(history.id).toBe(TEAM_SESSION_HISTORY_ID)
   })
 })
@@ -99,7 +101,6 @@ describe('teamTabTargetOf', () => {
   })
 
   it('keeps list pages parameterless and session history keyed by its Member', () => {
-    expect(teamTabTargetOf({ kind: TEAM_INBOX_KIND, address: 'sidebar://page/team-inbox', params: undefined })).toEqual({ kind: TEAM_INBOX_KIND })
     expect(teamTabTargetOf({ kind: TEAM_TASKS_KIND, address: 'sidebar://page/team-tasks', params: undefined })).toEqual({ kind: TEAM_TASKS_KIND })
     expect(teamTabTargetOf({ kind: TEAM_MESSAGES_KIND, address: 'sidebar://page/team-message-center', params: undefined })).toEqual({ kind: TEAM_MESSAGES_KIND })
     expect(teamTabTargetOf({ kind: TEAM_SESSION_HISTORY_KIND, address: 'sidebar://page/team-session-history', params: { memberId, workspaceId: workspace } }))

@@ -7,7 +7,7 @@ import type { TeamKey } from '../src/client/locales.ts'
 import { zh } from '../src/client/locales.ts'
 import { TeamDraftStore } from '../src/client/drafts.ts'
 import { teamChannelAddress, teamThreadAddress } from '../src/client/team-address.ts'
-import { TEAM_CHANNEL_KIND, TEAM_INBOX_KIND, TEAM_SESSION_HISTORY_KIND, TEAM_THREAD_KIND } from '../src/client/team-tab-types.ts'
+import { TEAM_CHANNEL_KIND, TEAM_SESSION_HISTORY_KIND, TEAM_THREAD_KIND } from '../src/client/team-tab-types.ts'
 import { TeamSidebarTabBody } from '../src/client/TeamSidebarTabBody.tsx'
 import type { TeamSidebarTabBodyProps } from '../src/client/slots.ts'
 
@@ -150,13 +150,5 @@ describe('Team sidebar tab body', () => {
     const unknown = bodyProps({ kind: 'some-other-kinds-tab', address: 'dsh-resource://file/session/s1/a.md' })
     const { container: unknownBox } = render(<TeamSidebarTabBody {...(unknown.props as unknown as TeamSidebarTabBodyProps)} />)
     expect(unknownBox.querySelector('[data-team-welcome]')).not.toBeNull()
-  })
-
-  it('opens the Inbox page for the browsed Workspace without reading any Channel', async () => {
-    const { props, remotes } = bodyProps({ kind: TEAM_INBOX_KIND, address: 'sidebar://page/team-inbox' })
-    const { container } = render(<TeamSidebarTabBody {...(props as unknown as TeamSidebarTabBodyProps)} />)
-    await waitFor(() => expect(remotes.loadInbox).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w1' })))
-    expect(remotes.loadChannels).not.toHaveBeenCalled()
-    expect(container.querySelector('[data-team-welcome]')).toBeNull()
   })
 })

@@ -1,19 +1,20 @@
-/* The Human Inbox page: the shared conversation seat carries the header band,
- * column, gutters, and scrollbar; this sheet styles only the queue rows. Every
- * color rides the shipped DSW aliases so the page follows the active theme. */
+/* The Team list pages' shared row sheet: the pages ride the shared conversation
+ * seat — header band, column, gutters, and scrollbar — and this sheet styles
+ * the two-line result rows they render. Every color rides the shipped DSW
+ * aliases so the rows follow the active theme. */
 .list {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-/* The queue's totals are segments rather than the sentence they replaced: the
-   reader scans two or three numbers instead of parsing a clause, and the number
-   the page is about carries the ink. Spacing alone separates them — a generated
-   separator would open a line with a lone dot the moment a squeezed seat
-   wrapped this line, and each segment already names its own unit. The segments
-   inherit the band's own 13/20 from `.headerCopy p`, so this line keeps the
-   rhythm of every other surface. */
+/* The list pages' header totals are segments rather than the sentence they
+   replaced: the reader scans two or three numbers instead of parsing a clause,
+   and the number the page is about carries the ink. Spacing alone separates
+   them — a generated separator would open a line with a lone dot the moment a
+   squeezed seat wrapped this line, and each segment already names its own
+   unit. The segments inherit the band's own 13/20 from `.headerCopy p`, so
+   this line keeps the rhythm of every other surface. */
 .headerMeta {
   align-items: baseline;
   display: flex;
@@ -22,15 +23,11 @@
   gap: 0 10px;
   overflow: hidden;
 }
-.headerUnread {
-  color: var(--dsw-alias-label-primary);
-  font-weight: 600;
-}
 
-/* A queue row is the shipped two-line result row (`.searchResultRow`): one
+/* A list row is the shipped two-line result row (`.searchResultRow`): one
    marker leads in a gutter of its own and everything the row says starts on one
-   column. The grid is what holds that column across both sections — the same
-   Thread moves between them and must not slide sideways on the way.
+   column. The grid is what holds that column across every group — the same
+   Thread moves between groups and must not slide sideways on the way.
    The first line's items centre on each other rather than sharing a baseline,
    which is what the shipped row does with its own marker
    (`.searchResultHeading`), because the marker is not always text: a face drawn
@@ -145,7 +142,7 @@
 }
 /* The instant closes the row's first line behind the count: the identity is what
    takes the free space, so the two of them sit at the right edge rather than the
-   time alone, and the queue's own axis keeps one column the reader scans down. */
+   time alone, and the list's own axis keeps one column the reader scans down. */
 .rowTime {
   color: var(--dsw-alias-label-tertiary);
   flex: none;
@@ -159,10 +156,10 @@
    two-digit count makes it 70px. That seat exists in the product — a 390px phone
    with the sidebar forced open leaves the page 110px, the row 86px and this line
    44px — and there the instant used to hang 10px past the row's own right edge,
-   outside the surface it belongs to. The count is what the queue is for, so the
+   outside the surface it belongs to. The count is what the row is for, so the
    instant yields: the row keeps its two-line shape, nothing spills, and the
    element still carries the exact time for the Thread that shows it. The cut
-   sits at the wider of the two counts, so no capsule the queue draws can spill
+   sits at the wider of the two counts, so no capsule the list draws can spill
    at a seat that has already yielded the instant. */
 @container (max-width: 70px) {
   .rowTime {
@@ -231,7 +228,7 @@
 }
 /* The decision chip is the identity line's one mark that asks for action, so
    it carries the business hue inside the same hairline shape the Task marker
-   uses — one chip grammar down the queue, and a Thread that waits on nobody
+   uses — one chip grammar down the list, and a Thread that waits on nobody
    simply draws no chip. */
 .rowDecision {
   border: 1px solid var(--dsw-alias-border-l2);
@@ -245,9 +242,8 @@
   white-space: nowrap;
 }
 
-/* The page's two slices — 「需要我」 is the queue, 「最近活跃」 the way back into
-   work already read. The heading names the slice a reader is looking at, so it
-   speaks in the page's caption voice instead of competing with the queue:
+/* A page's section: the heading names the group a reader is looking at, so it
+   speaks in the page's caption voice instead of competing with the rows:
    tertiary ink, no rule of its own, and the same 8px inset the rows carry. */
 .section {
   display: flex;
@@ -270,8 +266,7 @@
      heading. */
   padding: 0 8px 0 34px;
 }
-/* How much the section holds, so a reader never counts rows to find out — and
-   so the capped 「最近活跃」 tail says how much of it is on screen. */
+/* How much the section holds, so a reader never counts rows to find out. */
 .sectionCount {
   font-variant-numeric: tabular-nums;
   margin-left: 6px;

@@ -129,8 +129,8 @@ describe('Team Client slot takeover', () => {
     expect(slots.entriesOfSlot('rightbar')).toHaveLength(1)
     expect(slots.entriesOfSlot('sidebar.settings')).toHaveLength(1)
     expect(slots.entries('sidebar.footer.action')).toHaveLength(1)
-    // The six Team pages ride the Sidebar's public tab registry from apply on.
-    expect(tabTypes.map(tab => tab.kind)).toEqual(['team-channel', 'team-thread', 'team-inbox', 'team-tasks', 'team-message-center', 'team-session-history'])
+    // The five Team pages ride the Sidebar's public tab registry from apply on.
+    expect(tabTypes.map(tab => tab.kind)).toEqual(['team-channel', 'team-thread', 'team-tasks', 'team-message-center', 'team-session-history'])
 
     ctx.teamNavigation.actions().enterTeam()
     expect(slots.entries('sidebar.workspaces')).toHaveLength(2)
@@ -148,7 +148,7 @@ describe('Team Client slot takeover', () => {
     expect(slots.entries('sidebar.settings')).toHaveLength(1)
     // The tab types outlive the mode: they are registered for the plugin's
     // lifetime, not mode-shadowed, and dispose only with the fiber.
-    expect(tabTypes).toHaveLength(6)
+    expect(tabTypes).toHaveLength(5)
 
     await fiber.dispose()
     expect(slots.entries('sidebar.footer.action')).toHaveLength(0)

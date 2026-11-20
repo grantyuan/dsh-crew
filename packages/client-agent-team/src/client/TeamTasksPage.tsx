@@ -23,7 +23,7 @@ interface TeamTaskRow {
 interface TeamTasksPageProps {
   readonly useWorkspaces: TeamPagePayload['useWorkspaces']
   readonly loadTasks: TeamPagePayload['loadTasks']
-  /** Wake source while the page is open: one scope-less subscription, like the Inbox page. */
+  /** Wake source while the page is open: one scope-less subscription, like the Message Center page. */
   readonly subscribeChanges: TeamPagePayload['subscribeChanges']
   /** Host batch resolution behind every board move: acceptance, closing, and reopening. */
   readonly changeTasks: TeamPagePayload['changeTasks']
@@ -272,7 +272,7 @@ export function TeamTasksPage({ useWorkspaces, loadTasks, subscribeChanges, chan
     return progress
   }, [all])
   // A row names its Workspace only while the rows on screen span more than
-  // one — the same rule the Inbox page speaks.
+  // one — the same rule the Message Center page speaks.
   const showWorkspace = new Set(all.map(row => row.workspaceTitle)).size > 1
   const human = humanMemberId === undefined
     ? undefined
@@ -391,12 +391,12 @@ function menuItems(row: TeamTaskRow, t: TeamPagePayload['t']): readonly MenuEntr
 }
 
 /**
- * One Task card: the shipped Inbox row shape — status dot, identity line
- * (Task number, standing, sub-tree progress), owner stack, relative time,
- * bounded subject — with the board's two additions: the card is the drag
- * handle for a lane move, and it carries the overflow menu holding the same
- * moves for the keyboard. The checkbox stays outside the row button and the
- * menu stops its own clicks, so selecting and opening never collide.
+ * One Task card: the shared list row shape (inbox.module.css) — status dot,
+ * identity line (Task number, standing, sub-tree progress), owner stack,
+ * relative time, bounded subject — with the board's two additions: the card is
+ * the drag handle for a lane move, and it carries the overflow menu holding the
+ * same moves for the keyboard. The checkbox stays outside the row button and
+ * the menu stops its own clicks, so selecting and opening never collide.
  */
 function TaskCard({ row, showWorkspace, progress, human, dragging, selected, selectable, onToggle, onOpen, onDragStart, onDragEnd, menu, onMenuSelect, t }: {
   readonly row: TeamTaskRow

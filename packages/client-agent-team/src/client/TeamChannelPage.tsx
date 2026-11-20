@@ -180,8 +180,8 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
     const humanMemberId = view?.humanMemberId
     return (ref: AgentTeamMemberId) => rosterMember(members, humanMemberId, humanName, ref)
   }, [rosterKey, humanName])
-  // The Thread entry row's owner stack speaks the same grammar as the Inbox
-  // row's, Human included: the Host names which actor is the reader, the
+  // The Thread entry row's owner stack speaks the same grammar as the shared
+  // list row's, Human included: the Host names which actor is the reader, the
   // Client's identity projection says what that actor looks like.
   const humanMemberId = view?.humanMemberId
   const humanIdentity: TeamAvatarHuman | undefined = humanMemberId === undefined
@@ -524,7 +524,7 @@ function ThreadStateCluster({ task, owners, unread, human, t }: {
     {task !== undefined && <span className={css.statusWord}>{formatTaskStatus(task.status, t)}</span>}
     {/* The capsule is decoration inside the control whose label already carries
         the count, so the number is never pixels-only — the same shared capsule
-        the Inbox entry and the Inbox queue's own rows wear. */}
+        the Message Center's own topic rows wear. */}
     <TeamCountBadge count={unread} />
   </span>
 }
@@ -535,9 +535,9 @@ function ThreadStateCluster({ task, owners, unread, human, t }: {
  * entry is: a Task entry keeps its number so the status word never floats free
  * of the Task it describes, follow-up activity adds when the work last moved —
  * while the work is still unfinished — and an unanswered Thread says only 回复.
- * The instant uses the Inbox's own 今天/昨天 form with the precise local time on
- * the control's title, and an unread Thread says so in the control's label
- * rather than only in pixels.
+ * The instant uses the shared recency form (今天/昨天, then the date) with the
+ * precise local time on the control's title, and an unread Thread says so in
+ * the control's label rather than only in pixels.
  */
 function ThreadEntryRow({ item, owners, unread, human, t, onOpen }: {
   readonly item: AgentTeamViewItem

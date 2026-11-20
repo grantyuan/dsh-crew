@@ -4,11 +4,11 @@ import css from './countBadge.module.css'
 const COUNT_CAP = 99
 
 /**
- * The one count capsule. The Human Inbox entry, the Channel feed's Thread
- * entry, and the Inbox queue row all answer the same question — how much is
- * waiting here — so they wear the same box rather than one hand-written copy
- * of the same declarations per surface. Three copies is how the feed's digit
- * ended up on a different line box from the other two.
+ * The one count capsule. The Channel feed's Thread entry and the Message
+ * Center's topic row both answer the same question — how much is waiting
+ * here — so they wear the same box rather than one hand-written copy of the
+ * same declarations per surface. Separate copies are how the feed's digit
+ * ended up on a different line box from the others.
  *
  * Zero is the absence of a count rather than a capsule reading zero, which is
  * the rule every caller wants and therefore the component's own.

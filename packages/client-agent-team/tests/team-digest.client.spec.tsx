@@ -8,49 +8,40 @@ usePinnedBrowserLanguages('zh-CN')
 afterEach(cleanup)
 beforeEach(() => { localStorage.clear() })
 
-/** The queue row that leads the reader into the Thread under test. Every test
+/** The Task card that leads the reader into the Thread under test. Every test
  * owns its own threadRef: the panel remembers one recap per Thread revision,
  * and distinct refs keep that memory from crossing test boundaries. */
-function inboxRow(workspaceId: string, threadRef: string): { readonly workspaceId: string } & Record<string, unknown> {
+function taskRow(threadRef: string): { readonly workspaceId: string; readonly row: Record<string, unknown> } {
   return {
-    workspaceId,
-    channelRef: 'channel:engineering',
-    channelName: 'engineering',
-    taskNumber: 1,
-    task: { taskRef: 'task:1', channelRef: 'channel:engineering', threadRef, status: 'todo', resolution: 'open' },
-    thread: { threadRef, taskRef: 'task:1', revision: 2 },
-    unreadCount: 1,
-    directCount: 0,
-    previewText: '评估发布方案',
-    createdOccurredAt: '2026-10-01T02:00:00.000Z',
-    latestReplyOccurredAt: '2026-10-02T02:00:00.000Z',
-    latestReplyActor: { memberId: 'member:builder', name: 'builder' },
-    needsHumanDecision: false,
-    newestSequence: 2,
-    newestOccurredAt: '2026-10-02T02:00:00.000Z',
-    newestActor: { memberId: 'member:builder', name: 'builder' },
-    claimOwners: [],
+    workspaceId: 'w1',
+    row: {
+      taskRef: `task:${threadRef}`,
+      threadRef,
+      channelRef: 'channel:engineering',
+      taskNumber: 1,
+      status: 'in_progress',
+      resolution: 'open',
+      subject: '评估发布方案',
+      claimOwners: [],
+      lastActivityAt: '2026-10-02T02:00:00.000Z',
+    },
   }
 }
 
-/** Open the bench Workspace's seeded Thread through the Inbox row — the same
- * durable path a reader takes — and hand back the digest panel region. */
+/** Open the bench Workspace's seeded Thread through the Tasks page row — the
+ * same durable path a reader takes — and hand back the digest panel region. */
 async function openThread(b: Awaited<ReturnType<typeof runtimeWithTeam>>, threadRef: string): Promise<HTMLElement> {
-  b.seedInbox([inboxRow('w1', threadRef)])
-  // Prefix match, not exact: once the reader has visited a Thread and come
-  // back, the sidebar card carries its unread count inside the button, and
-  // the accessible name grows with it.
-  const card = await b.view.findByRole('button', { name: /^收件箱/ })
+  b.seedTasks([taskRow(threadRef)])
+  const card = await b.view.findByRole('button', { name: '任务' })
   fireEvent.click(card)
-  // The row is looked up inside the Inbox page itself and by the Thread's own
-  // gist, which is what the row is named by now that its Workspace and Channel
-  // are the headings above it rather than a crumb on the row.
-  const inboxPage = await waitFor(() => {
-    const surface = b.view.container.querySelector('[data-team-inbox]')
+  // The row is looked up inside the Tasks page itself and named by the Task's
+  // own subject line.
+  const tasksPage = await waitFor(() => {
+    const surface = b.view.container.querySelector('[data-team-tasks]')
     expect(surface).toBeTruthy()
     return surface as HTMLElement
   })
-  const row = await within(inboxPage).findByRole('button', { name: /评估发布方案/ })
+  const row = await within(tasksPage).findByRole('button', { name: /评估发布方案/ })
   fireEvent.click(row)
   return await b.view.findByRole('region', { name: '速览' })
 }
@@ -62,7 +53,7 @@ function askForDigest(panel: HTMLElement): void {
 }
 
 /** Leave the open Thread through its own Back control, so the next
- * `openThread` starts from a page that carries the Inbox entry again. */
+ * `openThread` starts from a page that carries the Tasks entry again. */
 async function backFromThread(b: Awaited<ReturnType<typeof runtimeWithTeam>>): Promise<void> {
   const back = await b.view.findByRole('button', { name: /返回/ })
   fireEvent.click(back)

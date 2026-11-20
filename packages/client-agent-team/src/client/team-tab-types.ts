@@ -7,9 +7,9 @@ import { parseTeamChannelAddress, parseTeamThreadAddress } from './team-address.
 
 /**
  * The Team's tab types in the shipped right Sidebar. Each page the Team owns —
- * Channel, Thread, Inbox, Tasks, Message Center, session history — registers
- * through the Sidebar's public two-stage path: this file is stage one (what a
- * type IS: claims, chip copy, guide entries), the body adapter under
+ * Channel, Thread, Tasks, Message Center, session history — registers through
+ * the Sidebar's public two-stage path: this file is stage one (what a type IS:
+ * claims, chip copy, guide entries), the body adapter under
  * `sidebar.right.pane.tab` keyed by the same `id` is stage two.
  *
  * Channels and Threads are addressed resources: the whole
@@ -23,7 +23,6 @@ import { parseTeamChannelAddress, parseTeamThreadAddress } from './team-address.
 
 export const TEAM_CHANNEL_KIND = 'team-channel'
 export const TEAM_THREAD_KIND = 'team-thread'
-export const TEAM_INBOX_KIND = 'team-inbox'
 export const TEAM_TASKS_KIND = 'team-tasks'
 export const TEAM_MESSAGES_KIND = 'team-message-center'
 export const TEAM_SESSION_HISTORY_KIND = 'team-session-history'
@@ -31,13 +30,12 @@ export const TEAM_SESSION_HISTORY_KIND = 'team-session-history'
 /** Implementation identities — the keys the stage-two body and title register under. */
 export const TEAM_CHANNEL_ID = `agent-team.${TEAM_CHANNEL_KIND}`
 export const TEAM_THREAD_ID = `agent-team.${TEAM_THREAD_KIND}`
-export const TEAM_INBOX_ID = `agent-team.${TEAM_INBOX_KIND}`
 export const TEAM_TASKS_ID = `agent-team.${TEAM_TASKS_KIND}`
 export const TEAM_MESSAGES_ID = `agent-team.${TEAM_MESSAGES_KIND}`
 export const TEAM_SESSION_HISTORY_ID = `agent-team.${TEAM_SESSION_HISTORY_KIND}`
 
 export const TEAM_TAB_IDS = [
-  TEAM_CHANNEL_ID, TEAM_THREAD_ID, TEAM_INBOX_ID, TEAM_TASKS_ID, TEAM_MESSAGES_ID, TEAM_SESSION_HISTORY_ID,
+  TEAM_CHANNEL_ID, TEAM_THREAD_ID, TEAM_TASKS_ID, TEAM_MESSAGES_ID, TEAM_SESSION_HISTORY_ID,
 ] as const
 
 /** Navigation params a Thread address carries beside its own identity. */
@@ -70,7 +68,7 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
 export type TeamTabCopy = (key: TeamKey) => string
 
 /**
- * The six Team tab types. `title` and guide copy are thunks over the `team`
+ * The five Team tab types. `title` and guide copy are thunks over the `team`
  * dictionary; claims are exact-prefix checks through the address parser, so a
  * malformed `team` address opens nothing rather than mis-rendering.
  * @param t - the `team` copy lookup.
@@ -93,12 +91,6 @@ export function teamTabDefinitions(t: TeamTabCopy): readonly SidebarRightTabDefi
       patterns: ['dsh-resource://team/thread/[\\s\\S]+'],
       canOpen: address => parseTeamThreadAddress(address) !== undefined,
       title: () => t('threadTab'),
-    },
-    {
-      id: TEAM_INBOX_ID,
-      kind: TEAM_INBOX_KIND,
-      title: () => t('inboxTitle'),
-      guide: [{ id: 'agent-team-inbox', order: 30, title: () => t('inboxTitle'), description: () => t('inboxTitle') }],
     },
     {
       id: TEAM_TASKS_ID,
@@ -134,7 +126,7 @@ export type TeamTabTarget =
     readonly threadOrigin?: TeamThreadOrigin
     readonly focusSequence?: number
   }
-  | { readonly kind: typeof TEAM_INBOX_KIND | typeof TEAM_TASKS_KIND | typeof TEAM_MESSAGES_KIND }
+  | { readonly kind: typeof TEAM_TASKS_KIND | typeof TEAM_MESSAGES_KIND }
   | { readonly kind: typeof TEAM_SESSION_HISTORY_KIND; readonly memberId: AgentTeamMemberId; readonly workspaceId?: WorkspaceId }
 
 /**
@@ -172,8 +164,6 @@ export function teamTabTargetOf(input: {
         ...(params?.focusSequence === undefined ? {} : { focusSequence: params.focusSequence }),
       }
     }
-    case TEAM_INBOX_KIND:
-      return { kind: TEAM_INBOX_KIND as typeof TEAM_INBOX_KIND }
     case TEAM_TASKS_KIND:
       return { kind: TEAM_TASKS_KIND as typeof TEAM_TASKS_KIND }
     case TEAM_MESSAGES_KIND:

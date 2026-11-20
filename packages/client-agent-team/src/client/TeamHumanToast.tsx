@@ -27,11 +27,11 @@ function boundedPreview(text: string): string {
  * addressed to the Human — an @mention or a direct marker, which is exactly
  * how the assistant's notices and teammates' asks reach them — a banner
  * slides in for ten seconds, and its action jumps straight to the Thread.
- * It watches the same durable Inbox the sidebar badge reads, so nothing new
- * is invented here: the banner is one more presentation of the Host's own
- * unread facts, mounted outside the Team seats so it reaches the Human in
- * either mode. The first pass only seeds the seen-cursor — a backlog that
- * predates this mount never toasts.
+ * It watches the same durable Inbox the Channel page's unread counts read, so
+ * nothing new is invented here: the banner is one more presentation of the
+ * Host's own unread facts, mounted outside the Team seats so it reaches the
+ * Human in either mode. The first pass only seeds the seen-cursor — a backlog
+ * that predates this mount never toasts.
  */
 export function TeamHumanToast({ navigation, loadInbox, subscribeChanges, subscribeReads, enterTeam, selectWorkspace, selectThread, t, useWorkspaces }: TeamToastProps) {
   const workspaces = useWorkspaces(state => state.items)
@@ -77,7 +77,7 @@ export function TeamHumanToast({ navigation, loadInbox, subscribeChanges, subscr
         }
         seenRef.current = next
         // The newest arrival wins the single banner; the rest stay in the
-        // Inbox badge, which this pass also keeps honest.
+        // Host's own unread surfaces, which this pass also keeps honest.
         if (fresh !== undefined) setShow(fresh)
       } finally {
         running = false

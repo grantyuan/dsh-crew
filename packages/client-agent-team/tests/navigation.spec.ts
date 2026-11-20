@@ -150,9 +150,9 @@ describe('TeamNavigation', () => {
       navigation => { navigation.actions().selectWorkspace('workspace:two' as never) },
       navigation => { navigation.actions().selectChannel('channel:2' as never) },
       navigation => { navigation.actions().selectThread('thread:9' as never) },
-      // The Inbox entry is Team navigation too, and the one face an Agent
-      // overlay can be opened from: asking for the page closes the overlay.
-      navigation => { navigation.actions().selectInbox() },
+      // The Message Center entry is Team navigation too, and the one face an
+      // Agent overlay can be opened from: asking for the page closes the overlay.
+      navigation => { navigation.actions().selectMessages() },
       navigation => { navigation.actions().backToChannels() },
       navigation => { navigation.actions().backFromThread() },
       navigation => { navigation.actions().enterTeam() },
@@ -169,41 +169,33 @@ describe('TeamNavigation', () => {
     }
   })
 
-  it('opens the Inbox page as a durable location and returns a Thread entered there', () => {
+  it('degrades a persisted inbox face to the overview and never re-persists the flag', () => {
+    // A snapshot written by a build that still had the Inbox page: the flag is
+    // a removed field, so the parse drops it and the Team entry lands on the
+    // closest legal face — the Workspace overview — without erroring.
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'team', workspaceId: 'workspace:one', inbox: true }))
     const navigation = new TeamNavigation()
-    navigation.actions().selectWorkspace('workspace:one' as never)
-    navigation.actions().enterTeam()
-    navigation.actions().selectInbox()
-    expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', inbox: true })
-    // The Inbox position is a navigation fact, not an unread fact: a reload reopens the page.
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).toEqual({ mode: 'team', workspaceId: 'workspace:one', inbox: true })
-    expect(new TeamNavigation().getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', inbox: true })
-    // Re-selecting the open page spams nobody.
-    navigation.actions().selectInbox()
-    expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', inbox: true })
+    expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one' })
+    expect(faceOfSnapshot(navigation.getSnapshot())).toEqual({ kind: 'overview', workspaceId: 'workspace:one' })
 
-    // Selecting a Thread from an Inbox row clears the Inbox face while the row's
-    // list stays the Thread's origin: Back returns to the Inbox list.
-    navigation.actions().selectThread('thread:1' as never, 'channel:1' as never, undefined, undefined, 'inbox')
-    expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', channelRef: 'channel:1', threadRef: 'thread:1', threadOrigin: 'inbox' })
-    navigation.actions().backFromThread()
-    expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', inbox: true })
-
-    // A Thread entered from its Channel carries no origin, so Back lands on the
-    // Channel timeline as before.
-    navigation.actions().selectChannel('channel:1' as never)
-    navigation.actions().selectThread('thread:2' as never, 'channel:1' as never)
-    expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', channelRef: 'channel:1', threadRef: 'thread:2' })
-    navigation.actions().backFromThread()
-    expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', channelRef: 'channel:1' })
-
-    // A Channel or Workspace selection leaves the Inbox face as well.
-    navigation.actions().selectInbox()
-    navigation.actions().selectChannel('channel:2' as never)
-    expect(navigation.getSnapshot().inbox).toBeUndefined()
-    navigation.actions().selectInbox()
+    // The parse itself does not rewrite storage; the next commit writes the
+    // degraded snapshot, and the removed flag never comes back.
     navigation.actions().selectWorkspace('workspace:two' as never)
-    expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:two' })
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).toEqual({ mode: 'team', workspaceId: 'workspace:two' })
+  })
+
+  it('degrades a persisted inbox thread origin to the Message Center', () => {
+    // A Thread restored from a build that still had the Inbox page keeps its
+    // open, and its origin degrades to the Message Center so Back lands on the
+    // closest surviving list instead of nowhere.
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'team', workspaceId: 'workspace:one', channelRef: 'channel:1', threadRef: 'thread:1', threadOrigin: 'inbox' }))
+    const restored = new TeamNavigation()
+    expect(restored.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', channelRef: 'channel:1', threadRef: 'thread:1', threadOrigin: 'messages' })
+    restored.actions().backFromThread()
+    expect(restored.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', messages: true })
+    // The degraded origin is what persists from here on: the removed value
+    // never returns to storage.
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).toEqual({ mode: 'team', workspaceId: 'workspace:one', messages: true })
   })
 
   it('restores the Thread origin across a reload and lets a Tasks origin own Back', () => {
@@ -312,7 +304,9 @@ describe('faceOfSnapshot', () => {
     expect(faceOfSnapshot({ mode: 'conversation' } as never)).toBeUndefined()
     expect(faceOfSnapshot(team({}))).toEqual({ kind: 'overview' })
     expect(faceOfSnapshot(team({ workspaceId: w1 }))).toEqual({ kind: 'overview', workspaceId: w1 })
-    expect(faceOfSnapshot(team({ inbox: true }))).toEqual({ kind: 'inbox' })
+    // A stale `inbox: true` from a build that still had the page is a removed
+    // field: the face it used to name is gone, so the snapshot lands overview.
+    expect(faceOfSnapshot(team({ inbox: true }))).toEqual({ kind: 'overview' })
     expect(faceOfSnapshot(team({ tasks: true }))).toEqual({ kind: 'tasks' })
     expect(faceOfSnapshot(team({ messages: true }))).toEqual({ kind: 'messages' })
     expect(faceOfSnapshot(team({ sessionHistory: builder }))).toEqual({ kind: 'sessionHistory', memberId: builder })

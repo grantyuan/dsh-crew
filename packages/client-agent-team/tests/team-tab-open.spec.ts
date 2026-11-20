@@ -35,10 +35,9 @@ describe('openTeamTabFor', () => {
 
   it('opens list pages by kind and session history by its Member params', () => {
     const { sidebarRight, openTab } = recorder()
-    openTeamTabFor({ kind: 'inbox' }, sidebarRight)
     openTeamTabFor({ kind: 'tasks' }, sidebarRight)
     openTeamTabFor({ kind: 'messages' }, sidebarRight)
-    expect(openTab.mock.calls.map(call => call[0])).toEqual(['team-inbox', 'team-tasks', 'team-message-center'])
+    expect(openTab.mock.calls.map(call => call[0])).toEqual(['team-tasks', 'team-message-center'])
     openTeamTabFor({ kind: 'sessionHistory', memberId, workspaceId: workspace }, sidebarRight)
     expect(openTab).toHaveBeenLastCalledWith('team-session-history', { params: { memberId, workspaceId: workspace } })
   })
@@ -55,7 +54,7 @@ describe('openTeamTabFor', () => {
     const openTab = vi.fn(() => { throw new Error('sidebarRight: no session surface is mounted') })
     const sidebarRight = { openResource, openTab } as unknown as ISidebarRight
     expect(() => openTeamTabFor({ kind: 'thread', workspaceId: workspace, threadRef }, sidebarRight)).not.toThrow()
-    expect(() => openTeamTabFor({ kind: 'inbox' }, sidebarRight)).not.toThrow()
+    expect(() => openTeamTabFor({ kind: 'tasks' }, sidebarRight)).not.toThrow()
   })
 
   it('lands nothing when the thread face lacks the Workspace its address needs', () => {

@@ -919,12 +919,10 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
       full: detail === '' ? t('statusError') : detail,
     }]
   })
-  // The Team list this Thread was entered from owns the Back target: an Inbox,
-  // Tasks, or Message Center origin returns to that list, a Channel origin
-  // returns to its timeline, and a Thread restored without either returns
-  // further.
-  const backLabel = threadOrigin === 'inbox' ? t('backToInbox')
-    : threadOrigin === 'tasks' ? t('backToTasks')
+  // The Team list this Thread was entered from owns the Back target: a Tasks
+  // or Message Center origin returns to that list, a Channel origin returns to
+  // its timeline, and a Thread restored without either returns further.
+  const backLabel = threadOrigin === 'tasks' ? t('backToTasks')
     : threadOrigin === 'messages' ? t('backToMessages')
     : channelRef === undefined ? t('backToWorkspace')
     : t('backToChannel')

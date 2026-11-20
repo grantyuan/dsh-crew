@@ -152,7 +152,7 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
       upsertTab(`${kind}:${params?.memberId ?? ''}`, kind, `sidebar://page/${kind}`, params)
       return
     }
-    if (kind === 'team-inbox' || kind === 'team-tasks' || kind === 'team-message-center') {
+    if (kind === 'team-tasks' || kind === 'team-message-center') {
       upsertTab(kind, kind, `sidebar://page/${kind}`, options?.params)
       return
     }
@@ -529,12 +529,12 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
     return { ok: true as const, value: { resolved } }
   })
   // The Human Inbox double: rows are tagged per Workspace, and one call shape
-  // serves every surface that reads the Inbox — the sidebar badge, the Inbox
-  // page, and the Channel feed's Thread entries. It returns the Host's two
-  // slices: `items` is the unread queue (mentions inside it, not alone, so
-  // `totalUnreadCount` is the badge number while `directCount` stays the row's
-  // own mention count), and a row seeded with no unread stands for the
-  // 「最近活跃」 tail the Host admits by participation instead.
+  // serves every surface that reads the Inbox — the Human toast and the
+  // Channel feed's Thread entries. It returns the Host's two slices: `items`
+  // is the unread queue (mentions inside it, not alone, so `totalUnreadCount`
+  // is the whole unread total while `directCount` stays the row's own mention
+  // count), and a row seeded with no unread stands for the recent tail the
+  // Host admits by participation instead.
   let inboxRows: Array<{ readonly workspaceId: string; readonly item: Record<string, unknown> }> = []
   const inbox = vi.fn(async ({ workspaceId }: { workspaceId: string }) => {
     const scoped = inboxRows.filter(row => row.workspaceId === workspaceId)

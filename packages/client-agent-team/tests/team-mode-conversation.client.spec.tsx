@@ -771,7 +771,7 @@ describe('Team conversation surfaces', () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'stale' })
     // The overview no longer opens a dock page; the Team chrome is proven by
     // its own left sidebar standing, and the stale Workspace reconciles next.
-    expect(await b.view.findByRole('button', { name: /收件箱/ })).toBeTruthy()
+    expect(await b.view.findByRole('button', { name: '任务' })).toBeTruthy()
     await vi.waitFor(() => expect(b.runtime.ctx.teamNavigation.getSnapshot().workspaceId).toBe('w1'))
 
     fireEvent.click(b.view.getByRole('button', { name: 'Toggle fixture sidebar' }))
@@ -800,7 +800,7 @@ describe('Team conversation surfaces', () => {
 
   it('states the current Workspace on one line and switches through its menu', async () => {
     const b = await runtimeWithTeam({ mode: 'team' })
-    expect(await b.view.findByRole('button', { name: /收件箱/ })).toBeTruthy()
+    expect(await b.view.findByRole('button', { name: '任务' })).toBeTruthy()
     // The selector renders in the wide sidebar only, and collapsing the fixture
     // keeps that wide surface mounted for another 150ms (SidebarRoot's collapse
     // settle) before the rail replaces it. Every assertion below reads the wide
@@ -817,10 +817,12 @@ describe('Team conversation surfaces', () => {
     expect(trigger.textContent).toContain('Alpha')
     expect(b.view.queryByRole('button', { name: '工作区' })).toBeNull()
     expect(b.view.queryByRole('button', { name: 'Beta' })).toBeNull()
-    // The Inbox crosses Workspaces, so it stands above the selector that scopes
-    // the sections below it.
-    const inboxCard = b.view.getByRole('button', { name: /^收件箱/ })
-    expect(inboxCard.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The cross-Workspace list pages stand above the selector that scopes the
+    // sections below it, Tasks before the Message Center.
+    const tasksCard = b.view.getByRole('button', { name: '任务' })
+    const messagesCard = b.view.getByRole('button', { name: '消息中心' })
+    expect(tasksCard.compareDocumentPosition(messagesCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(tasksCard.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     fireEvent.click(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')

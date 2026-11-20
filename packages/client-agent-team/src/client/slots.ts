@@ -154,10 +154,6 @@ export type TeamSidebarProps = PropsRuntime<'sidebar.workspaces'>
      * lane (rare; queue writes go through the queue remotes above).
      */
     sendMessage: (request: AgentTeamSendMessageRequest) => Promise<RemoteResult<AgentTeamSendMessageResult>>
-    /** Human direct-only Inbox slice; the badge sums each visible Workspace's total. */
-    loadInbox: (request: AgentTeamInboxRequest) => Promise<RemoteResult<AgentTeamInbox>>
-    /** Fired after every committed durable Thread read; the badge refreshes without waiting for a changes wake. */
-    subscribeReads: (listener: () => void) => () => void
     subscribeChanges: SubscribeTeamChanges
     addMember: (request: AgentTeamAddMemberRequest) => Promise<RemoteResult<AgentTeamAddMemberResult>>
     loadChannels: (request: AgentTeamViewRequest) => Promise<RemoteResult<AgentTeamView>>
@@ -246,7 +242,7 @@ export type TeamPagePayload = PropsRuntime<'rightbar'> & PropsLocale<'team'> & T
   resolveTaskRefs: (request: AgentTeamResolveTaskRefsRequest) => Promise<RemoteResult<AgentTeamResolveTaskRefsResult>>
   resolveThreadRefs: (request: AgentTeamResolveThreadRefsRequest) => Promise<RemoteResult<AgentTeamResolveThreadRefsResult>>
   loadMembers: (request: AgentTeamMembersRequest) => Promise<RemoteResult<readonly AgentTeamClientMemberStatus[]>>
-  /** Human direct-only Inbox slice; the Inbox page merges one call per visible Workspace. */
+  /** Human direct-only Inbox slice; the Channel page reads the per-Thread unread counts off it. */
   loadInbox: (request: AgentTeamInboxRequest) => Promise<RemoteResult<AgentTeamInbox>>
   /** Human cross-Channel Task list; the Tasks page merges one call per visible Workspace. */
   loadTasks: (request: AgentTeamTasksRequest) => Promise<RemoteResult<AgentTeamTasks>>
@@ -293,9 +289,9 @@ export type TeamSidebarTabBodyProps = Omit<TeamPagePayload, 'width' | 'viewportW
 
 /**
  * The Human's new-message banner: a frame-level overlay seat that watches the
- * same durable Inbox the sidebar badge reads and toasts each new direct
- * arrival. It mounts in both modes, so it needs the navigation actions and the
- * read surface, nothing more.
+ * same durable Inbox the Channel page's unread counts read and toasts each new
+ * direct arrival. It mounts in both modes, so it needs the navigation actions
+ * and the read surface, nothing more.
  */
 export type TeamToastProps = PropsRuntime<'shell.overlay'> & PropsLocale<'team'> & TeamNavigationActions & {
   navigation: TeamNavigationSource

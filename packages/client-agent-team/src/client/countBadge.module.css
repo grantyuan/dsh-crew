@@ -1,5 +1,5 @@
-/* The one count capsule, worn by the Human Inbox entry, the Channel feed's
-   Thread entry, and the Inbox queue row. border-box keeps one digit an 18px
+/* The one count capsule, worn by the Channel feed's Thread entry and the
+   Message Center's topic row. border-box keeps one digit an 18px
    circle instead of padding it out to an oval (the platform has no global
    border-box reset), 999px pairs with the platform's corner-shape opt-out the
    way every shipped capsule does, and tabular figures keep a two-digit count
@@ -8,7 +8,7 @@
    Every declaration here is load-bearing on at least one surface: the line box
    is the capsule's own height rather than whatever line-height happens to be
    inherited (the feed's Thread row inherits `normal`, the sidebar card does
-   not), and `flex: none` keeps a squeezed Inbox row from shrinking the circle
+   not), and `flex: none` keeps a squeezed row from shrinking the circle
    the way a default `flex: 0 1 auto` would. */
 .badge {
   align-items: center;

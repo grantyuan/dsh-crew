@@ -1,7 +1,7 @@
 import type { ISidebarRight } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { TeamNavigationActions, TeamTabFace, TeamThreadOrigin } from './navigation.ts'
 import { teamChannelAddress, teamThreadAddress } from './team-address.ts'
-import { TEAM_INBOX_KIND, TEAM_MESSAGES_KIND, TEAM_SESSION_HISTORY_KIND, TEAM_TASKS_KIND } from './team-tab-types.ts'
+import { TEAM_MESSAGES_KIND, TEAM_SESSION_HISTORY_KIND, TEAM_TASKS_KIND } from './team-tab-types.ts'
 
 /**
  * The landing controller: one Team navigation face becomes one tab in the
@@ -47,9 +47,6 @@ export function openTeamTabFor(face: TeamTabFace, sidebarRight: ISidebarRight, f
           })
         }
         break
-      case 'inbox':
-        sidebarRight.openTab(TEAM_INBOX_KIND)
-        break
       case 'tasks':
         sidebarRight.openTab(TEAM_TASKS_KIND)
         break
@@ -85,10 +82,6 @@ export function withTeamSidebarTabs(actions: TeamNavigationActions, land: () => 
     },
     selectThread: (threadRef, channelRef, taskRef, taskNumber, origin, focusSequence) => {
       actions.selectThread(threadRef, channelRef, taskRef, taskNumber, origin, focusSequence)
-      land()
-    },
-    selectInbox: () => {
-      actions.selectInbox()
       land()
     },
     selectTasks: () => {

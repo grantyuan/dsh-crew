@@ -389,7 +389,7 @@ function calendarDayDelta(at: Date, now: Date): number {
 }
 
 /**
- * Recency label for one Inbox row's newest fact, shared with the Channel feed's
+ * Recency label for one list row's newest fact, shared with the Channel feed's
  * entry line so the two agree about the same instant. Today is a bare clock time
  * — the reader is in today, and 「今天」 printed down every row spends the label's
  * first word on the one segment that never varies, while `HH:mm` alone still

@@ -116,7 +116,7 @@ describe('Team agent surfaces', () => {
     fireEvent.click(b.view.getByRole('button', { name: '团队' }))
     await waitFor(() => expect(document.documentElement.dataset.agentTeamMode).toBe('team'))
     expect(mainViewSessionId(b)).toBe('ordinary-session')
-    expect(await b.view.findByRole('button', { name: /收件箱/ })).toBeTruthy()
+    expect(await b.view.findByRole('button', { name: /任务/ })).toBeTruthy()
     // The overview lands no tab now — the name stands once, on the selector.
     expect(b.view.getAllByText('Alpha')).toHaveLength(1)
     expect(b.view.queryByText('设置')).toBeNull()
@@ -507,8 +507,8 @@ describe('Team agent surfaces', () => {
     await b.runtime.dispose()
   })
 
-  it('lends the Agent card the marker while the Inbox page stands in the dock', async () => {
-    // The Inbox page is a Team face the reader can be standing on when they open
+  it('lends the Agent card the marker while the Tasks page stands in the dock', async () => {
+    // The Tasks page is a Team face the reader can be standing on when they open
     // an Agent, and the Member conversation takes the conversation seat beside
     // it rather than covering it: the page keeps its place in the dock while
     // exactly one sidebar row — the Agent card — wears the marker, and the
@@ -516,26 +516,26 @@ describe('Team agent surfaces', () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', initialChannels: true })
     await b.runtime.sessions.add({ id: 'session:member:builder' as never, summary: { title: 'builder', cwd: '/work/alpha' } } as never)
     await b.view.findByText('builder')
-    const entry = b.view.getByRole('button', { name: /^收件箱/ })
+    const entry = b.view.getByRole('button', { name: '任务' })
     fireEvent.click(entry)
-    await waitFor(() => { expect(b.view.container.querySelector('[data-team-inbox]')).toBeTruthy() })
+    await waitFor(() => { expect(b.view.container.querySelector('[data-team-tasks]')).toBeTruthy() })
     await waitFor(() => { expect(entry.getAttribute('aria-current')).toBe('page') })
 
     const card = b.view.getByRole('button', { name: '打开 builder 的会话' })
     fireEvent.click(card)
     await waitFor(() => { expect(mainViewSessionId(b)).toBe('session:member:builder') })
-    // The page keeps its dock seat while the card alone is marked: the Inbox
+    // The page keeps its dock seat while the card alone is marked: the Tasks
     // entry is a remembered location, not a second current page.
-    expect(b.view.container.querySelector('[data-team-inbox]')).toBeTruthy()
+    expect(b.view.container.querySelector('[data-team-tasks]')).toBeTruthy()
     await waitFor(() => { expect(card.getAttribute('aria-current')).toBe('page') })
     expect(entry.getAttribute('aria-current')).toBeNull()
     for (const row of b.view.container.querySelectorAll('[aria-current="page"]')) expect(row).toBe(card)
 
-    // Re-selecting the Inbox closes the embedded Member view and puts the
+    // Re-selecting the Tasks page closes the embedded Member view and puts the
     // reader back on the page they were reading, marker and all.
     fireEvent.click(entry)
     await waitFor(() => { expect(entry.getAttribute('aria-current')).toBe('page') })
-    expect(b.view.container.querySelector('[data-team-inbox]')).toBeTruthy()
+    expect(b.view.container.querySelector('[data-team-tasks]')).toBeTruthy()
     expect(card.getAttribute('aria-current')).toBeNull()
     await b.runtime.dispose()
   })

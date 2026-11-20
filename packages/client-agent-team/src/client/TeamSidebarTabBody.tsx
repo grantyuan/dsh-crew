@@ -4,7 +4,6 @@ import type { TeamSidebarTabBodyProps } from './slots.ts'
 import { useHumanIdentity } from './human-identity.ts'
 import {
   TEAM_CHANNEL_KIND,
-  TEAM_INBOX_KIND,
   TEAM_MESSAGES_KIND,
   TEAM_SESSION_HISTORY_KIND,
   TEAM_TASKS_KIND,
@@ -13,7 +12,6 @@ import {
 } from './team-tab-types.ts'
 import { WelcomeSurface } from './TeamWelcomeSurface.tsx'
 import { TeamChannelPage } from './TeamChannelPage.tsx'
-import { TeamInboxPage } from './TeamInboxPage.tsx'
 import { TeamMessageCenterPage } from './TeamMessageCenterPage.tsx'
 import { TeamSessionHistoryPage } from './TeamSessionHistoryPage.tsx'
 import { TeamTasksPage } from './TeamTasksPage.tsx'
@@ -46,8 +44,6 @@ export function TeamSidebarTabBody(props: TeamSidebarTabBodyProps) {
     return <WelcomeSurface {...(fallbackId === undefined ? {} : { workspaceId: fallbackId })} {...(fallbackTitle === undefined ? {} : { workspaceTitle: fallbackTitle })} t={t} />
   }
   switch (target.kind) {
-    case TEAM_INBOX_KIND:
-      return <TeamInboxPage key={tab.id} useWorkspaces={useWorkspaces} loadInbox={pages.loadInbox} subscribeChanges={pages.subscribeChanges} readThread={pages.readThread} selectWorkspace={pages.selectWorkspace} selectThread={pages.selectThread} humanName={humanName} {...humanAvatarProps} t={t} />
     case TEAM_TASKS_KIND:
       return <TeamTasksPage key={tab.id} useWorkspaces={useWorkspaces} loadTasks={pages.loadTasks} subscribeChanges={pages.subscribeChanges} selectWorkspace={pages.selectWorkspace} selectThread={pages.selectThread} changeTasks={pages.changeTasks} loadMembers={pages.loadMembers} readThread={pages.readThread} reply={pages.reply} humanName={humanName} {...humanAvatarProps} t={t} />
     case TEAM_MESSAGES_KIND:
