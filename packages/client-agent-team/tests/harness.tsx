@@ -599,7 +599,7 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
   const failDigest = (failing = true): void => {
     digestFailing = failing
   }
-  // The Human Task-list double: one `tasks` call per visible Workspace reads
+  // The Human Task-list double: one `tasks` call per browsed Workspace reads
   // the seeded rows, and `changeTasks` mutates them the way the ledger's
   // per-Task commits would — accept lands a row in done, close in closed — so
   // the batch bar drives the page through the same remote the Host serves.

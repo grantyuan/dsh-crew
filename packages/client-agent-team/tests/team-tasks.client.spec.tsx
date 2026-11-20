@@ -29,6 +29,59 @@ function taskRow(workspaceId: string, taskRef: string, overrides: Record<string,
 }
 
 describe('Team Tasks surfaces', () => {
+  it('scopes the board to the browsed workspace: one load per refresh, no other workspace merges in, no workspace prefix on rows', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedTasks([taskRow('w1', 'task:1'), taskRow('w2', 'task:5')])
+    fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
+    await b.view.findByRole('button', { name: /^Task #1 进行中/ })
+    // One refresh issues exactly one call, and it names the browsed Workspace:
+    // the cross-workspace merge is gone, so Beta's Task never lands here.
+    await waitFor(() => expect(b.tasks).toHaveBeenCalledTimes(1))
+    expect(b.tasks).toHaveBeenCalledWith({ workspaceId: 'w1' })
+    expect(b.tasks).not.toHaveBeenCalledWith({ workspaceId: 'w2' })
+    expect(b.view.queryByRole('button', { name: /^Task #5/ })).toBeNull()
+    // The crumb opens with the Task number — no workspace-title prefix.
+    expect(b.view.getByRole('button', { name: /^Task #1 进行中/ })).toBeTruthy()
+    // The header names the browsed Workspace beside the title.
+    expect(b.view.getByRole('heading', { name: '任务 · Alpha' })).toBeTruthy()
+    await b.runtime.dispose()
+  })
+
+  it('reloads the board for the workspace the selector switches to while the tab is open', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedTasks([taskRow('w1', 'task:1'), taskRow('w2', 'task:5')])
+    fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
+    await b.view.findByRole('button', { name: /^Task #1 进行中/ })
+    // Switch through the selector's own menu — the real sidebar path; the
+    // portaled list can be re-rendered between query and click, so the
+    // interaction retries until the navigation snapshot actually moves.
+    fireEvent.click(await b.view.findByRole('button', { name: '工作区，Alpha' }))
+    await waitFor(() => {
+      fireEvent.click(within(document.body).getByRole('menuitem', { name: 'Beta' }))
+      expect(b.runtime.ctx.teamNavigation.getSnapshot().workspaceId).toBe('w2')
+    })
+    // The board reloads in place for the new Workspace — the refresh ticket
+    // guards the overlap — the header follows the selector, and Alpha's rows
+    // are gone.
+    await waitFor(() => expect(b.tasks).toHaveBeenLastCalledWith({ workspaceId: 'w2' }))
+    await b.view.findByRole('button', { name: /^Task #5 进行中/ })
+    expect(b.view.queryByRole('button', { name: /^Task #1 进行中/ })).toBeNull()
+    expect(b.view.getByRole('heading', { name: '任务 · Beta' })).toBeTruthy()
+    await b.runtime.dispose()
+  })
+
+  it('draws the guide empty state and sends no request when no workspace is browsable', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    // The saved selection names no visible workspace any more: nothing is
+    // browsable, so the page guides instead of loading.
+    await b.runtime.workspaces.update(draft => { draft.items = [] as never })
+    fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
+    expect(await b.view.findByText('选择工作区后查看其任务')).toBeTruthy()
+    expect(b.view.getByText('先在侧边栏选择一个工作区')).toBeTruthy()
+    expect(b.tasks).not.toHaveBeenCalled()
+    await b.runtime.dispose()
+  })
+
   it('selects open rows, shows the batch bar, and resolves the selection through one changeTasks call', async () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
     b.seedTasks([taskRow('w1', 'task:1'), taskRow('w1', 'task:2')])

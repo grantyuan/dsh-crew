@@ -252,7 +252,7 @@ export type TeamPagePayload = PropsRuntime<'rightbar'> & PropsLocale<'team'> & T
   loadMembers: (request: AgentTeamMembersRequest) => Promise<RemoteResult<readonly AgentTeamClientMemberStatus[]>>
   /** Human direct-only Inbox slice; the Channel page reads the per-Thread unread counts off it. */
   loadInbox: (request: AgentTeamInboxRequest) => Promise<RemoteResult<AgentTeamInbox>>
-  /** Human cross-Channel Task list; the Tasks page merges one call per visible Workspace. */
+  /** Human Task list of one Workspace; the Tasks board issues one call per refresh for the browsed Workspace. */
   loadTasks: (request: AgentTeamTasksRequest) => Promise<RemoteResult<AgentTeamTasks>>
   /** Human-only Message Center read: discussions or addressed Messages; the page merges one call per visible Workspace. */
   loadMessageCenter: (request: AgentTeamMessageCenterRequest) => Promise<RemoteResult<AgentTeamMessageCenter>>
