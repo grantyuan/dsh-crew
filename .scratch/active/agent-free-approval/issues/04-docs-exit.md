@@ -1,0 +1,13 @@
+# 04 — Move durable conclusions into the maintained documents
+
+**What to build:** the maintained docs describe the shipped approval rule: the tool chapter documents the gated `free` and the new approval tool, and the Host authority chapter carries the two new operation kinds.
+
+**Blocked by:** 01, 02, 03 (docs follow code).
+**Status:** ready
+
+- [ ] `docs/team-collaboration/tools.md`: `team_set_status` section states the approval gate (request → waiting → Human/leader decides; denied members keep working); a `team_agree_agent_free` section covers authority, params, and outcomes
+- [ ] `docs/architecture/host-authority.md`: entries for `team/member-free-requested` and `team/member-free-decided` (self-declaration vs human-or-leader authority, pending uniqueness, replay mirrors)
+- [ ] Tool README(s) list the new tool if they enumerate tools
+- [ ] `npm run check:docs` green
+- [ ] Commit: `docs: document the agent free approval rule`
+- [ ] Not in this ticket: CHANGELOG line (release time), archiving the work item (after operator acceptance on the dev profile)
