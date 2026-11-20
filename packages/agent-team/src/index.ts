@@ -5082,9 +5082,13 @@ export default class AgentTeam extends TypertRemoteService {
 
   /**
    * The free-approval wake: one ordinary Message from the given actor into
-   * one Channel, addressed to the explicit recipients. Failures log, never
-   * throw: the request and the decision are already durable ledger facts, so
-   * a sealed or unreachable recipient must not crash the commit path.
+   * one Channel, addressed to the explicit recipients. The send opts out of
+   * the delivery automation's `working` flip: this is a system notification
+   * of the approval rule, not a work assignment — a granted Member must stay
+   * sealed `free`, and only an explicit Human/leader call-back may resume it.
+   * Failures log, never throw: the request and the decision are already
+   * durable ledger facts, so a sealed or unreachable recipient must not
+   * crash the commit path.
    */
   private async announceFreeNotice(actor: AgentTeamHumanActor | AgentTeamAssistantActor | AgentTeamMemberActor, input: {
     readonly kind: 'request' | 'decision'
@@ -5093,18 +5097,18 @@ export default class AgentTeam extends TypertRemoteService {
     readonly recipients: readonly AgentTeamMemberId[]
     readonly body: string
   }): Promise<void> {
-    try {
-      await this.sendMessageAs(actor, {
-        requestId: randomUUID() as AgentTeamRequestId,
-        workspaceId: input.workspaceId,
-        channelRef: input.channelRef,
-        body: input.body,
-        recipients: [...input.recipients],
-        asTask: false,
-      })
-    } catch (error) {
-      this.ctx.logger.warn(`agent-team: free ${input.kind} notice for '${input.recipients.join(', ')}' was not delivered: ${error instanceof Error ? error.message : String(error)}`)
-    }
+  try {
+    await this.sendMessageAs(actor, {
+      requestId: randomUUID() as AgentTeamRequestId,
+      workspaceId: input.workspaceId,
+      channelRef: input.channelRef,
+      body: input.body,
+      recipients: [...input.recipients],
+      asTask: false,
+    }, { autoWorking: false })
+  } catch (error) {
+    this.ctx.logger.warn(`agent-team: free ${input.kind} notice for '${input.recipients.join(', ')}' was not delivered: ${error instanceof Error ? error.message : String(error)}`)
+  }
   }
 
   /**
@@ -6581,8 +6585,13 @@ export default class AgentTeam extends TypertRemoteService {
     }
   }
 
-  /** Shared Task-creation commit: resolve uploads into metadata lines and append through the ledger. */
-  private async sendMessageAs(actor: AgentTeamHumanActor | AgentTeamAssistantActor | AgentTeamMemberActor, request: AgentTeamSendMessageRequest): Promise<AgentTeamSendMessageResult> {
+  /**
+   * Shared Task-creation commit: resolve uploads into metadata lines and
+   * append through the ledger. `options.autoWorking` (default) is the
+   * delivery automation's call-back flip; Host notice chains opt out when
+   * the send reports an approval state rather than assigning work.
+   */
+  private async sendMessageAs(actor: AgentTeamHumanActor | AgentTeamAssistantActor | AgentTeamMemberActor, request: AgentTeamSendMessageRequest, options?: { readonly autoWorking?: boolean }): Promise<AgentTeamSendMessageResult> {
     const metadata = await this.resolveMessageAttachments(request)
     const result = await this.requireLedger().sendMessage({
       ...request, body: this.appendAttachmentLines(request.body, metadata),
@@ -6600,7 +6609,7 @@ export default class AgentTeam extends TypertRemoteService {
     // the sender declared this work needs the Member's live context, or the
     // model's relevance judgement says the assignment continues that work.
     const outcome = result.value
-    if (result.committed && outcome.kind === 'committed') this.autoWorkingOnDelivery(actor, request.workspaceId, outcome.directMarkers)
+    if ((options?.autoWorking ?? true) && result.committed && outcome.kind === 'committed') this.autoWorkingOnDelivery(actor, request.workspaceId, outcome.directMarkers)
     if (actor.kind === 'human' && request.asTask !== false && outcome.kind === 'committed') {
       for (const marker of outcome.directMarkers) {
         const stored = this.ledger?.getMember(marker.memberId)

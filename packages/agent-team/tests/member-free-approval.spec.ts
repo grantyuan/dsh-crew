@@ -310,15 +310,15 @@ describe('Agent Team free approval facade', () => {
       data: { memberId: asker.memberId, workspaceId, decision: 'granted', previous: 'waiting' },
     })
 
-    // The decision wake is the deciding Leader's own message to the Member.
+    // The decision wake is the deciding Leader's own message to the Member;
+    // the stored op (deciding actor + direct mention) is the delivery proof.
     const notice = await waitForNotice(() => decisionNoticeOperations('t4-asker', 'granted'))
     expect(notice.actor).toMatchObject({ kind: 'member', memberId: lead.memberId })
     expect(notice.mentions).toContain(asker.memberId)
-    // The notice genuinely reached the sealed Member: the deciding Leader's
-    // direct delivery lands `working` through the unchanged delivery
-    // automation — the observable trace of the seal exemption. The durable
-    // decide op above still records the committed `free`.
-    await vi.waitFor(() => expect(replayedLedger().getMember(asker.memberId)?.workStatus).toBe('working'))
+    // The notice reports the approval, it does not resume the Member: the
+    // granted Member stays sealed `free` — no delivery flip, no status fact.
+    expect(replayedLedger().getMember(asker.memberId)?.workStatus).toBe('free')
+    expect(operationsOfKind('team/member-status-changed').filter(operation => operationMemberId(operation) === asker.memberId)).toHaveLength(0)
   })
 
   it('the designated leader denies end-to-end: idle again, and the notice says to continue working', async () => {
@@ -337,6 +337,9 @@ describe('Agent Team free approval facade', () => {
     const notice = await waitForNotice(() => decisionNoticeOperations('t5-asker', 'denied'))
     expect(notice.actor).toMatchObject({ kind: 'member', memberId: lead.memberId })
     expect(notice.mentions).toContain(asker.memberId)
+    // The denied Member stays at the committed `idle` — reachable and working.
+    expect(replayedLedger().getMember(asker.memberId)?.workStatus).toBe('idle')
+    expect(operationsOfKind('team/member-status-changed').filter(operation => operationMemberId(operation) === asker.memberId)).toHaveLength(0)
   })
 
   it('a non-leader member cannot decide through the tool path and commits nothing', async () => {
