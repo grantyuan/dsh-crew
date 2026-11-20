@@ -11,7 +11,7 @@ import { TeamStateDot } from './TeamStateDot.tsx'
 import { mintRequestId } from './requests.ts'
 import createCss from './create.module.css'
 import css from './conversation.module.css'
-import inboxCss from './inbox.module.css'
+import rowsCss from './rows.module.css'
 import taskCss from './tasks.module.css'
 
 interface TeamTaskRow {
@@ -284,7 +284,7 @@ export function TeamTasksPage({ useWorkspaces, loadTasks, subscribeChanges, chan
       <header className={css.headerRow}>
         <div className={css.headerCopy}>
           <h1>{t('tasksTitle')}</h1>
-          {rows !== undefined && all.length > 0 && <p className={inboxCss.headerMeta}>
+          {rows !== undefined && all.length > 0 && <p className={rowsCss.headerMeta}>
             <span>{t('tasksHeaderOpen', { count: openRows.length })}</span>
           </p>}
         </div>
@@ -325,7 +325,7 @@ export function TeamTasksPage({ useWorkspaces, loadTasks, subscribeChanges, chan
                     dropInto(column, row)
                   }}
                 >
-                  <h2 className={inboxCss.sectionTitle}>{t(column.titleKey)}<span className={inboxCss.sectionCount}>{columnRows.length}</span></h2>
+                  <h2 className={rowsCss.sectionTitle}>{t(column.titleKey)}<span className={rowsCss.sectionCount}>{columnRows.length}</span></h2>
                   <div className={taskCss.columnCards}>
                     {columnRows.length === 0 && <p className={taskCss.columnEmpty}>{t('tasksColumnEmpty')}</p>}
                     {columnRows.map(row => <TaskCard
@@ -391,7 +391,7 @@ function menuItems(row: TeamTaskRow, t: TeamPagePayload['t']): readonly MenuEntr
 }
 
 /**
- * One Task card: the shared list row shape (inbox.module.css) — status dot,
+ * One Task card: the shared list row shape (rows.module.css) — status dot,
  * identity line (Task number, standing, sub-tree progress), owner stack,
  * relative time, bounded subject — with the board's two additions: the card is
  * the drag handle for a lane move, and it carries the overflow menu holding the
@@ -418,7 +418,7 @@ function TaskCard({ row, showWorkspace, progress, human, dragging, selected, sel
   const owners = namedAvatarOwners(task.claimOwners, human)
   const rowButton = <button
     type="button"
-    className={inboxCss.row}
+    className={rowsCss.row}
     draggable
     onDragStart={event => {
       // The native dataTransfer is null where a test double never builds one
@@ -435,14 +435,14 @@ function TaskCard({ row, showWorkspace, progress, human, dragging, selected, sel
     data-task-ref={task.taskRef}
     data-task-status={task.status}
   >
-    <span className={inboxCss.rowActor} aria-hidden="true">
+    <span className={rowsCss.rowActor} aria-hidden="true">
       <TeamStateDot state={taskStatusDot(task.status)} />
     </span>
-    <span className={inboxCss.rowLine}>
-      <span className={inboxCss.rowCrumb}>
-        {showWorkspace && <span className={inboxCss.rowWorkspace}>{row.workspaceTitle}</span>}
+    <span className={rowsCss.rowLine}>
+      <span className={rowsCss.rowCrumb}>
+        {showWorkspace && <span className={rowsCss.rowWorkspace}>{row.workspaceTitle}</span>}
         {showWorkspace && ' / '}
-        <span className={inboxCss.rowTask}>{t('taskLabel', { number: task.taskNumber })}</span>
+        <span className={rowsCss.rowTask}>{t('taskLabel', { number: task.taskNumber })}</span>
         {' '}
         <span>{formatTaskStatus(task.status, t)}</span>
         {progress !== undefined && <span> · {t('tasksSubtaskProgress', { done: progress.done, total: progress.total })}</span>}
@@ -450,10 +450,10 @@ function TaskCard({ row, showWorkspace, progress, human, dragging, selected, sel
       {owners.length > 0 && <span className={taskCss.rowOwners}>
         <TeamAvatarStack owners={owners} label={claimersLabel(owners, t)} human={human} />
       </span>}
-      <time className={inboxCss.rowTime} dateTime={task.lastActivityAt} title={formatAbsoluteTime(task.lastActivityAt)}>{formatInboxTime(task.lastActivityAt, t)}</time>
+      <time className={rowsCss.rowTime} dateTime={task.lastActivityAt} title={formatAbsoluteTime(task.lastActivityAt)}>{formatInboxTime(task.lastActivityAt, t)}</time>
     </span>
-    <span className={inboxCss.rowSecond}>
-      <span className={inboxCss.rowPreview}>{task.subject}</span>
+    <span className={rowsCss.rowSecond}>
+      <span className={rowsCss.rowPreview}>{task.subject}</span>
     </span>
   </button>
   return <div className={[taskCss.cardShell, ...(dragging ? [taskCss.cardDragging] : [])].join(' ')}>

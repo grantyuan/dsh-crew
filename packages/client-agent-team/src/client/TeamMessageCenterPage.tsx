@@ -8,7 +8,7 @@ import { claimersLabel, formatAbsoluteTime, formatInboxTime } from './team-forma
 import { namedAvatarOwners, TeamAvatarStack, type TeamAvatarHuman } from './TeamAvatarStack.tsx'
 import { TeamCountBadge } from './TeamCountBadge.tsx'
 import css from './conversation.module.css'
-import inboxCss from './inbox.module.css'
+import rowsCss from './rows.module.css'
 import centerCss from './message-center.module.css'
 
 /**
@@ -431,7 +431,7 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
       <header className={css.headerRow}>
         <div className={css.headerCopy}>
           <h1>{t('messagesTitle')}</h1>
-          <p className={inboxCss.headerMeta}>
+          <p className={rowsCss.headerMeta}>
             <span>{view === 'topics' ? t('messagesTopicsCount', { count: topicsCount }) : t('messagesMessagesCount', { count: messagesCount })}</span>
             {filtered && <span>{t('messagesShowing', { count: showingCount })}</span>}
           </p>
@@ -494,7 +494,7 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
               <h3 className={css.groupTitle}>{group.workspaceTitle}<span className={css.groupCount}>{group.channels.reduce((total, channel) => total + channel.rows.length, 0)}</span></h3>
               {group.channels.map(channel => <div key={channel.channelRef} className={css.channelGroup}>
                 <h4 className={css.channelTitle}>{channel.channelName}<span className={css.groupCount}>{channel.rows.length}</span></h4>
-                <div className={inboxCss.list}>
+                <div className={rowsCss.list}>
                   {channel.rows.map(row => <TopicRowView key={row.topic.threadRef} row={row} human={human} onOpen={openTopic} t={t} />)}
                 </div>
               </div>)}
@@ -516,7 +516,7 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
               <h3 className={css.groupTitle}>{group.workspaceTitle}<span className={css.groupCount}>{group.channels.reduce((total, channel) => total + channel.rows.length, 0)}</span></h3>
               {group.channels.map(channel => <div key={channel.channelRef} className={css.channelGroup}>
                 <h4 className={css.channelTitle}>{channel.channelName}<span className={css.groupCount}>{channel.rows.length}</span></h4>
-                <div className={inboxCss.list}>
+                <div className={rowsCss.list}>
                   {channel.rows.map(row => <MessageRowView key={row.message.sequence} row={row} onOpen={openMessage} t={t}
                     replyOpen={replySequence === row.message.sequence}
                     replyDraft={replyDraft}
@@ -547,20 +547,20 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
 function TopicRowView({ row, human, onOpen, t }: { readonly row: TopicRow; readonly human: TeamAvatarHuman | undefined; readonly onOpen: (row: TopicRow) => void; readonly t: TeamPagePayload['t'] }) {
   const topic = row.topic
   const participantsLabel = t('messagesParticipants', { count: topic.participantCount })
-  return <button type="button" className={inboxCss.row} data-team-messages-topic onClick={() => { onOpen(row) }}>
-    <span className={inboxCss.rowActor} aria-hidden="true"><TeamAvatarStack owners={namedAvatarOwners(topic.participants, human)} label={participantsLabel} human={human} /></span>
-    <span className={inboxCss.rowLine}>
-      <span className={inboxCss.rowCrumb}>{topic.subject}</span>
-      {topic.needsHumanDecision && <span className={inboxCss.rowDecision}>{t('messagesNeedsDecision')}</span>}
+  return <button type="button" className={rowsCss.row} data-team-messages-topic onClick={() => { onOpen(row) }}>
+    <span className={rowsCss.rowActor} aria-hidden="true"><TeamAvatarStack owners={namedAvatarOwners(topic.participants, human)} label={participantsLabel} human={human} /></span>
+    <span className={rowsCss.rowLine}>
+      <span className={rowsCss.rowCrumb}>{topic.subject}</span>
+      {topic.needsHumanDecision && <span className={rowsCss.rowDecision}>{t('messagesNeedsDecision')}</span>}
       <TeamCountBadge count={topic.unreadCount} tone="hairline" label={t('messagesUnread', { count: topic.unreadCount })} />
-      <time className={inboxCss.rowTime} dateTime={topic.lastOccurredAt} title={formatAbsoluteTime(topic.lastOccurredAt)}>{formatInboxTime(topic.lastOccurredAt, t)}</time>
+      <time className={rowsCss.rowTime} dateTime={topic.lastOccurredAt} title={formatAbsoluteTime(topic.lastOccurredAt)}>{formatInboxTime(topic.lastOccurredAt, t)}</time>
     </span>
-    <span className={inboxCss.rowSecond}>
-      <span className={inboxCss.rowPreview}>{topic.matchExcerpt ?? topic.subject}</span>
-      <span className={inboxCss.rowMeta}>
-        <span className={inboxCss.rowMetaItem}>{participantsLabel}</span>
-        {topic.iParticipated && <span className={inboxCss.rowMetaItem}>{t('messagesIParticipated')}</span>}
-        {topic.claimOwners.length > 0 && <span className={inboxCss.rowMetaItem}>{claimersLabel(topic.claimOwners, t)}</span>}
+    <span className={rowsCss.rowSecond}>
+      <span className={rowsCss.rowPreview}>{topic.matchExcerpt ?? topic.subject}</span>
+      <span className={rowsCss.rowMeta}>
+        <span className={rowsCss.rowMetaItem}>{participantsLabel}</span>
+        {topic.iParticipated && <span className={rowsCss.rowMetaItem}>{t('messagesIParticipated')}</span>}
+        {topic.claimOwners.length > 0 && <span className={rowsCss.rowMetaItem}>{claimersLabel(topic.claimOwners, t)}</span>}
       </span>
     </span>
   </button>
@@ -593,7 +593,7 @@ function MessageRowView({ row, onOpen, t, replyOpen, replyDraft, replyPending, r
       <span className={centerCss.directionBadge} data-direction={message.direction}>{message.direction === 'sent' ? t('messagesDirectionSent') : t('messagesDirectionReceived')}</span>
       {message.via === 'dm' && <span className={centerCss.directionBadge} data-direction="dm">{t('messagesDirect')}</span>}
       <span className={centerCss.senderName}>{message.sender.name}</span>
-      <time className={inboxCss.rowTime} dateTime={message.occurredAt} title={formatAbsoluteTime(message.occurredAt)}>{formatInboxTime(message.occurredAt, t)}</time>
+      <time className={rowsCss.rowTime} dateTime={message.occurredAt} title={formatAbsoluteTime(message.occurredAt)}>{formatInboxTime(message.occurredAt, t)}</time>
     </div>
     <p className={centerCss.excerpt}>{message.matchExcerpt ?? message.excerpt}</p>
     {message.replyContext !== undefined && <p className={centerCss.replyContext}>

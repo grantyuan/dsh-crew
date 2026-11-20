@@ -38,7 +38,7 @@ describe('TeamNavigation', () => {
   it('rehydrates the last Team location while ignoring unknown persisted fields', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       mode: 'team', workspaceId: 'workspace:old', channelRef: 'channel:old',
-      taskRef: 'task:old', threadRef: 'thread:old', taskNumber: 7, activeTab: 'inbox',
+      taskRef: 'task:old', threadRef: 'thread:old', taskNumber: 7, activeTab: 'gone',
     }))
     const navigation = new TeamNavigation()
     expect(navigation.getSnapshot()).toEqual({
@@ -225,7 +225,7 @@ describe('TeamNavigation', () => {
     navigation.actions().enterTeam()
     navigation.actions().selectMessages()
     expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', messages: true })
-    // Same face discipline as the Inbox: the page survives a reload and
+    // Same face discipline as the Tasks page: the page survives a reload and
     // re-selecting it spams nobody.
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).toEqual({ mode: 'team', workspaceId: 'workspace:one', messages: true })
     expect(new TeamNavigation().getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', messages: true })
@@ -239,7 +239,7 @@ describe('TeamNavigation', () => {
     navigation.actions().backFromThread()
     expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', messages: true })
 
-    // Any other Team face takes the seat back, as with Inbox and Tasks.
+    // Any other Team face takes the seat back, as with Tasks.
     navigation.actions().selectChannel('channel:2' as never)
     expect(navigation.getSnapshot().messages).toBeUndefined()
     navigation.actions().selectMessages()

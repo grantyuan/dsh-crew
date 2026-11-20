@@ -6,7 +6,7 @@
    Its 12px radius is the row tier this app shares with the shipped rail
    (`.panelRow`, `.newSession`): a row that carries a person or an entity is a
    list row, whichever surface it lands on. The dense two-line list rows
-   (inbox.module.css) are the other dimension and keep 8px. */
+   (rows.module.css) are the other dimension and keep 8px. */
 
 .row {
   align-items: center;

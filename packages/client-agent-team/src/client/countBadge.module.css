@@ -7,9 +7,9 @@
 
    Every declaration here is load-bearing on at least one surface: the line box
    is the capsule's own height rather than whatever line-height happens to be
-   inherited (the feed's Thread row inherits `normal`, the sidebar card does
-   not), and `flex: none` keeps a squeezed row from shrinking the circle
-   the way a default `flex: 0 1 auto` would. */
+   inherited from the wearer (the feed's Thread row inherits `normal`), and
+   `flex: none` keeps a squeezed row from shrinking the circle the way a
+   default `flex: 0 1 auto` would. */
 .badge {
   align-items: center;
   background: var(--dsw-alias-state-business-primary);
