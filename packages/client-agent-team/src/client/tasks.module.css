@@ -242,6 +242,47 @@
   margin: 0 2px 0 6px;
 }
 
+/* The in-page Task detail: a reading surface the board swaps itself out for.
+   It re-opens on the shared prose column's 880px cap — the board is the one
+   Tasks surface that outgrows it, the detail is prose again — and the back
+   control rides the same small-button rhythm the other Team pages' back rows
+   speak. The head line reuses the card's number-chip grammar and the owner
+   stack, so the detail reads as the card it opened from, unfolded. */
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 auto;
+  max-width: 880px;
+  min-width: 0;
+  padding-bottom: 8px;
+}
+.detailBack {
+  display: flex;
+}
+.detailHead {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.detailActions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+/* The body column: a hairline separates the reading surface from the chrome
+   above it. Wide Markdown blocks scroll inside the primitive's own pre and
+   table wrappers, so this column never pushes past the frame. */
+.detailBody {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  min-width: 0;
+  padding-top: 10px;
+}
+
 /* The multi-select bar: sticky to the reading column's bottom edge so the
    actions stay in reach wherever the board is scrolled, on the same surface
    the rows draw on. The note line shares the bar's single text ink; it is

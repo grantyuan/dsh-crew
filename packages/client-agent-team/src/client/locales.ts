@@ -569,6 +569,11 @@ export const zh = {
   tasksAssignSent: '已向 {name} 发出认领请求',
   tasksAssignFailed: '指派未送达:{message}',
   tasksAssignSending: '发送中…',
+  backToBoard: '返回看板',
+  openFullThread: '打开完整 Thread',
+  tasksDetailLoading: '正在加载任务内容…',
+  tasksDetailLoadFailed: '任务内容加载失败：{message}',
+  tasksDetailVanished: '任务已不在看板上',
   toastNewMessage: '{name} 在团队里给你留了新消息：{preview}',
   toastView: '查看',
 } as const
@@ -1134,6 +1139,11 @@ export const en = {
   tasksAssignSent: 'Assignment request sent to {name}',
   tasksAssignFailed: 'The assignment did not land: {message}',
   tasksAssignSending: 'Sending…',
+  backToBoard: 'Back to board',
+  openFullThread: 'Open the full thread',
+  tasksDetailLoading: 'Loading the task content…',
+  tasksDetailLoadFailed: 'The task content could not be loaded: {message}',
+  tasksDetailVanished: 'The task is no longer on the board',
   toastNewMessage: '{name} left you a new team message: {preview}',
   toastView: 'View',
 } as const

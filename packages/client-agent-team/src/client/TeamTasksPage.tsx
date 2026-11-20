@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentTeamClientMemberStatus, AgentTeamMemberId, AgentTeamTaskRef, AgentTeamTaskRow } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, IconChevronDownOutlineRegular, Input, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, Input, MarkdownText, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { MarkdownLabels, MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TeamPagePayload } from './slots.ts'
-import { claimersLabel, formatAbsoluteTime, formatInboxTime, formatTaskStatus, taskStatusDot } from './team-formatters.ts'
+import { claimersLabel, formatAbsoluteTime, formatInboxTime, formatTaskStatus, stripAttachmentLines, taskStatusDot } from './team-formatters.ts'
 import { namedAvatarOwners, TeamAvatarStack, type TeamAvatarHuman } from './TeamAvatarStack.tsx'
 import { TeamRowMenu } from './TeamRowMenu.tsx'
 import { TeamStateDot } from './TeamStateDot.tsx'
@@ -90,8 +90,9 @@ const columnOf = (task: AgentTeamTaskRow): BoardColumn => BOARD_COLUMNS.find(col
  * another lane. Open cards keep their selection checkbox and the multi-select
  * bar keeps its batch acceptance and closing. Dragging is the fast path; the
  * card menu carries the same actions for the keyboard, so nothing on this
- * board needs a pointer. Opening a card navigates to its Thread; selecting
- * acknowledges nothing and viewing acknowledges nothing.
+ * board needs a pointer. Opening a card swaps the board for the in-page Task
+ * detail (page-local state, no navigation of its own); selecting acknowledges
+ * nothing and viewing acknowledges nothing.
  */
 export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscribeChanges, changeTasks, loadMembers, readThread, reply, selectWorkspace, selectThread, humanName, humanAvatarUrl, t }: TeamTasksPageProps) {
   const [rows, setRows] = useState<readonly AgentTeamTaskRow[]>()
@@ -154,14 +155,21 @@ export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscrib
   // A Workspace switch retargets every write the checkout can drive, so the
   // held selection and its feedback clear instead of naming refs the new
   // board cannot own; the mount pass sets the same empty checkout it starts
-  // with.
+  // with. The detail is board-local the same way: the switch returns to the
+  // top of the new Workspace's board.
   useEffect(() => {
     setSelected(new Set())
     setBatchNote(undefined)
+    setOpenTaskRef(undefined)
   }, [workspaceId])
   // The card being dragged and the lane currently highlighted as a legal drop.
   const [draggingRef, setDraggingRef] = useState<AgentTeamTaskRef>()
   const [dropColumn, setDropColumn] = useState<BoardColumnKey>()
+  // The Task the in-page detail shows, held as a ref so every wake refresh
+  // re-derives the row it names: the detail reads the refreshed row in place
+  // instead of stranding a stale one. Page-local by design — no tab kind, no
+  // navigation snapshot — so leaving the tab or refreshing returns to the board.
+  const [openTaskRef, setOpenTaskRef] = useState<AgentTeamTaskRef>()
 
   const toggle = (taskRef: AgentTeamTaskRef, on: boolean): void => {
     setBatchNote(undefined)
@@ -244,6 +252,18 @@ export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscrib
   }
 
   const all = rows ?? []
+  // The detail's row, re-derived from the refreshed rows on every render. A
+  // wake may resolve or archive the open Task elsewhere: once a successful
+  // refresh no longer names it, the page returns to the board with one status
+  // note instead of stranding a stale detail. A failed refresh keeps the
+  // detail — its own error surface is already speaking.
+  const openTask = openTaskRef === undefined ? undefined : all.find(task => task.taskRef === openTaskRef)
+  useEffect(() => {
+    if (openTaskRef === undefined || rows === undefined || error !== undefined) return
+    if (rows.some(task => task.taskRef === openTaskRef)) return
+    setOpenTaskRef(undefined)
+    setBatchNote(t('tasksDetailVanished'))
+  }, [openTaskRef, rows, error, t])
   // The board is flat, but a parent still answers "how much of the split
   // underneath me is finished": one chip per card with any sub-tree, counted
   // over the browsed Workspace's rows whatever lanes the children sit in.
@@ -301,7 +321,21 @@ export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscrib
                 <span>{t('tasksNoWorkspaceHint')}</span>
               </div>
             </div>
-          : <>
+          : openTask !== undefined
+            ? <TaskDetail
+                task={openTask}
+                human={human}
+                workspaceId={workspaceId}
+                readThread={readThread}
+                batchRunning={batchRunning}
+                batchNote={batchNote}
+                onBack={() => { setOpenTaskRef(undefined) }}
+                onAction={action => { void resolveTasks(action, [openTask]) }}
+                onAssign={() => { setAssigning(openTask) }}
+                onOpenThread={() => { open(openTask) }}
+                t={t}
+              />
+            : <>
               {loading && rows === undefined && error === undefined && <div className={css.emptySurface}><p className={css.loadingState}><span className={css.loadingMark} aria-hidden="true" />{t('loadingTasks')}</p></div>}
               {!loading && rows === undefined && error !== undefined && <div className={css.errorState} role="alert"><span>{error}</span><Button size="sm" variant="outline" onClick={() => { void refresh() }}>{t('retry')}</Button></div>}
               {rows !== undefined && (all.length === 0
@@ -351,7 +385,7 @@ export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscrib
                             selected={selected.has(task.taskRef)}
                             selectable={isOpen(task)}
                             onToggle={toggle}
-                            onOpen={() => { open(task) }}
+                            onOpen={() => { setOpenTaskRef(task.taskRef) }}
                             onDragStart={() => { setDraggingRef(task.taskRef) }}
                             onDragEnd={() => { setDraggingRef(undefined); setDropColumn(undefined) }}
                             menu={menuItems(task, t)}
@@ -363,7 +397,7 @@ export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscrib
                     })}
                   </div>)}
             </>}
-        {rows !== undefined && all.length > 0 && selected.size > 0 && <div className={taskCss.batchBar} role="toolbar" aria-label={t('tasksBatchSelected', { count: selected.size })}>
+        {openTask === undefined && rows !== undefined && all.length > 0 && selected.size > 0 && <div className={taskCss.batchBar} role="toolbar" aria-label={t('tasksBatchSelected', { count: selected.size })}>
           <span className={taskCss.batchCount}>{t('tasksBatchSelected', { count: selected.size })}</span>
           <Button size="sm" variant="primary" disabled={batchRunning} onClick={() => { void resolveTasks('accept', all.filter(task => selected.has(task.taskRef))) }}>{t('tasksBatchAccept')}</Button>
           <Button size="sm" variant="outline" disabled={batchRunning} onClick={() => { void resolveTasks('close', all.filter(task => selected.has(task.taskRef))) }}>{t('tasksBatchClose')}</Button>
@@ -374,8 +408,11 @@ export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscrib
             die with the bar; the note outlives it as one status line until
             the reader selects again. A failed run keeps its selection, so
             its note stays on the bar where the actions still are. A card
-            move made without any selection shares the same status line. */}
-        {rows !== undefined && all.length > 0 && selected.size === 0 && !batchRunning && batchNote !== undefined && <p className={taskCss.batchNote} role="status">{batchNote}</p>}
+            move made without any selection shares the same status line —
+            including the vanish note a wake can leave behind when the open
+            detail's Task disappeared and the page returned to the board,
+            which is why the line survives an emptied board too. */}
+        {openTask === undefined && rows !== undefined && selected.size === 0 && !batchRunning && batchNote !== undefined && <p className={taskCss.batchNote} role="status">{batchNote}</p>}
         {rows !== undefined && error !== undefined && <p className={css.error} role="alert">{error}</p>}
       </div>
     </div>
@@ -394,6 +431,106 @@ export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscrib
       t={t}
     />}
   </main>
+}
+
+/**
+ * The in-page Task detail: the board swaps itself out for this view while one
+ * Task is open, and the back control swaps it back. One bounded read fetches
+ * the Thread whose anchor Message carries the Task body; the body renders
+ * through the shared `MarkdownText` pipeline inside the same message-markdown
+ * typography the Thread page speaks, so headings, lists, code, tables, quotes,
+ * and rules all display formatted. The Thread message row's post-render
+ * ref-chip pass is TeamMessage-internal plumbing over the resolved-refs
+ * caches this page does not carry, so refs in the body render as plain text
+ * here — 打开完整 Thread is the place to read them as chips. The working
+ * actions stay in place (the same resolve path and assignment dialog the
+ * board drives), and every wake refresh re-derives the row the page holds,
+ * so an accept inside the detail moves its own header in place.
+ */
+function TaskDetail({ task, human, workspaceId, readThread, batchRunning, batchNote, onBack, onAction, onAssign, onOpenThread, t }: {
+  readonly task: AgentTeamTaskRow
+  readonly human: TeamAvatarHuman | undefined
+  readonly workspaceId: WorkspaceId
+  readonly readThread: TeamPagePayload['readThread']
+  readonly batchRunning: boolean
+  readonly batchNote: string | undefined
+  readonly onBack: () => void
+  readonly onAction: (action: 'accept' | 'close' | 'reopen') => void
+  readonly onAssign: () => void
+  readonly onOpenThread: () => void
+  readonly t: TeamPagePayload['t']
+}) {
+  const [body, setBody] = useState<string>()
+  const [error, setError] = useState<string>()
+  const [loading, setLoading] = useState(true)
+  // One read per open; the retry control bumps the ticket to re-run it.
+  const [loadTicket, setLoadTicket] = useState(0)
+  useEffect(() => {
+    let mounted = true
+    setLoading(true)
+    setError(undefined)
+    setBody(undefined)
+    void (async () => {
+      try {
+        const result = await readThread({ requestId: mintRequestId(), workspaceId, threadRef: task.threadRef })
+        if (!mounted) return
+        if (result.ok) {
+          // The same display strip the message rows apply: machine-facing
+          // attachment prompt lines never render, and a body made only of
+          // them keeps its raw form.
+          const stripped = stripAttachmentLines(result.value.anchor.body)
+          setBody(stripped === '' ? result.value.anchor.body : stripped)
+        } else setError(result.error.message)
+      } catch (cause) {
+        if (mounted) setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        if (mounted) setLoading(false)
+      }
+    })()
+    return () => { mounted = false }
+  }, [readThread, workspaceId, task.threadRef, loadTicket])
+  // Markdown chrome (code-copy buttons, footnotes heading) is locale copy the
+  // cordis-free primitive receives via props — the same labels object the
+  // message rows build; stable per locale revision.
+  const markdownLabels = useMemo<MarkdownLabels>(() => ({
+    code: { copyLabel: t('copyCode'), copiedLabel: t('copiedCode') },
+    footnotes: t('markdownFootnotes'),
+  }), [t])
+  const owners = namedAvatarOwners(task.claimOwners, human)
+  return <section className={taskCss.detail} data-task-detail aria-label={t('taskLabel', { number: task.taskNumber })}>
+    <div className={taskCss.detailBack}>
+      <Button size="sm" icon={<IconChevronLeftOutlineRegular />} onClick={onBack}>{t('backToBoard')}</Button>
+    </div>
+    <div className={taskCss.detailHead}>
+      <span className={taskCss.cardNumber}>{t('taskLabel', { number: task.taskNumber })}</span>
+      <TeamStateDot state={taskStatusDot(task.status)} />
+      <span className={taskCss.cardStatus}>{formatTaskStatus(task.status, t)}</span>
+      {owners.length > 0 && <span className={taskCss.rowOwners}>
+        <TeamAvatarStack owners={owners} label={claimersLabel(owners, t)} human={human} />
+      </span>}
+    </div>
+    <div className={taskCss.detailActions}>
+      {isOpen(task)
+        ? <>
+            <Button size="sm" variant="primary" disabled={batchRunning} onClick={() => { onAction('accept') }}>{t('acceptTask')}</Button>
+            <Button size="sm" variant="outline" disabled={batchRunning} onClick={() => { onAction('close') }}>{t('closeTask')}</Button>
+            {task.status === 'todo' && <Button size="sm" variant="outline" disabled={batchRunning} onClick={onAssign}>{t('tasksAssign')}</Button>}
+          </>
+        : <Button size="sm" variant="outline" disabled={batchRunning} onClick={() => { onAction('reopen') }}>{t('reopenTask')}</Button>}
+      <Button size="sm" variant="ghost" onClick={onOpenThread}>{t('openFullThread')}</Button>
+      {(batchRunning || batchNote !== undefined) && <span className={taskCss.batchNote} role="status">{batchRunning ? t('tasksBatchSubmitting') : batchNote}</span>}
+    </div>
+    {loading && <p className={css.loadingState}><span className={css.loadingMark} aria-hidden="true" />{t('tasksDetailLoading')}</p>}
+    {!loading && error !== undefined && <div className={css.errorState} role="alert"><span>{t('tasksDetailLoadFailed', { message: error })}</span><Button size="sm" variant="outline" onClick={() => { setLoadTicket(value => value + 1) }}>{t('retry')}</Button></div>}
+    {!loading && error === undefined && body !== undefined && <div className={taskCss.detailBody}>
+      {/* The message-markdown typography is scoped under the message body
+          wrapper the timeline rows carry, so the detail wears the same two
+          classes for the same sheet. */}
+      <div className={css.messageBody}>
+        <div className={css.messageMarkdown}><MarkdownText text={body} labels={markdownLabels} /></div>
+      </div>
+    </div>}
+  </section>
 }
 
 /** The card menu is the keyboard path for everything a drag can do. */

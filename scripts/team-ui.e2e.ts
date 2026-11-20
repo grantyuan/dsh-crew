@@ -2161,6 +2161,32 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
     asTask: true, parentTaskRef: stackTaskRef, body: '叠放校验：拆分出的第一步',
   })
   if (subtaskStarted.kind !== 'committed') throw new Error(`subtask fixture was rejected: ${subtaskStarted.kind}`)
+  // The detail view leg needs a Task whose body is real Markdown — heading,
+  // list, fenced code, table — because its point is that the in-page detail
+  // renders them formatted. The card's subject is the body's first line, so
+  // the board row reads the heading text and stays findable by it.
+  const detailTaskStarted = await scaffold.ctx.agentTeam.sendMessageForAgent(fixtureAgent, {
+    requestId: 'm2-09-detail-task' as never, workspaceId: fixtureWorkspace.id, channelRef: deliveryChannel.channelRef,
+    asTask: true, body: [
+      '## 详情渲染验收',
+      '',
+      '这一条任务的正文走页内详情的 Markdown 管线,所有块级构造都要按格式显示。',
+      '',
+      '- 第一条:标题与正文分段渲染;',
+      '- 第二条:列表保持自己的行高与项目符号。',
+      '',
+      '```bash',
+      'npm run build',
+      '```',
+      '',
+      '| 检查项 | 期望 |',
+      '| --- | --- |',
+      '| 标题 | 渲染为标题 |',
+      '| 表格 | 列对齐 |',
+    ].join('\n'),
+    recipients: [scaffold.ctx.agentTeam.status().humanMemberId],
+  })
+  if (detailTaskStarted.kind !== 'committed') throw new Error(`detail fixture was rejected: ${detailTaskStarted.kind}`)
   await page.locator('button[class*="tasksCard"]').click()
   await page.locator('[data-team-tasks]').waitFor()
   await expect.poll(async () => await page.locator('button[class*="tasksCard"]').getAttribute('aria-current')).toBe('page')
@@ -2219,11 +2245,34 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   await expect.poll(async () => await page.locator('[data-board-column="todo"] button').filter({ hasText: '叠放校验：拆分出的第一步' }).count()).toBe(1)
   await settleLayout(page)
   await page.screenshot({ path: join(UI10_SHOTS, 'tasks-page-desktop.png'), fullPage: true })
-  // Opening a card navigates to the Task's Thread; viewing acknowledges nothing,
-  // and Back remembers the Tasks board it was entered from — it reads
-  // 「返回任务列表」 and lands back on this page.
+  // Opening a card reads the Task in page: the detail swaps the board out,
+  // one bounded read answers with the anchor body, and the navigation
+  // snapshot never moves. 返回看板 swaps the board back in.
   await tasksParentRow.click()
+  const taskDetail = page.locator('[data-task-detail]')
+  await taskDetail.waitFor()
+  await page.getByRole('button', { name: '返回看板' }).click()
+  await page.locator('[data-board-column="in_progress"]').waitFor()
+  // The Markdown-body fixture card opens the same detail, and its body
+  // renders formatted through the shared Markdown pipeline: real heading,
+  // list, code, and table elements, not the raw source.
+  await page.locator('[data-team-tasks] button').filter({ hasText: '详情渲染验收' }).click()
+  await taskDetail.waitFor()
+  const detailMarkdown = taskDetail.locator('[class*="messageMarkdown"]')
+  await detailMarkdown.locator('h2').waitFor()
+  expect(await detailMarkdown.locator('li').count()).toBe(2)
+  expect(await detailMarkdown.locator('pre code').count()).toBe(1)
+  expect(await detailMarkdown.locator('table').count()).toBe(1)
+  expect(await detailMarkdown.locator('table td').count()).toBe(4)
+  await settleLayout(page)
+  await page.screenshot({ path: join(UI10_SHOTS, 'task-detail-desktop.png'), fullPage: true })
+  // 打开完整 Thread is the explicit jump: it navigates with the Tasks origin,
+  // and Back remembers the board it was entered from — it reads
+  // 「返回任务列表」 and lands back on this page.
+  await page.getByRole('button', { name: '打开完整 Thread' }).click()
   await page.locator('[data-team-thread]').waitFor()
+  // The Thread renders the same body through the message Markdown pipeline.
+  await page.locator('[data-team-thread] [class*="messageMarkdown"] h2').first().waitFor()
   await page.getByRole('button', { name: '返回任务列表' }).click()
   await page.locator('[data-team-tasks]').waitFor()
   // Batch acceptance: the multi-select bar resolves several open Tasks through
@@ -2261,6 +2310,28 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await settleAnimations(page)
   await page.screenshot({ path: join(UI10_SHOTS, 'tasks-page-narrow.png'), fullPage: true })
+  // The detail holds the same frame at 390: the back control stays inside the
+  // viewport, the action row wraps instead of clipping, and the Markdown
+  // blocks scroll inside their own wrappers so the page never grows a
+  // horizontal scrollbar.
+  await page.locator('[data-team-tasks] button').filter({ hasText: '详情渲染验收' }).click()
+  await page.locator('[data-task-detail]').waitFor()
+  const detailBack = page.getByRole('button', { name: '返回看板' })
+  const backBox = await detailBack.boundingBox()
+  expect(backBox, 'the back control renders').not.toBeNull()
+  expect(backBox!.x).toBeGreaterThanOrEqual(0)
+  expect(backBox!.x + backBox!.width).toBeLessThanOrEqual(390)
+  for (const name of ['验收', '关闭任务', '指派给成员…', '打开完整 Thread']) {
+    const box = await page.getByRole('button', { name, exact: true }).boundingBox()
+    expect(box, `${name} renders unclipped`).not.toBeNull()
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await settleAnimations(page)
+  await page.screenshot({ path: join(UI10_SHOTS, 'task-detail-narrow.png'), fullPage: true })
+  await detailBack.click()
+  await page.locator('[data-team-tasks]').waitFor()
   await page.setViewportSize({ width: 1440, height: 960 })
 
   // Losing the Host connection surfaces the failure in two places, and both

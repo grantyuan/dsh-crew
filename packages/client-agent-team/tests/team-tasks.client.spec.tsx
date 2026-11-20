@@ -136,23 +136,137 @@ describe('Team Tasks surfaces', () => {
     await b.runtime.dispose()
   })
 
-  it('opens a Task row and lands Back on the Tasks list it was entered from', async () => {
+  it('opens a card into the in-page detail and jumps to the Thread only through 打开完整 Thread', async () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', seededMessages: [{ body: 'Thread opener', occurredAt: '2026-09-13T04:00:00.000Z' }], seedTaskRef: 'task:1', seedThreadRef: 'thread:1' })
     b.seedTasks([taskRow('w1', 'task:1')])
     fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
-    const row = await b.view.findByRole('button', { name: /Ship the rollout/ })
-    fireEvent.click(row)
-    // The row's Workspace is selected, then the Thread carries the Tasks origin:
-    // the persisted location names the Thread and remembers the list behind it.
-    await waitFor(() => expect(b.readThread).toHaveBeenCalled())
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).toMatchObject({ mode: 'team', workspaceId: 'w1', channelRef: 'channel:engineering', threadRef: 'thread:1', threadOrigin: 'tasks' })
-    // Back goes to the Tasks list this Thread was entered from.
+    // The card body click opens the detail in page: the board swaps out, one
+    // readThread answers with the anchor body, and the navigation snapshot
+    // never moves — page-local state, so leaving the tab or refreshing
+    // returns to the board.
+    fireEvent.click(await b.view.findByRole('button', { name: /Ship the rollout/ }))
+    const detail = await b.view.findByRole('region', { name: 'Task #1' })
+    await waitFor(() => expect(b.readThread).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w1', threadRef: 'thread:1' })))
+    expect(await within(detail).findByText('Thread opener')).toBeTruthy()
+    const snapshot = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')
+    expect(snapshot).toMatchObject({ mode: 'team', workspaceId: 'w1' })
+    expect(snapshot).not.toHaveProperty('threadRef')
+    expect(snapshot).not.toHaveProperty('threadOrigin')
+    // The explicit jump is the only Thread door: the Workspace is selected,
+    // then the Thread carries the Tasks origin — the persisted location names
+    // the Thread and remembers the board behind it.
+    fireEvent.click(within(detail).getByRole('button', { name: '打开完整 Thread' }))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).toMatchObject({ mode: 'team', workspaceId: 'w1', channelRef: 'channel:engineering', threadRef: 'thread:1', threadOrigin: 'tasks' }))
+    // Back goes to the Tasks board this Thread was entered from.
     fireEvent.click(await b.view.findByRole('button', { name: '返回任务列表' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).toMatchObject({ mode: 'team', workspaceId: 'w1', tasks: true }))
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).not.toHaveProperty('threadRef')
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).not.toHaveProperty('threadOrigin')
     await b.view.findByRole('button', { name: /Ship the rollout/ })
     expect(b.view.container.querySelector('[data-team-tasks]')).toBeTruthy()
+    await b.runtime.dispose()
+  })
+
+  it('keeps the checkbox and the card menu from opening the detail', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedTasks([taskRow('w1', 'task:1', { status: 'todo' })])
+    fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
+    // The checkbox sits outside the row button: a select never opens the detail.
+    fireEvent.click(await b.view.findByRole('checkbox', { name: '选择任务 1' }))
+    expect(b.view.container.querySelector('[data-task-detail]')).toBeNull()
+    expect(b.view.getByRole('toolbar', { name: '已选 1 项' })).toBeTruthy()
+    // The menu resolves through the Host batch — its own click, still no detail.
+    fireEvent.click(b.view.getByRole('button', { name: 'Task #1 的操作' }))
+    fireEvent.click(await within(document.body).findByRole('menuitem', { name: '验收' }))
+    await waitFor(() => expect(b.changeTasks).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: 'w1', taskRefs: ['task:1'], action: 'accept' })))
+    expect(b.view.container.querySelector('[data-task-detail]')).toBeNull()
+    await b.runtime.dispose()
+  })
+
+  it('renders the anchor body through the Markdown pipeline: heading, list, code, and table', async () => {
+    const body = [
+      '# 详情渲染验收',
+      '',
+      '- 第一条:列表渲染',
+      '- 第二条:也渲染',
+      '',
+      '```bash',
+      'npm run build',
+      '```',
+      '',
+      '| 列 | 值 |',
+      '| --- | --- |',
+      '| 构建 | 通过 |',
+    ].join('\n')
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', seededMessages: [{ body, occurredAt: '2026-09-13T04:00:00.000Z' }], seedTaskRef: 'task:1', seedThreadRef: 'thread:1' })
+    b.seedTasks([taskRow('w1', 'task:1')])
+    fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
+    fireEvent.click(await b.view.findByRole('button', { name: /Ship the rollout/ }))
+    const detail = await b.view.findByRole('region', { name: 'Task #1' })
+    // The anchor body renders as real Markdown DOM inside the same
+    // message-markdown wrapper the Thread page speaks — elements, not text.
+    await waitFor(() => expect(detail.querySelector('[class*="messageMarkdown"] h1')?.textContent).toBe('详情渲染验收'))
+    expect(detail.querySelectorAll('[class*="messageMarkdown"] li')).toHaveLength(2)
+    expect(detail.querySelector('[class*="messageMarkdown"] pre code')).not.toBeNull()
+    expect(detail.querySelector('[class*="messageMarkdown"] table')).not.toBeNull()
+    await b.runtime.dispose()
+  })
+
+  it('returns to the board from the detail through the back control', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', seededMessages: [{ body: 'Thread opener', occurredAt: '2026-09-13T04:00:00.000Z' }], seedTaskRef: 'task:1', seedThreadRef: 'thread:1' })
+    b.seedTasks([taskRow('w1', 'task:1')])
+    fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
+    fireEvent.click(await b.view.findByRole('button', { name: /Ship the rollout/ }))
+    const detail = await b.view.findByRole('region', { name: 'Task #1' })
+    fireEvent.click(within(detail).getByRole('button', { name: '返回看板' }))
+    expect(b.view.container.querySelector('[data-task-detail]')).toBeNull()
+    // The lanes are the board's own regions; they answer again.
+    await b.view.findByRole('region', { name: '进行中 1' })
+    await b.runtime.dispose()
+  })
+
+  it('accepts from the detail through the same resolve path and re-derives the row in place', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedTasks([taskRow('w1', 'task:1')])
+    fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
+    fireEvent.click(await b.view.findByRole('button', { name: /Ship the rollout/ }))
+    const detail = await b.view.findByRole('region', { name: 'Task #1' })
+    fireEvent.click(within(detail).getByRole('button', { name: '验收' }))
+    await waitFor(() => expect(b.changeTasks).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: 'w1', taskRefs: ['task:1'], action: 'accept' })))
+    // The detail stays open and re-derives the refreshed row: the standing
+    // word moves to the finished lane's, and the actions fold to reopen.
+    expect(await within(detail).findByText('已完成')).toBeTruthy()
+    expect(within(detail).getByRole('button', { name: '重新打开' })).toBeTruthy()
+    expect(within(detail).queryByRole('button', { name: '验收' })).toBeNull()
+    await b.runtime.dispose()
+  })
+
+  it('returns to the board with a note when a wake resolves the open task elsewhere', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedTasks([taskRow('w1', 'task:1')])
+    fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
+    fireEvent.click(await b.view.findByRole('button', { name: /Ship the rollout/ }))
+    await b.view.findByRole('region', { name: 'Task #1' })
+    // The Host resolved the Task outside this page: the next refresh lands
+    // without the row, the detail closes, and the board says so.
+    b.seedTasks([])
+    expect((await b.view.findByRole('status')).textContent).toBe('任务已不在看板上')
+    expect(b.view.container.querySelector('[data-task-detail]')).toBeNull()
+    await b.runtime.dispose()
+  })
+
+  it('surfaces a failed detail read with retry and recovers through it', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', seededMessages: [{ body: 'Thread opener', occurredAt: '2026-09-13T04:00:00.000Z' }], seedTaskRef: 'task:1', seedThreadRef: 'thread:1' })
+    b.seedTasks([taskRow('w1', 'task:1')])
+    b.readThread.mockResolvedValueOnce({ ok: false as const, error: { message: 'thread read refused' } } as never)
+    fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
+    fireEvent.click(await b.view.findByRole('button', { name: /Ship the rollout/ }))
+    expect(await b.view.findByText('任务内容加载失败：thread read refused')).toBeTruthy()
+    fireEvent.click(b.view.getByRole('button', { name: '重试' }))
+    // The retry re-issues the read; the bench's next answer is the seeded one.
+    expect(await b.view.findByText('Thread opener')).toBeTruthy()
     await b.runtime.dispose()
   })
 

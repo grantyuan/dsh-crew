@@ -29,13 +29,14 @@ function taskRow(threadRef: string): { readonly workspaceId: string; readonly ro
 }
 
 /** Open the bench Workspace's seeded Thread through the Tasks page row — the
- * same durable path a reader takes — and hand back the digest panel region. */
+ * same durable path a reader takes: the card opens the in-page detail and
+ * 打开完整 Thread lands the Thread tab — and hand back the digest panel region. */
 async function openThread(b: Awaited<ReturnType<typeof runtimeWithTeam>>, threadRef: string): Promise<HTMLElement> {
   b.seedTasks([taskRow(threadRef)])
   const card = await b.view.findByRole('button', { name: '任务' })
   fireEvent.click(card)
   // The row is looked up inside the Tasks page itself and named by the Task's
-  // own subject line.
+  // own subject line; the detail's explicit jump is the one Thread door.
   const tasksPage = await waitFor(() => {
     const surface = b.view.container.querySelector('[data-team-tasks]')
     expect(surface).toBeTruthy()
@@ -43,6 +44,8 @@ async function openThread(b: Awaited<ReturnType<typeof runtimeWithTeam>>, thread
   })
   const row = await within(tasksPage).findByRole('button', { name: /评估发布方案/ })
   fireEvent.click(row)
+  const detail = await within(tasksPage).findByRole('region', { name: 'Task #1' })
+  fireEvent.click(within(detail).getByRole('button', { name: '打开完整 Thread' }))
   return await b.view.findByRole('region', { name: '速览' })
 }
 

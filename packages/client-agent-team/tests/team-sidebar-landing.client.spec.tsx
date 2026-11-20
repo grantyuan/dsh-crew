@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // Landing drives the whole Team surface in jsdom; the shared suite ceiling applies.
 vi.setConfig({ testTimeout: 30_000 })
-import { cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { runtimeWithTeam } from './harness.tsx'
 import { STORAGE_KEY as NAVIGATION_STORAGE_KEY } from '../src/client/navigation.ts'
@@ -50,10 +50,13 @@ describe('Team right-Sidebar landing', () => {
     // still one team-channel tab in the store.
     fireEvent.click(b.view.getByRole('button', { name: '# engineering' }))
     expect(b.teamTabs().filter(tab => tab.kind === 'team-channel')).toHaveLength(1)
-    // A Thread row on the Tasks page opens the list tab and the Thread tab by
-    // its own address; the Channel tab underneath survives.
+    // A Thread row on the Tasks page opens the list tab, the card opens the
+    // in-page detail, and 打开完整 Thread lands the Thread tab by its own
+    // address; the Channel tab underneath survives.
     fireEvent.click(b.view.getByRole('button', { name: '任务' }))
     fireEvent.click(await b.view.findByRole('button', { name: /Ship the rollout/ }))
+    const detail = await b.view.findByRole('region', { name: 'Task #1' })
+    fireEvent.click(within(detail).getByRole('button', { name: '打开完整 Thread' }))
     await waitFor(() => expect(b.openResource).toHaveBeenCalledWith(expect.stringContaining('dsh-resource://team/thread/'), expect.anything()))
     const kinds = b.teamTabs().map(tab => tab.kind)
     expect(kinds).toContain('team-channel')
