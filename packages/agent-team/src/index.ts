@@ -5097,18 +5097,18 @@ export default class AgentTeam extends TypertRemoteService {
     readonly recipients: readonly AgentTeamMemberId[]
     readonly body: string
   }): Promise<void> {
-  try {
-    await this.sendMessageAs(actor, {
-      requestId: randomUUID() as AgentTeamRequestId,
-      workspaceId: input.workspaceId,
-      channelRef: input.channelRef,
-      body: input.body,
-      recipients: [...input.recipients],
-      asTask: false,
-    }, { autoWorking: false })
-  } catch (error) {
-    this.ctx.logger.warn(`agent-team: free ${input.kind} notice for '${input.recipients.join(', ')}' was not delivered: ${error instanceof Error ? error.message : String(error)}`)
-  }
+    try {
+      await this.sendMessageAs(actor, {
+        requestId: randomUUID() as AgentTeamRequestId,
+        workspaceId: input.workspaceId,
+        channelRef: input.channelRef,
+        body: input.body,
+        recipients: [...input.recipients],
+        asTask: false,
+      }, { autoWorking: false })
+    } catch (error) {
+      this.ctx.logger.warn(`agent-team: free ${input.kind} notice for '${input.recipients.join(', ')}' was not delivered: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**
@@ -5134,23 +5134,29 @@ export default class AgentTeam extends TypertRemoteService {
 
   /**
    * Decision wake: the deciding actor's own voice reaches the Member. A
-   * member actor (the Leader tool path) needs a Channel it joined that the
-   * Member is also in — the first shared Channel, like the queue's
-   * assignment routing; the Human path takes the Member's own first Channel.
+   * member actor (the Leader tool path) sends through a Channel it joined
+   * that the Member is also in — the first shared Channel, like the queue's
+   * assignment routing — and with none the honest routing refusal stands in
+   * for a doomed send; the Human path takes the Member's own first Channel
+   * (the Human needs no Channel membership).
    */
   private async announceFreeDecision(actor: AgentTeamHumanActor | AgentTeamMemberActor, member: AgentTeamAgentMember, decision: 'granted' | 'denied'): Promise<void> {
     try {
       const ledger = this.requireLedger()
       const memberChannels = ledger.channelsForMember(member.memberId, member.workspaceId)
-      const deciderChannels = actor.kind === 'member'
-        ? new Set(ledger.channelsForMember(actor.memberId, member.workspaceId))
-        : undefined
-      const channelRef = deciderChannels === undefined
-        ? memberChannels[0]
-        : memberChannels.find(channelRef => deciderChannels.has(channelRef)) ?? memberChannels[0]
-      if (channelRef === undefined) throw new Error(`Member '${member.handle}' has no Channel in workspace '${member.workspaceId}'`)
+      if (actor.kind === 'member') {
+        const deciderChannels = new Set(ledger.channelsForMember(actor.memberId, member.workspaceId))
+        const channelRef = memberChannels.find(channelRef => deciderChannels.has(channelRef))
+        if (channelRef === undefined) throw new Error(`no shared Channel between the deciding leader and '${member.handle}' for the free decision notice`)
+        await this.announceFreeNotice(actor, {
+          kind: 'decision', workspaceId: member.workspaceId, channelRef, recipients: [member.memberId],
+          body: freeDecisionNotice(member.handle, decision),
+        })
+        return
+      }
+      if (memberChannels[0] === undefined) throw new Error(`Member '${member.handle}' has no Channel in workspace '${member.workspaceId}'`)
       await this.announceFreeNotice(actor, {
-        kind: 'decision', workspaceId: member.workspaceId, channelRef, recipients: [member.memberId],
+        kind: 'decision', workspaceId: member.workspaceId, channelRef: memberChannels[0], recipients: [member.memberId],
         body: freeDecisionNotice(member.handle, decision),
       })
     } catch (error) {
