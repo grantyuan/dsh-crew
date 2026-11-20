@@ -207,12 +207,33 @@ describe('Member free decision ledger facts', () => {
     const { ledger } = await openLedger()
     await seedTeam(ledger)
     await expect(ledger.decideMemberFree({ requestId: requestId('deny-visitor'), workspaceId: alpha, memberId: scoutId, decision: 'granted', actor: visitor }))
-      .rejects.toThrow(/only the Team Leader/)
+      .rejects.toThrow(/only the Human or the designated Team leader/)
     await expect(ledger.decideMemberFree({ requestId: requestId('deny-nothing'), workspaceId: alpha, memberId: scoutId, decision: 'granted', actor: human }))
       .rejects.toThrow(/no pending free request/)
     await ledger.requestMemberFree({ requestId: requestId('deny-beta-ask'), workspaceId: alpha, actor: scout })
     await expect(ledger.decideMemberFree({ requestId: requestId('deny-beta'), workspaceId: beta, memberId: scoutId, decision: 'granted', actor: human }))
       .rejects.toThrow(/is not in Workspace/)
+  })
+
+  it('the designated Leader may decide its own pending request by design', async () => {
+    const { ledger } = await openLedger()
+    await seedTeam(ledger)
+    const asked = await ledger.requestMemberFree({ requestId: requestId('self-ask'), workspaceId: alpha, actor: planner })
+    expect(asked.value.kind).toBe('committed')
+    const decided = await ledger.decideMemberFree({ requestId: requestId('self-decide'), workspaceId: alpha, memberId: plannerId, decision: 'granted', actor: planner })
+    expect(decided.value.kind).toBe('committed')
+    if (decided.value.kind !== 'committed') throw new Error('expected committed decision')
+    expect(decided.value.member.workStatus).toBe('free')
+    expect(decided.value.member.freeRequest).toBeUndefined()
+  })
+
+  it('refuses a decision value outside the granted/denied pair before any authority check', async () => {
+    const { ledger } = await openLedger()
+    await seedTeam(ledger)
+    // The literal guard fires ahead of the authority and pending-request
+    // checks, so a JS caller cannot commit an undecidable value.
+    await expect(ledger.decideMemberFree({ requestId: requestId('bad-decision'), workspaceId: alpha, memberId: scoutId, decision: 'agree' as 'granted', actor: human }))
+      .rejects.toThrow(/'agree' is not a free decision; a decision is 'granted' or 'denied'/)
   })
 
   it('decides in a joined Workspace: participation, not the default Workspace, is the scope', async () => {

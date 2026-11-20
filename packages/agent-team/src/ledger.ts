@@ -1559,8 +1559,9 @@ export class AgentTeamLedger {
    * the Workspace's designated Leader (the queue-administration branch):
    * granted commits the `free` status, denied commits `idle`, and either way
    * the pending `freeRequest` mark clears so the Member can ask again.
-   * Refused when the Member carries no pending request. An exact retry
-   * resolves to the recorded outcome.
+   * A designated Leader may decide its own pending request by design — the
+   * Human is the appeal path. Refused when the Member carries no pending
+   * request. An exact retry resolves to the recorded outcome.
    */
   decideMemberFree(request: AgentTeamAuthorizedDecideMemberFreeRequest): Promise<AgentTeamLedgerResult<AgentTeamDecideMemberFreeResult>> {
     return this.enqueue(async () => {
@@ -1570,14 +1571,22 @@ export class AgentTeamLedger {
         const resolved = this.memberFreeDecisionResult(existing)
         return this.resolved(Object.freeze({ ...resolved, kind: 'resolved' as const }))
       }
+      if (request.decision !== 'granted' && request.decision !== 'denied') {
+        throw new Error(`'${request.decision}' is not a free decision; a decision is 'granted' or 'denied'`)
+      }
       const target = this.requireMember(request.memberId)
       if (request.actor.kind === 'human') {
         this.assertHumanActor(request.actor)
       } else {
-        // The Leader decides inside its own participation; the target's own
-        // Workspace participation is checked below for both branches — the
-        // request may live in a joined Workspace, not the default one.
-        this.assertWatchLeader(request.actor, request.workspaceId)
+        // The dedicated authority line, not the watch-leader borrow: enabled
+        // (assertActorForWorkspace), participating in the deciding Workspace,
+        // and `leader === true` — the target's own participation is checked
+        // below for both branches, since the request may live in a joined
+        // Workspace rather than the Leader's default one.
+        const authorized = this.assertActorForWorkspace(request.actor, request.workspaceId)
+        if (this.requireMember(authorized.memberId).leader !== true) {
+          throw new Error('only the Human or the designated Team leader can decide a Member\'s free request')
+        }
       }
       if (target.state !== 'enabled') throw new Error(`Agent Member '${target.handle}' is ${target.state}; only enabled Members carry a pending free request`)
       if (!this.participatesIn(target.memberId, request.workspaceId)) throw new Error(`Agent Member '${target.memberId}' is not in Workspace '${request.workspaceId}'`)
@@ -4716,7 +4725,8 @@ export class AgentTeamLedger {
       // against the same projection: one pending request per Member, an
       // already-free Member needs no request, the recorded previous must
       // match the declared state at that instant, and the request stamp is
-      // the committing operation's own instant (the queue-entry rule).
+      // the committing operation's own instant (like a queue entry's addedAt
+      // stamp).
       const member = assertMember()
       if (member.memberId !== operation.data.memberId) throw new Error('invalid Member free request')
       if (!this.participatesInFrom(projection, operation.data.memberId, operation.data.workspaceId)) throw new Error('invalid Member free request')
