@@ -4,7 +4,9 @@
 
 工作区是单行选择器，不是列表。其下的「频道」「Agents」只属于当前这一个 Workspace；收成一个触发器后，侧栏读作「你在 X ＋ 这是 X 的内容」，并把一个低频切换占据的行数还给下面的列表。
 
-折叠不丢信息——工作区行本就不带未读标记，跨 Workspace 未读由收件箱入口汇总，所以那个入口留在选择器**之上**：它的合计取自每个可见 Workspace，是选择器范围之外、唯一跨范围的目的地，不能被读成「点名某个 Workspace 的那行」下面的一行。没有 Workspace 可写时——名册为空，或选择已不在名册里——浏览器就在选择器自己的座位上说明这件事，而不是画一个死掉的字段。
+折叠不丢信息——工作区行本就不带未读标记，侧栏也不再有任何跨 Workspace 未读汇总：选择器上方的两张全局卡片（任务、消息中枢）是目的地而不是计数器，等待的工作在它所在的地方读——频道流的未读胶囊与消息中枢的行；点名 Human 的 Message 则经侧栏之外的 toast 送达。
+
+没有 Workspace 可写时——名册为空，或选择已不在名册里——浏览器就在选择器自己的座位上说明这件事，而不是画一个死掉的字段。
 
 触发器沿用创建表单里单选字段的带框形态（`.workspaceTrigger`，12px 圆角、34px 行高、`aria-haspopup="menu"` 加 `aria-expanded`），使这行「你在哪」不被读成频道列表的第一项；它常驻 business 色文件夹图标（因为它始终在展示一个选择），以自身文本写出所选 Workspace、完整路径挂 `title`，点击打开公共 `Menu` 并勾选当前项。
 
@@ -18,7 +20,7 @@ Workspace 概览是当前页时它携带 `aria-current='page'`，与原先被选
 
 刻意保持安静：折叠头无 hover 底色，仅 chevron 变色反馈；不展示分区计数。行形态：频道行保留 `#` 标识；Agent 行复用头像语言并叠加 presence 角标。行内元数据（成员计数、presence 文字）已移除，保持列表简洁。
 
-定位高亮单一化（对齐宿主会话树「父静叶亮」的惯例）：任一时刻侧栏只有一行携带 `aria-current='page'` 与 hover 底色——打开频道/Thread 时是频道行，成员会话视图打开时是被选 Agent 卡片（`.agentSelect[aria-current='page']`），否则是工作区选择器（其概览为当前页时）。嵌入的成员会话是唯一能压在「读者仍身处其上的 Team 面」之上的覆盖层——那可能是 Inbox 页，也可能是他打开该 Agent 时所处的频道/Thread——此时高亮归它自己的 Agent 卡片：下层那个面保留原位但不携带高亮，覆盖层关闭后原样取回（Inbox 入口同样如此，它的页面在屏上时才是被标记的那一行）。
+定位高亮单一化（对齐宿主会话树「父静叶亮」的惯例）：任一时刻侧栏只有一行携带 `aria-current='page'` 与 hover 底色——打开频道/Thread 时是频道行，成员会话视图打开时是被选 Agent 卡片（`.agentSelect[aria-current='page']`），否则是工作区选择器（其概览为当前页时）。嵌入的成员会话是唯一能压在「读者仍身处其上的 Team 面」之上的覆盖层——那可能是他打开该 Agent 时所处的任务页、消息中枢、频道或 Thread——此时高亮归它自己的 Agent 卡片：下层那个面保留原位但不携带高亮，覆盖层关闭后原样取回（两张全局卡片同样如此，其页面在屏上时才是被标记的那一张）。
 
 行级 ⋯ 菜单：`TeamRowMenu` 复用公共 `Menu`（`portal` + `closeOnPointerLeave`，锚为裸 ellipsis 图标按钮），hover / focus-within / 菜单开启三种状态可见；菜单开启时该行钉住 hover 底色（`data-menu-open`）。菜单含「编辑」入口，打开对应编辑器；error 态成员额外出现「恢复」项，走 `recoverMember` Remote（Host 向该成员活跃会话 steer 续作 prompt，运行时动作、不落 ledger）。
 
@@ -40,7 +42,7 @@ Agent 卡片会话视图：Agent 行的头像与文案整体是选择按钮（`�
 
 Member 经 `context_rollover` 换新上下文时，Agents 面板观察该 Member 的旧→新 Session 绑定，仅在嵌入页正是被观察的旧 live Session id 时恰好跟随一次，归档视图不跳转。
 
-窄屏 rail 五枚图标按钮自上而下：收件箱（`IconQueueOutlineRegular`，16px）→ 任务（`IconChecklistOutlineRegular`）→ 消息中枢（`IconBrowseOutlineRegular`）→ 频道（`IconListPenOutline16`）→ Agents（`IconAgentPresetOutline16`）；任意两面不共用同一图形，且不复用 checklist（任务）或 user（成员）图标。收件箱图标是目的地：点击打开 Inbox 页并请求展开侧栏；任务图标打开 Tasks 页；消息中枢图标打开消息中枢（见[消息中枢](message-center.zh.md)）；频道/Agents 图标点击请求展开侧栏并聚焦对应分区头部。
+窄屏 rail 四枚图标按钮自上而下：任务（`IconChecklistOutlineRegular`）→ 消息中枢（`IconBrowseOutlineRegular`）→ 频道（`IconListPenOutlineRegular`）→ Agents（`IconAgentPresetOutlineRegular`）；任意两面不共用同一图形，频道/Agents 的图形不复用任务或成员图标。四枚图标都请求展开侧栏；任务与消息中枢两枚同时是目的地——点击打开各自页面（见[消息中枢](message-center.zh.md)）；频道/Agents 图标在展开后聚焦对应分区头部。
 
 Agent 创建流程没有频道选择页，Agent 编辑器没有成员区块——频道成员只在频道侧管理（创建对话框初始成员、频道编辑器成员行、成员管理对话框）；未入频道的 Member 仍可经 DM 触达。
 
@@ -56,96 +58,24 @@ Team 模式沿同一做法把侧栏的 shipped 全局件一并收起：新建会
 
 slot 选举摘不掉别的插件注册的列表行、入口文案又是本地化的，所以显隐不锚文案而锚模式本身；普通对话保留入口，浏览器测试把转换两端都钉住——进 Team 前可见、进入后仍在 DOM 但已隐藏。
 
-## 收件箱（Inbox）
-
-「收件箱」入口：宽栏是工作区选择器**之上**三张全局卡片的第一张——它的合计取自每个可见 Workspace，是选择器所命名的那个范围之外、唯一跨范围的目的地，所以由它领起侧栏，而不是站在那个范围里面；窄轨没有选择器可领起，它就是 rail 第一枚图标。任务卡片与消息中枢卡片随后排布，遵守同样的全局面纪律，自身不带任何范围。
-
-这个入口用同一套方式标记自己的事实——图标**左上角一个点**，数值取各可见 Workspace 的切片合计（mention 只在 Inbox 合计里计数），为 0 时不渲染：没有在等的东西就是没有这个记号，而不是画一个空点。点是 8px 的 `--dsw-alias-state-business-primary`——队列给「点名了这位读者」的 Thread 用的同一种实心墨，于是同一个颜色走到哪里都还是「这需要你」——外加 2px 所在表面的描边（`--team-mark-ring`：凡是自己上底色的表面都把当下这层底色交出来——卡片在悬停与当前页时、rail 按钮在悬停、聚焦与当前页时）。
-
-这层底色是半透明的，所以环画两层，上=这层底色、下=该表面**不透明**的底色，叠加结果正好等于控件此刻的真实表面；只画上面那层，等于在已经加深过一次的底上再加深一次，读者看到的是一圈晕而不是描边。叠放胶囊守同一条规则（`avatar-stack.module.css`），两边各自报上自己所在的表面：侧栏的点是 `--dsw-specific-sidebar-fill`（与 Agent 角标同色），Inbox 页行与 Channel feed 入口行的胶囊是页面底色 `--dsw-alias-bg-base`；没有底色可交时两层同色，等于什么都没画。因此它读起来是压在图标笔画上的一个记号，而不是与笔画糊在一起——卡片有底色时也一样。
-
-点挂在图标自己的包裹层（`.inboxMark`：`position: relative`、`flex: 0 0 16px`）上、两轴各 `-2px`，因此无论那枚图标坐在 34px 卡片里还是 36px rail 按钮里，点都落在同一个字形的同一个角上；在窄轨上它也始终留在 rail 区域会裁剪到的那个 36px 控件盒内部。
-
-数字住在宽窄两处的可访问名（`收件箱，6 条未读`）与窄轨悬停提示里——一次 hover 即得，侧栏本体永远不印数字。
-
-Inbox 页作为屏上面孔时卡片/图标携带 `aria-current='page'`，窄轨那枚图标还带上卡片同款当前页底色——rail 没有文字，底色是它唯一能说「你在这」的东西；被嵌入的成员会话覆盖期间它只是被记住的位置，不携带高亮。
-
-`TeamConversation` 由同一个 owner 渲染同一组面：Thread | Channel | Inbox | Tasks | 消息中枢 | welcome。选 Inbox、Tasks 或消息中枢清掉 Channel/Thread 面并三者互斥；选 Workspace、Channel 或 Thread 清掉全部三个。从这些列表进入的 Thread 记住来处：Back 读作「返回收件箱列表」「返回任务列表」或「返回消息中心」并回到那张列表，从 Channel 进入的 Thread 则保持 Back 落在频道时间线。来处是持久的，刷新后 Back 仍指向正确目标。
-
-Tasks 页保持与 Inbox 相同的全局位置纪律：持久的导航 face、跨 Workspace 合并、无 scope 订阅；行点击经与 Inbox 行相同的 select-Thread 路径落到该 Task 的 Thread。
-
-### 页面框架与页头
-
-页面走**共享对话座位**——与 Channel/Thread 相同的页头带、880px 居中阅读列、`clamp(18px, 3vw, 36px)` 边距与稳定 scrollbar gutter。页头除 h1 外还有一行计数，形态是**分段而不是句子**：Thread 数、页面真正关心的整片未读数（primary 600 墨色，两侧保持 secondary）、以及提及总数（**仅当队列里真有提及时才出现**）。
-
-分段之间只靠间距分隔，窄座位换行时不会把标点拖到行首——每一段本来就自带单位词。
-
-页头带右缘只有一个 `排序` 控件：带 label 的原生 select，提供 最新回复（默认）、创建时间、未读数量、提及数量。两片都按所选键重排，Host 自己的行序做破平；选择写进本浏览器 `localStorage`（`dsh.agent-team.inbox-sort`），是呈现偏好、不是 Team fact。
-
-它旁边是整页唯一的整队动作 全部已读：把队列里每一条还挂着未读的 Thread 逐条读干，每条只做一次 durable 读取，读者自己的未读因此一次清掉整页，而不是一条条点过去。它只作用于队列——「最近活跃」本就没有未读可清——队列里没有未读时它不可用。
-
-被它读过的 Thread 不会因此被答复：行只是离开队列，之后落到哪里由 Host 的准入规则说了算、而不是按钮的承诺——尾片是这位读者写过话的 Thread，所以写过话的落回「最近活跃」，只是关注过或被点名的则离开这一页。侧栏入口自己的未读点也跟着那几次读完成而落下。清扫进行时按钮读作 已读中…；任何一次被拒都会中止它并在页面横线上印出 没能清除未读，请重试。
-
-「最近活跃」的五条上限先按 Host 顺序切出、再按读者的键重排，所以换排序只是给同样五条返回工作现场的路换个次序，不会换掉在屏上的 Thread。
-
-### 两片，以及各自内部的分区
-
-对每个可见 Workspace 发一次 Inbox 调用，回来的行**按 Workspace、再按 Channel 分区**，而不是把各 Workspace 压成一张平表：一级标题是 Workspace，二级标题是嵌在它下面的 Channel。这样同一条 Thread 每次都会落在同样两个名字下面，读者也不必再从行身上去读它从哪来。
-
-各 Workspace 切片到手时是 **Host 自己的行序**——先提及、再最新、Thread ref 破平——页面把它留作 Channel 分组内部的**稳定破平键**：读者的排序键只在分组内部重排，分组顺序本身固定，所以换排序既不会挪动分组，也不会换掉在屏上的行。
-
-页面按 Host 的两片渲染：上段「需要我」＝未读队列（页头那段计数只数它），下段「最近活跃」＝读者写过 Message 的 Thread，按最新活跃降序、跨 Workspace 合计上限 5、与上段不重复——两段共用同一个行组件，下段的行没有未读计数（零＝不渲染胶囊，而不是渲染一枚写着 0 的胶囊），但**保留每一行都有的那条领起簇**。
-
-两片分区方式一致，各自带自己的 Workspace 与 Channel 标题。打开页不确认任何内容（见 [Thread Attention 与 Inbox](../team-collaboration/)）：只有点开行的 durable Thread read 清 marker 与徽标。
-
-### 行结构
-
-行是整宽的 8px 圆角队列行，形态取自 shipped 双行结果行（左右 8px 内缩、共享 `--dsw-alias-interactive-bg-hover` 底色、焦点环内缩），排布是一个 grid，第一轨属于这条 Thread 上的人、宽度就等于它画出来的那个簇，加行内 8px 间距。
-
-领起簇挂在里面、每一行都有（无论有没有未读）——为计数预留的槽位在没有未读的 Thread 上永远是空的。簇与它领起的那条身份行**按几何中心对齐**（不按基线：Human 那一枚画的是图片，浏览器把替换元素的基线读成它的下边缘，于是按基线对齐会把这行身份行压下去 4px、整行也跟着高 4px，而首字母领起的行纹丝不动；shipped 双行结果行的 `.searchResultHeading` 也是把自己的标记居中在自己的标题行上）。
-
-行说的每一句都从它之后那一列起——身份行、它下方的摘要、以及上方的段标题共用同一条左缘（距行缘 34px）——每一行只画一张脸时如此，段标题也内缩到这一条。真带叠放的行按每多一张脸右移 12px，是它自己画出来的宽度，而不是别行为最宽簇预留的宽度；而改前一行有两条（计数与摘要 8px、溯源 34px），段标题还有第三条。
-
-### 信息顺序
-
-行承载 Human 定死的信息顺序。
-
-(0) 每行以**「谁在这条 Thread 上」**领起——Task 有活跃 Claim 所有者时画那套叠放，用 Channel feed 的原话（`claimers`）和同一条判定（见上文 Thread 入口行：未 released 的 Claim、Task 处于 in_progress/in_review、按 Claim 顺序去重）；没有活跃所有者时回落到这一行时刻背后的人（`newestActor`），因为那是关于这条 Thread 唯一已知的事。两者都由 Host 解析好，行不必自己拿 Member 名册，且同一 Thread 在两段里画的是同一个簇。
-
-(1) 身份行——队列自己的溯源，taskful 时由同一枚发丝线 chip `Task #N` 领起。行住在哪个 Workspace、哪个 Channel 由它上方的标题说一次，于是这一行把自己的位置留给真正逐行变化的记号，而不是把两个常量一路印下去。它**保持为一个文本节点串**，用省略号压成一行：窄座位缩短溯源，而不是把一行折成三行，`overflow: hidden` 则保证过长的 marker 不会把滚动条推进共享 timeline。
-
-身份是队列读者扫读的对象，所以由它承担整行的墨色；在改前，摘要拿着最重的墨、身份反而最轻，一页读下来是十段黑字而不是十个条目。
-
-(2) 计数胶囊收在身份行右端、与时刻相隔一个行内间距——共享计数胶囊（见「计数胶囊」）：Thread 点名了这位读者时是实心底色，只是有新动静时用**完全相同的几何**画成 `--dsw-alias-border-l2` 发丝线，于是两种未读共用一套语法、只靠墨色区分，Thread 再次被点名时行也不会跳动。计数超过 99 显示 `99+`，其中的提及拆分经胶囊自身的 label 抵达读屏与 hover——行的可见文本始终是 Thread 本身，不再有第二枚可见计数。
-
-(3) 下方的摘要——直接渲染 Host `previewText`（120 字帽），13px/20 secondary，落在身份行自己那一列、只占一行。
-
-(4) 最新时刻跟在计数之后收在身份行末端，11px tertiary `tabular-nums`——时间形态见「排版体系」表的 Inbox 行时间，精确本地 `YYYY-MM-DD HH:mm` 挂在元素的 `title` 上。
-
-这条身份行自己是 size container：计数胶囊下限 18px、8px 间距与时刻 28px 合计 62px（两位计数时 70px），线宽不足时**整个不绘制**时刻——装不下两者的队列行留住计数与自己的边界，而不是把时刻挂到边界之外；行仍是两行形态，精确时刻由 Thread 给出。
-
-(5) 行仍是两行，新增的记号都活在这两行里。决策 chip——`--dsw-alias-state-business-primary` 墨色、与 Task marker 同一枚发丝线形状的 `待你决策`——只在 `needsHumanDecision` 成立时坐在身份行的计数旁：某个 open Task 在等验收，或最新一条点名 Human 的 Message 确实在向他要决定（单纯点名不算）。
-
-时钟缀在摘要行的右端，11px tertiary `tabular-nums` 的安静墨色：`创建于 …` 取自 Host 的 `createdOccurredAt`，其后 `@name 回复于 …` 取自 `latestReplyActor` 与 `latestReplyOccurredAt`；每段各自的精确时刻挂在自己的 `title` 上，回复者若是读者本人，就画 Client 自己那份 Human 身份。
-
-缺席与让位还是老规矩画零：没人回复过的 Thread 不打印回复段，不等谁的 Thread 不打印 chip；摘要行同样自己是 size container——窄于 340px 的座位整段让掉时钟，而不是把行折成第三行，正如身份行装不下就让掉时刻。
-
-### 段计数与行激活
-
-每个段标题自带本段的条数——队列的条数，以及被截到五条的「最近活跃」实际在屏上的条数——同样内缩到那条 34px 的列上；段内的 Workspace 标题用同一内缩，嵌在它下面的 Channel 标题再进一档、墨色再轻一档，两级不会读成同级。点击行选择该行 Workspace 并打开 Thread。
-
-### 状态与订阅
-
-空态讲**共享空态语言**（与 Channel/Thread 同一套 13px `strong` 标题 + 12px 提示），文案「收件箱是空的」+「你参与的 Thread 有新活动、或有人提到你时，会出现在这里」；loading/error/retry 复用共享对话类，后台刷新失败保留行并以 `role='alert'`、`--dsw-alias-state-error-primary` 报告。
-
-Inbox 页打开时订一次无 scope 的 changes，唤醒重拉列表，离开即停。徽标同法订阅，唤醒只重拉合计（`limit: 1`），绝不拉列表。徽标还会在每次 durable Thread read 完成后直接刷新——Host 的 changes 对 read 刻意不唤醒（read 不改变任何共享 projection），但该 read 消费了读者自己的未读（含 mention marker）。
-
 ## 任务（Tasks）
 
-Tasks 页是 Human 的跨 Workspace **任务看板**：每个 Task 连同子任务关联与实时进度尽收一页，不必点开 Thread 即可读进度，按四泳道敏捷看板排布（泳道语法与卡片解剖见 [`components.zh.md`](components.zh.md)）。它复用 Inbox 页框架——同一套共享 surface 类与段计数——以及 Inbox 行几何：gutter 里一枚状态点，crumb 行在参与 Workspace 多于一个时带 Workspace 标题、per-Channel 任务序号 chip、派生 status，owners 以头像堆叠呈现、相对时间收尾。
+任务页是 Human 在**当前浏览 Workspace** 下的任务看板：这一个 Workspace 的每个 Task 连同子任务关联与实时进度尽收一页，不必点开 Thread 即可读进度。tab body 在导航快照点名可见 workspace 时把该 Workspace 交给页面，否则交给第一个可见 Workspace（与工作区浏览器 selectedId 同一条 valid-or-first 规则），切换侧栏选择器即原地重载看板；没有可点名的 Workspace 时页面画引导空态、不发任何请求（泳道语法见 [`components.zh.md`](components.zh.md)）。
 
-父卡带子树进度（`子任务 n/m`）；subject 是预览行。看板是扁平的——一个 Task 一张卡——没有行会藏在缺失的父关联后面，子任务各站在自己派生 status 对应的泳道里。点击一张卡选中该行 Workspace 并打开 Task 的 Thread。
+页头写出范围——`任务 · {workspace}`（解析不到标题时是裸「任务」）——其下是一行进行中计数。看板是账本派生 standing 之上的四泳道敏捷看板：待处理、进行中、待验收，以及把 `done` 与 `closed` 收进同一屋顶的已完成泳道，卡片各自保留 done/closed 状态点。泳道头是一根取自该泳道 standing 色的细 accent 条（standing 点词汇，按 `data-board-column` 键控）加计数 chip；空泳道明说「暂无任务」而不是塌陷；container query 重排网格——1 泳道、520px 起 2 泳道、1080px 起 4 泳道——绝不横向滚动。
 
-进行中的卡在行按钮外携带一个选择 checkbox，勾选永远不会打开 Thread；第一次勾选升起一条吸底批量条——已选计数、验收所选、关闭所选、清除选择——按所触达的 Workspace 各发一次 Host `changeTasks` 解决整批。批量条的备注汇报已提交、已是终态与失败三类计数；提交成功的运行清空选择，其备注以一行状态文本活得比批量条更久，失败的运行保留选择以便重试。同一条备注行也回答单卡移动——拖入泳道或其菜单等价操作——批量 Remote 把它当作一个只含一张任务的批次。
+一张卡三行：头行是编号 chip（`Task #N`）、standing 点与状态词；主题以纯文本压成两行——Markdown 渲染是详情视图的职责，不是卡片的；脚行是在办 Claim 所有者的共享头像堆、带精确时刻 `title` 的相对时间，以及父卡的 `n/m 子任务` 子树 chip。
 
-空态讲共享的一对文案（「还没有任务」+ 提示）；loading/error/retry 复用共享对话类。页面打开时对每个参与的 Workspace 各拉一次列表，并订阅无 scope 的 changes、唤醒重拉；离开即停。
+看板是扁平的——一个 Task 一张卡——没有卡会藏在缺失的父关联后面，子任务各站在自己派生 standing 的泳道里。
+
+账本是 standing 的唯一写入者——Human 从不手移泳道——所以拖放只落在点名真实 Host 写入的位置：open 卡落进已完成泳道（或其「验收」菜单动作）经 Host 批量解决该 Task，原子完成在办 Claim；终态卡拖出去是重新打开，泳道由幸存 Claim 重新派生；待处理 → 进行中打开指派对话框，以 Human 名义在该 Task 自己的 Thread 里 @ 所选成员发一条回复——认领是成员自己的承诺（唯一有权者），Claim 落地时卡片才移动。卡片菜单是拖放一切动作的键盘路径，看板上没有一步必须用指针。
+
+open 卡在行按钮外保留选择 checkbox，勾选永不打开 Task；第一次勾选升起吸底批量条——已选计数、验收所选、关闭所选、清除选择——对当前浏览 Workspace 发一次 Host `changeTasks` 解决整批。批量条备注汇报已提交、已是终态与失败计数；提交成功的运行清空选择，其备注以一行状态文本活得比批量条更久，失败的运行保留选择以便重试。
+
+同一条备注也回答单卡移动——拖入泳道或其菜单等价，即只含一张任务的批次——而切换 Workspace 会清空选择、备注与打开中的详情，因为保留的 ref 会点名新看板无法拥有的 Task。
+
+点击卡片主体把看板换成页内任务详情——页面本地状态、没有自己的 tab kind，离开 tab 或刷新即回到看板。详情随每次唤醒刷新重导出所持行，带返回控件（返回看板）与动作行（进行中为验收、关闭，待处理另有指派；终态为重新打开），旁边是「打开完整 Thread」。
+
+任务正文经一次有界 `readThread` 取 Thread 的 anchor Message，走共享 `MarkdownText` 管线、以 message-markdown 排版渲染，标题、列表、代码、表格、引用与分隔线全部成形。正文里的 ref 在此以纯文本呈现——Thread 行的 ref chip 依赖本视图不携带的管线——「打开完整 Thread」才是把它们读成 chip 的地方。打开卡不确认任何内容；唤醒后的刷新若不再包含打开中的 Task，页面带一条「任务已不在看板上」回到看板。
+
+空态讲共享的一对文案（「还没有任务」+ 提示）；loading/error/retry 复用共享对话类。页面打开时持一条无 scope 订阅、唤醒重拉——只有最新一次刷新可写入，较慢的首次读取绝不会覆盖较快的第二次；离开即停。

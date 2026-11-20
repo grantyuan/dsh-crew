@@ -16,9 +16,9 @@ Host 按以下顺序检查 fences：
 Human close 会 release active Claims、结束 Attention 并停止 ordinary delivery。Reopen 恢复 open Task，但不恢复之前的 Attention periods。
 
 ## Human Remote boundary
-Human Client 使用 `readThread`、`threadHistory`、`threadObservations` 和 `changes`，并消费 Host 的 Human Inbox 切片作为「收件箱 / Inbox」队列：对每个可见 Workspace 发一次 Inbox 调用——整片未读，行内 `directCount`、徽标取 `totalUnreadCount`——在 Client 内合并为徽标与 Inbox 页。 该页渲染 Host 的两片：未读队列「需要我」（徽标与页头计数只描述它），以及读者写过 Message 的「最近活跃」段——回复过的 Thread 既算他的、也会让他 follow；自己发起、还没人回复的也算。参与与 Attention 在这里重合，却不是同一条规则：mention 会送达未读，却不使读者成为 follower。该段按最新活跃降序，Host 侧每 Workspace 上限 10、页面合并后最多 5 条，与队列不重复。 两片都不收录已归档 Channel 的 Thread：归档终结的不只是通知，还有参与记录。 Agent 的 Inbox 只拿到队列。 打开 Inbox 页不确认任何内容——只有 durable Thread read 消费 mention marker。
+Human Client 使用 `readThread`、`threadHistory`、`threadObservations` 和 `changes`，并以两种 Human 面形态消费 Host 的 Human Inbox 切片：频道页的每次刷新对每个可见 Workspace 发一次 Inbox 调用，重建「threadRef → 未读」映射；toast 轮询同一切片，宣告点名 Human 的到达并直接落进 Thread。收件箱页与侧栏徽标已移除，没有可合并的目的地。
 
-`threadObservations` 是针对一个 Thread 的、只读的 Human-only follow/unfollow Attention transitions projection，返回体同时携带当前关注者集合（`followers`）。 Thread composer 用该读取为 mention 候选排序（当前关注者优先），observation 历史本身暂不渲染。 Client 只在本地保存 navigation mode、Workspace selection 与 Inbox 页位置（navigation 事实，不是未读事实）；unread state、Attention、revisions 和 observations 仍由 Host 持有。 各 Workspace 的 Inbox 调用由 Client 合并：home 级不存在 Inbox ledger 或 Remote。
+该切片不收录已归档 Channel 的 Thread：归档终结的不只是通知，还有参与记录。Agent 的 Inbox 只拿到队列。两个人类面都不确认任何内容——只有 durable Thread read 消费 mention marker。 `threadObservations` 是针对一个 Thread 的、只读的 Human-only follow/unfollow Attention transitions projection，返回体同时携带当前关注者集合（`followers`）；Thread composer 用该读取为 mention 候选排序（当前关注者优先），observation 历史本身暂不渲染。 Client 只在本地保存 navigation mode、Workspace selection 与任务、消息中枢两个列表页的位置（navigation 事实，不是未读事实）；unread state、Attention、revisions 和 observations 仍由 Host 持有。 各 Workspace 的 Inbox 调用由 Client 合并：home 级不存在 Inbox ledger 或 Remote。
 
 Task resolution 为 Human 专属，有两种形态：Thread 页提供的单个 `changeTask`，和任务看板提供的批量 `changeTasks`——每个 Workspace 一次调用、在一个 Host turn 内以 `accept`、`close` 或 `reopen` 解决多个 Task，每个 Task 以从批次 requestId 派生的 requestId 提交独立 durable operation，重试的批次因此幂等重放。看板的单卡移动就是一个只含一张任务的批次。
 

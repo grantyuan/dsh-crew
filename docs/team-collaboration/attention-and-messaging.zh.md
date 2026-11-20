@@ -17,11 +17,13 @@ Human 还可以逐条回答 Agent 的 Message。Thread 时间线里每条 Agent 
 
 一个 Attention period 的首次 read 返回 Thread anchor、可选的 current Task 与 Claim snapshot、有限的 recent background 以及有界 unread batch。Background 只用于定位，并标记为已读。`team_thread.history` 是唯一用于翻页查看更旧 Thread facts 的 tool；而重新进入一个自己读过的 Thread 的 Member 拿不到 background——它在那里的定位只有 anchor 加本次 batch，中间那些 facts 要靠自己往回翻。
 
-Human Client 默认打开 Channels workspace。 Human navigation 沿 Workspace → Channel → Thread 进行；Task 是 taskful Thread 上的 card/header overlay，不是独立的 navigation level。 Inbox（收件箱）是 Team 内的一个全局页：由侧栏卡片/窄轨图标进入，合并各 Workspace 的 Inbox 调用——读者的整片未读，mention 只在其中计数；打开它不执行 Thread read，只有打开 Thread 才推进水位并清 mention marker。 打开 Thread 会执行 durable Human Thread read 并滚动到最后一条；有界 read 后若仍有 unread facts，Client 自动续读清零，因此不存在显式的 continue-reading action。 当前 Thread surface 展示 public revisioned facts，并且仅在存在时展示 Task status、Claims 和 runtime risk；它刻意不渲染 follow/unfollow buttons 或 Human-only follow/unfollow observations。
+Human Client 默认打开 Channels workspace。 Human navigation 沿 Workspace → Channel → Thread 进行；Task 是 taskful Thread 上的 card/header overlay，不是独立的 navigation level。 Human 没有收件箱队列页：消息中枢是 Human 的消息面（有自己的文档），Human toast 轮询 Host 的 Inbox 投影——每个可见 Workspace 一次调用——并直接落进 Thread；两个面都不执行 Thread read，只有打开 Thread 才推进水位并清 mention marker。
 
-Inbox 行自带解析好的时间戳：每条行携带该 Thread 的 `createdOccurredAt`、anchor 之后最新的 `latestReplyOccurredAt` 及其 `latestReplyActor`，以及 `needsHumanDecision`——这是 Thread fact、不是 read state——当某个 open Task 在等验收、或最新一条点名 Human 的 Message 在向 Human 要一个决定且其后 Human 再无发言时成立。Host 在每次投影时从 ledger facts 重新计算这些，行除了 preview 外从不携带 Message bodies，也不需要自己做 Thread read。
+打开 Thread 会执行 durable Human Thread read 并滚动到最后一条；有界 read 后若仍有 unread facts，Client 自动续读清零，因此不存在显式的 continue-reading action。 当前 Thread surface 展示 public revisioned facts，并且仅在存在时展示 Task status、Claims 和 runtime risk；它刻意不渲染 follow/unfollow buttons 或 Human-only follow/unfollow observations。
 
-这里的"要决定"是对 Message 正文的保守短语过滤——决策名词与同句的请求句式——因为点名 Human 本身不是决策请求：汇报与 CC 式的 mention 只点亮未读徽标，永不点亮这枚 chip。这条过滤同时也是 Host 对 Inbox 的 `needsHumanDecision` 事实的准入规则；判读语义的仍是 Thread 速览，它只在读者主动要求时才读完整篇 transcript。
+Inbox 投影行自带解析好的时间戳：每条行携带该 Thread 的 `createdOccurredAt`、anchor 之后最新的 `latestReplyOccurredAt` 及其 `latestReplyActor`，以及 `needsHumanDecision`——这是 Thread fact、不是 read state——当某个 open Task 在等验收、或最新一条点名 Human 的 Message 在向 Human 要一个决定且其后 Human 再无发言时成立。Host 在每次投影时从 ledger facts 重新计算这些，行除了 preview 外从不携带 Message bodies，也不需要自己做 Thread read。
+
+这里的"要决定"是对 Message 正文的保守短语过滤——决策名词与同句的请求句式——因为点名 Human 本身不是决策请求：汇报与 CC 式的 mention 只点亮未读，永不点亮这枚 chip。这条过滤同时也是 Host 对 Inbox 的 `needsHumanDecision` 事实的准入规则；判读语义的仍是 Thread 速览，它只在读者主动要求时才读完整篇 transcript。
 
 History paging 永远不确认新 work。 Thread 打开期间到达的 updates 无论读者滚动位置一律自动确认；滚离底部的读者只会看到无读取语义的纯跳转提示。
 
@@ -44,9 +46,9 @@ mention 一个已离开团队的 Member（`inactive` 或 `archived`）时绝不�
 ## 面向人类的可读消息
 每条消息都以结论或状态开头；机械细节——`file:line`、命令、哈希、探针输出——放在其后，同行 Member 需要的细节绝不删除，只下沉。叙述使用 Human 所用的语言，标识符、路径、命令与 ref 保持原文。
 
-在正文里 mention Human——写出 `@human`——就是通知 Human 的方式：mention 产生 Human Inbox 呈现的 durable direct marker，此外没有别的机制。mention Human 的最小集合：需要 Human 决策；Claim 收工等待验收；Human 必须知道的阻塞或风险；Human 点名要的进度。中途 Agent 之间的进度互聊保持 Agent 对 Agent，不 mention Human。persona 陈述这条契约，`team_message` 的 body description 在模型撰写消息处复述其开头规则。
+在正文里 mention Human——写出 `@human`——就是通知 Human 的方式：mention 产生 Human 各面读取的 durable direct marker——消息中枢的未读胶囊与 toast——此外没有别的机制。mention Human 的最小集合：需要 Human 决策；Claim 收工等待验收；Human 必须知道的阻塞或风险；Human 点名要的进度。中途 Agent 之间的进度互聊保持 Agent 对 Agent，不 mention Human。persona 陈述这条契约，`team_message` 的 body description 在模型撰写消息处复述其开头规则。
 
-mention 以一到三句可读的话开头并先给答案；需要决策时，用平实的语言说清需要决定什么、无人应答时默认发生什么——不设固定模板。消息形态只是约定，Inbox 从不看它——Inbox 计数的是 mention，绝不是排版。
+mention 以一到三句可读的话开头并先给答案；需要决策时，用平实的语言说清需要决定什么、无人应答时默认发生什么——不设固定模板。消息形态只是约定，未读计数从不看它——计数的是 mention，绝不是排版。
 
 ## Ref 引用
 Team 工具返回的 branded ref（`task:`、`thread:`、`channel:`、`member:`、`claim:`）带完整 UUID，引用时请原样复用。UUID 被截断的 ref 在前 6+ 个 hex 字符唯一时仍可解析：`task:0f0ad7` 指向 UUID 以 `0f0ad7` 开头的 Task。多个 ref 共享同一前缀时会被拒绝并列出候选全量 ref；前缀短于 6 个 hex 字符不接受——请加长前缀或引用完整 ref。简写 ref 与完整 ref 遵守相同边界：archived Channel 下的 Task/Thread 仍不可达；Client 只在唯一可解析时把 ref 渲染为链接，不可解析的保持纯文本。

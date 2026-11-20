@@ -2,17 +2,17 @@
 
 English | [中文](message-center.zh.md)
 
-The Inbox answers "what needs me"; the Message center answers "what was said". It is the Human's one read of the whole conversation record — every Thread in the visible Channels beside every Message addressed to or written by this person, searchable across Workspaces without opening a Thread — and it commits nothing: every row is a projection read, and the only writes it offers are the ordinary Human reply path and the Thread it navigates to.
+The Message center answers "what was said" — and, through its unread capsules and 待你决策 chips, what still waits on this reader. It is the Human's one read of the whole conversation record — every Thread in the visible Channels beside every Message addressed to or written by this person, searchable across Workspaces without opening a Thread — and it commits nothing: every row is a projection read, and the only writes it offers are the ordinary Human reply path and the Thread it navigates to.
 
 ## Entry and face
 
-The center is the third global face beside Inbox and Tasks: one more card on the wide rail above the Workspace selector, and the third icon on the narrow rail (`IconBrowseOutlineRegular` — the record behind a frame, distinct from the Inbox queue's open bubble). It carries `aria-current="page"` while its page stands, obeys the same face discipline as the other two — selecting it clears the Channel/Thread faces, any other Team face takes the seat back, and the position is a durable navigation fact, so a reload reopens it.
+The center is the second global face beside Tasks: one more card on the wide rail above the Workspace selector, and the second icon on the narrow rail (`IconBrowseOutlineRegular` — the record behind a frame, distinct from the Tasks checklist). It carries `aria-current="page"` while its page stands, obeys the same face discipline as the Tasks card — selecting it clears the Channel/Thread faces, any other Team face takes the seat back, and the position is a durable navigation fact, so a reload reopens it.
 
-A Thread opened from the center carries `messages` as its origin: Back reads 返回消息中心 and returns to the center, keeping the tab, the filters, and the scroll the reader left. The page needs no selected Workspace — it fans out one read per visible Workspace, like the Inbox and Tasks pages.
+A Thread opened from the center carries `messages` as its origin: Back reads 返回消息中心 and returns to the center, keeping the tab, the filters, and the scroll the reader left. The page needs no selected Workspace — it fans out one read per visible Workspace.
 
 ## One filter bar, two tabs
 
-The page frame rides the shared conversation seat — the same header band, centered column, and state classes the Inbox uses. Under the header stands one toolbar: the two faces as a segmented tab pair — 所有讨论 (topics) and 我的消息 (messages) — over one shared filter row. The search field, the Channel select, and the since/until bounds apply to both tabs; only the direction select (发给我的 / 我发出的) belongs to the messages tab. Clearing is one 清除筛选 action while any filter stands.
+The page frame rides the shared conversation seat — the same header band, centered column, and state classes Channel and Thread use. Under the header stands one toolbar: the two faces as a segmented tab pair — 所有讨论 (topics) and 我的消息 (messages) — over one shared filter row. The search field, the Channel select, and the since/until bounds apply to both tabs; only the direction select (发给我的 / 我发出的) belongs to the messages tab. Clearing is one 清除筛选 action while any filter stands.
 
 The typed query and the applied query are two states: a keystroke lands in the field at once, the Host is asked once reading stops (250ms debounce). Filters are sent to the Host, not re-applied client-side — the Host's `messageCenter` search matches subject, body, and sender case-insensitively and returns the matched excerpt, so what the reader sees is what matched.
 

@@ -363,7 +363,7 @@ The `panelList` anchor the pinning test holds on still exists under `SidebarRoot
 
 One committed snapshot refreshed onto the certified markup, and the narrow-viewport journey legs moved with the drawer era: the collapsed state opens through the new `data-sidebar-opener` control (the drawer's own toggle renders beside it, so the old accessible-name locator resolved two buttons), and the collapsed-frame width poll now bounds the drawer by the viewport instead of the retired rail.
 
-`drawer || …` keeps the owner `wide` through the whole narrow cut, so the team browser renders its card surface in the drawer and the old rail never mounts. A folded column's content is inert under the certified sidebar, so the desktop leg re-opens the Inbox page through the card before its keyboard assertions.
+`drawer || …` keeps the owner `wide` through the whole narrow cut, so the team browser renders its card surface in the drawer and the old rail never mounts. A folded column's content is inert under the certified sidebar, so the desktop leg asserts the Tasks and Message center cards standing above the Workspace selector before its keyboard assertions.
 
 The vendored sqlite fork re-synced to this tag's `index.ts` and `unit.ts` — upstream added rollback-failure retention, `compatibleVersions` stamp acceptance, and the batch `deleteRecords` primitive — with `schema.ts` unchanged upstream and still at its cut; the fork diff against the pinned `0.1.5-rc.2` files remains the accumulated upstream delta plus the fork headers.
 

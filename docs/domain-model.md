@@ -66,7 +66,7 @@ A private persistent attention period for one Member and Thread. It records foll
 
 ## Thread Inbox
 
-Member-level unread projection derived from Thread Attention and direct mentions. Ordinary Messages, Claim changes, and Task resolution changes become ordinary unread for current followers; structured mentions create direct unread. `team_inbox` summarizes across Threads; `team_thread.read` returns one batch and advances the watermark; `history` only looks back. Host owns Inbox; it is not a Session queue, browser state, or per-message read table. Human Web opens Threads from Channels and the Inbox page.
+Member-level unread projection derived from Thread Attention and direct mentions. Ordinary Messages, Claim changes, and Task resolution changes become ordinary unread for current followers; structured mentions create direct unread. `team_inbox` summarizes across Threads; `team_thread.read` returns one batch and advances the watermark; `history` only looks back. Host owns Inbox; it is not a Session queue, browser state, or per-message read table. Human Web opens Threads from Channels, the Message center, and the Tasks board.
 
 ## Follow
 

@@ -12,6 +12,6 @@ The UI system is maintained in focused files:
 | [layout-and-typography.md](layout-and-typography.md) | the layout skeleton, typography, and colour and identity |
 | [components.md](components.md) | one contract per Team component: messages, runs, refs, capsule, rosters, profile, failures, and the Thread header band |
 | [thread-and-composer.md](thread-and-composer.md) | timeline scrolling, the composer and mentions, Thread/Task entry rows, and status pills |
-| [sidebar-browser.md](sidebar-browser.md) | the sidebar Workspace browser and the Inbox surface it hosts |
+| [sidebar-browser.md](sidebar-browser.md) | the sidebar Workspace browser, its global list cards, and the tasks board |
 | [message-center.md](message-center.md) | the Human Message center: the two read tabs over one filter bar, their row anatomy, the inline reply, and locate |
 | [refresh-copy-accessibility.md](refresh-copy-accessibility.md) | data refresh semantics, copy and localization, the accessibility baseline, and how the system evolves |

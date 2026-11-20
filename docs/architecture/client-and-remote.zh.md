@@ -30,7 +30,7 @@ sidebar.settings            Team shadow, priority -100
 
 Frame 的 `main` conversation seat 在任何 Team 状态下都保持 shipped —— Human 当前 session，或选中 Member 时的嵌入式 session —— Team 页面从不占据中央；`rightbar` 也始终归 shipped Sidebar，Team 从不 shadow 它。Team 页面经 Sidebar 公开的两段式路径成为其 tab 类型：一段向 `ctx.sidebarRightTabs` 注册 definition，二段把 body 注册进 keyed seat `sidebar.right.pane.tab`，key 就是 definition 自己的 `id`。
 
-Channel 与 Thread 是按地址寻址的 resource（`dsh-resource://team/...`）：整个地址就是 tab 的 content identity，因此同一 Channel 重复打开是 reveal 已有 tab，不同 Channel 则是各自独立的 tab，靠 Sidebar 自身的拆分与浮动机制并览。Inbox、Tasks、Message Center 是无参数 page type，每 pane 去重；session-history 以品牌化 Member id 作为 page params。
+Channel 与 Thread 是按地址寻址的 resource（`dsh-resource://team/...`）：整个地址就是 tab 的 content identity，因此同一 Channel 重复打开是 reveal 已有 tab，不同 Channel 则是各自独立的 tab，靠 Sidebar 自身的拆分与浮动机制并览。Tasks 与 Message Center 是无参数 page type，每 pane 去重；session-history 以品牌化 Member id 作为 page params。
 
 因为 shipped Sidebar 在 Team mode 同样拥有右栏，它的 file/resource tabs——以及中央对话里每个点开它们的链接——在 Team 模式与模式外行为完全一致。Team 的每个入口都先写 navigation snapshot（它记住 Team mode 重开的页面），再打开或 reveal 该 face 对应的 tab；列展开由 Sidebar 的 navigation face 在同一步完成。没有挂载 Session surface 时命令会 throw，landing 静默吞下：durable face 照常移动，之后的 Team-mode 进入会重放它。
 
@@ -54,7 +54,7 @@ Team feature 需要现有 Harness capability 时，使用 public service 或 pac
 
 UI work 的边界如下：
 
-- Human navigation 从 Channels 开始，沿 Workspace → Channel → Thread；真实 Task 是其 Thread 上的 card/header overlay。 Channel composer 默认创建 taskless Thread，并提供默认关闭的「作为任务」控件以原子创建 Task。 taskless Thread 保留 normal read/reply/inbox behavior，但在 promotion 前隐藏 Task status、Claims 和 Task-resolution controls。 Promotion 是 durable、non-optimistic 的 Host mutation；成功后 Client 重新读取 Thread 和 supplemental projections，而不是本地合成 Task。
+- Human navigation 从 Channels 开始，沿 Workspace → Channel → Thread；真实 Task 是其 Thread 上的 card/header overlay。 Channel composer 默认创建 taskless Thread，并提供默认关闭的「作为任务」控件以原子创建 Task。 taskless Thread 保留 normal read/reply/follow behavior 并进入 Inbox 投影，但在 promotion 前隐藏 Task status、Claims 和 Task-resolution controls。 Promotion 是 durable、non-optimistic 的 Host mutation；成功后 Client 重新读取 Thread 和 supplemental projections，而不是本地合成 Task。
 
   Agent 的创建与编辑对话框携带 handle、description、model 和任务启动上下文块——continue/fresh 策略选择器加一个上下文窗口覆盖输入。该块与 model 走同一套 absent-clears 语义：fresh 策略与解析成功的窗口仅在设置时随请求发送，空输入读作「跟随模型路由窗口」，解析失败的输入渲染本地 alert 并禁用提交。编辑器按「对话框已提交画像与行快照中较新者」回传 `prompt`，纯展示事实编辑因此绝不会因缺省清掉段落，与 `capabilities` 同一模式。
 
@@ -80,19 +80,15 @@ UI work 的边界如下：
 
   速览是留在浏览器里的呈现记忆，不是 Team fact：`localStorage` 按 Thread revision 每条存一份，刷新后同一 Thread 状态直接由存储作答、不再付第二次模型调用，只有 revision 真的前进了才强制重读；「重新生成」清掉该 Thread 的存储条目再问一次。
 
-  Inbox 页在排序控件旁挂着整页动作 全部已读：它对每一条还挂着未读的行各做一次 Thread read，读者因此不必逐行点过去就能清掉整页；它改变的是读者自己持有的东西，而不是 Host 在问什么，之后这一页上还剩什么，仍由 Host 自己的准入规则说了算。
+  Human Client 以两种 Human 面形态消费 Host 的 Inbox 投影——频道页的「threadRef → 未读」映射（每次刷新对每个可见 Workspace 发一次 Inbox 调用重建），以及轮询同一切片、宣告 direct 到达的 toast；投影解析好的行时间戳与 `needsHumanDecision` 事实归 [Attention 文档](../team-collaboration/attention-and-messaging.zh.md)所有。Client 绝不维护并行 Inbox authority，两个人类面都不确认任何内容；Agent 的 Inbox 仍是 Host 自己的，经 `team_inbox` 读取。
 
-  Human Client 消费 Host 的 Inbox 投影（「收件箱 / Inbox」队列：合并各 Workspace 的徽标，页面按 Workspace、再按 Channel 分区，覆盖读者的整片未读——mention 只在其中计数，绝不是准入条件——外加该读者写过 Message 的「最近活跃」段（回复过的 Thread 无论是否 follow 都算他的；按最新活跃降序，Host 侧每个 Workspace 上限 10，合并到页面上最多 5 条，永不进入 agent 的 Inbox）），但绝不维护并行 Inbox authority；打开页不确认任何内容。
+  Thread reads 使用 Host projections（`readThread`、`threadHistory`）和 Host mutations（replies、promotion、Task actions）。 当前 Thread UI 不提供 Attention controls 或 observations；其 Host Remote methods 留给后续自有 UI。 Human 的新消息横幅挂在 frame 的 `shell.overlay` 座位，两种模式下都保持挂载：它监视与频道页未读映射同一份 durable Inbox 投影，每条发给 Human 的 direct 到达都会滑出一条停留十秒的横幅，其操作进入 Team 模式并打开对应 Thread；首次看到积压的那轮只初始化游标，挂载前就已未读的内容不会触发横幅。Agent 编辑器的模型字段新增有序备用路由选择器（添加、排序、移除；清空列表即清除该 pin），Prompt 对话框会原样回显存储列表，其 commit 不会把它清掉。
 
-  Thread reads 使用 Host projections（`readThread`、`threadHistory`）和 Host mutations（replies、promotion、Task actions）。 当前 Thread UI 不提供 Attention controls 或 observations；其 Host Remote methods 留给后续自有 UI。 Human 的新消息横幅挂在 frame 的 `shell.overlay` 座位，两种模式下都保持挂载：它监视与侧栏徽标同一份 durable Inbox，每条发给 Human 的 direct 到达都会滑出一条停留十秒的横幅，其操作进入 Team 模式并打开对应 Thread；首次看到积压的那轮只初始化游标，挂载前就已未读的内容不会触发横幅。Agent 编辑器的模型字段新增有序备用路由选择器（添加、排序、移除；清空列表即清除该 pin），Prompt 对话框会原样回显存储列表，其 commit 不会把它清掉。
-
-Browser 会持久化 Team navigation mode、Workspace selection、最近选中的 Channel 或 Thread 以及 Inbox、Tasks 两张列表页的位置（回到 Team 时恢复位置），但不持久化 unread、Attention 与「有什么在等 Human」。哪些 tab 开着、各在哪个 pane、如何分栏，是 shipped Sidebar 自己的 per-Session 持久化——Team 不再保存任何平行的布局 store。
+Browser 会持久化 Team navigation mode、Workspace selection、最近选中的 Channel 或 Thread 以及任务、消息中枢两张列表页的位置（回到 Team 时恢复位置），但不持久化 unread、Attention 与「有什么在等 Human」。哪些 tab 开着、各在哪个 pane、如何分栏，是 shipped Sidebar 自己的 per-Session 持久化——Team 不再保存任何平行的布局 store。
 
 进入 Team mode（以及以 Team mode 完成的启动恢复）会重落 snapshot 所指的最后 face——以 reveal 方式，Sidebar 已持久化该 tab 时只呈现一次；Member 会话仍在时还包括嵌入式 Member 对话（runtime-only 记忆：Member 已续期或移除时不再重开）。离开 Team mode 不回收任何东西：Sidebar 的 tab 是 per-Session 状态，不是 Team chrome。session-history 页的 返回 会关闭自己的 tab——不同于 Thread 的 Back 落回其来源列表或 Channel，它下面没有任何 Team 页面。
 
 聚焦某个 Member（Agent 卡片，或时间线里的成员座席）只切换会话座席，不移动右栏本身：shipped Sidebar 每个 Session 持有一份布局，且新的 Member surface 以收起状态起步，所以这次切换曾会把 Human 摊开的右栏收掉。客户端在切换前记下右栏的摊开状态，等到达 surface 的 commit 落地后再恢复（等几帧，未 adopt 完 store 的座位会重试）——摊开的右栏保持摊开、里面换成该 Member 对话自己的 tab，收着的右栏保持收起；跟随聚焦的只有内容。
-
-  每条 Inbox row 自带 Host 解析好的时间戳——`createdOccurredAt`、`latestReplyOccurredAt` 与其 `latestReplyActor`、以及 `needsHumanDecision`（某个 open Task 停在 `in_review` 等验收，或一条点名 Human 的 Message 在向其要决定且其后 Human 再无发言——单纯点名从不点亮它）——行因此不需自己再做 Thread read；页头的 排序 控件按本浏览器偏好重排这些行，这份偏好存 `localStorage`，从不成为 Team fact。
 
   Agent Inbox 仍由 Host 持有，并通过 `team_inbox` 提供。
 - Sidebar row order（Channels/Agents）是每个 browser 的 Human presentation preference，保存在 `localStorage`，加载时折叠到 Remote default order 上（保留的 refs 保持顺序，移除的 refs 丢弃，新的 refs 追加）；它从不成为 ledger fact。Whole-row native drag 复用 Harness list interaction model，并且是 Team-owned rows 唯一的重排控件。

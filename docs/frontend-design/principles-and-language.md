@@ -33,7 +33,7 @@ surface on that checkout.
 Its three open errors there are pre-existing, not upgrade drift:
 `--dsw-alias-surface-primary` and `--dsw-alias-interactive-bg-selected` are
 named nowhere in the shipped theme at `0.2.0-rc.2` either, and the `.inboxCard`
-geometry row points at a Team selector this sheet no longer owns. They stay open
+geometry row names a Team selector this bundle no longer ships. They stay open
 until the surfaces that carry them are deliberately restyled.
 
 Re-verified on the **0.2.0-rc.1** line (the certified peer line; see

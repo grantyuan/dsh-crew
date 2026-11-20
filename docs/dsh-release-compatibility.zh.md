@@ -442,7 +442,7 @@ DSH `0.2.2-rc.2` 完成认证并移动基线。release 由 tag `dsh-v0.2.2-rc.2`
 
 pinning 测试锚定的 `panelList` 仍在 `SidebarRoot` 的 `src/client/` 路径下。一份已提交快照刷新到认证时代的标记，窄视口 journey 也随 drawer 时代移动：收起态改经新的 `data-sidebar-opener` 控件展开（390 宽度下 drawer 自己的 toggle 会渲染在旁边，旧的可达名定位器会命中两个按钮），收起态宽度断言改为按视口上限收窄 drawer 而不是已退役的 56px rail。
 
-`drawer || …` 让 owner 在整个窄 cut 保持 `wide`：team 浏览器以卡片面渲染进 drawer、旧 rail 不再挂载；折叠后的栏内容是 inert 的，桌面段先经卡片重开 Inbox 页再做键盘断言。
+`drawer || …` 让 owner 在整个窄 cut 保持 `wide`：team 浏览器以卡片面渲染进 drawer、旧 rail 不再挂载；折叠后的栏内容是 inert 的，桌面段先断言任务与消息中枢两张卡片立于 Workspace 选择器上方，再做键盘断言。
 
 vendored sqlite fork 重新同步到本 tag 的 `index.ts` 与 `unit.ts`——upstream 增加了回滚失败保留、`compatibleVersions` 版本戳接受、批量 `deleteRecords` 原语——`schema.ts` upstream 无变化；fork 与钉住的 `0.1.5-rc.2` 文件的 diff 仍是累计 upstream 增量加上 fork 头部。
 
