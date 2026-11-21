@@ -791,6 +791,8 @@ export interface AgentTeamGatewayConfig {
   readonly enabled: boolean
   readonly port: number
   readonly token: string
+  /** The listener's bind address; `127.0.0.1` unless the operator exposed the port beyond this machine. */
+  readonly bind: string
   readonly listening: boolean
   /** The resolved listen port once bound (an ephemeral port resolves at listen time). */
   readonly boundPort?: number
@@ -805,12 +807,15 @@ export interface AgentTeamSetGatewayConfigRequest {
   readonly enabled?: boolean
   readonly port?: number
   readonly token?: string
+  /** Bind address for the listener; `''` restores the loopback-only default. */
+  readonly bind?: string
 }
 
 export interface AgentTeamSetGatewayConfigResult {
   readonly enabled: boolean
   readonly port: number
   readonly token: string
+  readonly bind: string
   readonly listening: boolean
   readonly boundPort?: number
 }

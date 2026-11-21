@@ -639,6 +639,8 @@ export interface Config {
   externalApiEnabled: Volatile<boolean>
   externalApiPort: Volatile<number>
   externalApiToken: Volatile<string | undefined>
+  /** Bind address for the listener; empty keeps the loopback-only default. */
+  externalApiBind: Volatile<string | undefined>
 }
 
 /** Host owner of the single Agent Team in one dshHome. */
@@ -661,6 +663,7 @@ export default class AgentTeam extends TypertRemoteService {
   private externalApi: AgentTeamExternalApi | undefined = undefined
   private externalApiPort: number | undefined = undefined
   private externalApiToken: string | undefined = undefined
+  private externalApiBind: string | undefined = undefined
   /**
    * Latest heartbeat per external Member, process-local by design: the
    * append-only ledger must not absorb a heartbeat cadence, so a Host restart
@@ -1597,16 +1600,25 @@ export default class AgentTeam extends TypertRemoteService {
       return
     }
     const port = this.config.externalApiPort.get() ?? 43110
-    if (this.externalApi !== undefined && this.externalApiPort === port && this.externalApiToken === token) return
+    const bind = this.config.externalApiBind.get()?.trim() || '127.0.0.1'
+    if (this.externalApi !== undefined && this.externalApiPort === port && this.externalApiToken === token && this.externalApiBind === bind) return
     await this.stopExternalApi()
     try {
-      this.externalApi = await new AgentTeamExternalApi(this.externalCore(), { port, token }).start()
+      this.externalApi = await new AgentTeamExternalApi(this.externalCore(), { port, token, bind }).start()
       this.externalApiPort = port
       this.externalApiToken = token
-      this.ctx.logger.info(`agent-team: external agent gateway listening on ${this.externalApi.boundPort ?? port}`)
+      this.externalApiBind = bind
+      // A listener beyond loopback is a deliberate exposure: the boot secret
+      // and per-Member tokens are the only protection on that network, so the
+      // operator must find that stated where they configured it.
+      if (bind === '127.0.0.1' || bind === 'localhost' || bind === '::1') {
+        this.ctx.logger.info(`agent-team: external agent gateway listening on ${bind === 'localhost' ? '127.0.0.1' : bind}:${this.externalApi.boundPort ?? port}`)
+      } else {
+        this.ctx.logger.warn(`agent-team: external agent gateway listening on ${bind}:${this.externalApi.boundPort ?? port} — beyond loopback, the boot token and per-Member tokens are the only protection`)
+      }
     } catch (error) {
       this.externalApi = undefined
-      this.ctx.logger.warn(`agent-team: the external gateway could not listen on port ${port}: ${error instanceof Error ? error.message : String(error)}`)
+      this.ctx.logger.warn(`agent-team: the external gateway could not listen on ${bind}:${port}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -1615,6 +1627,7 @@ export default class AgentTeam extends TypertRemoteService {
     this.externalApi = undefined
     this.externalApiPort = undefined
     this.externalApiToken = undefined
+    this.externalApiBind = undefined
     await api?.stop()
   }
 
@@ -4606,6 +4619,7 @@ export default class AgentTeam extends TypertRemoteService {
       enabled: this.config.externalApiEnabled.get() === true,
       port: this.config.externalApiPort.get() ?? 43110,
       token: this.config.externalApiToken.get() ?? '',
+      bind: this.config.externalApiBind.get()?.trim() || '127.0.0.1',
       listening: this.externalApi !== undefined,
       ...(boundPort === undefined ? {} : { boundPort }),
     })
@@ -4616,9 +4630,10 @@ export default class AgentTeam extends TypertRemoteService {
    * same ownership story as {@link setHumanProfile}: the controls are the Host
    * row's own volatile Config, the schema supplies the shape, this method
    * supplies the judgements it cannot make (a real port, a token before an
-   * enable), and the settings service persists and applies the result live.
-   * The returned view is post-reconcile, so `listening` answers what the
-   * listener is doing now, not what the edit intended.
+   * enable, a syntactically sane bind address), and the settings service
+   * persists and applies the result live. The returned view is
+   * post-reconcile, so `listening` answers what the listener is doing now,
+   * not what the edit intended.
    */
   @Remote('setGatewayConfig')
   async setGatewayConfig(request: AgentTeamSetGatewayConfigRequest): Promise<AgentTeamSetGatewayConfigResult> {
@@ -4632,13 +4647,18 @@ export default class AgentTeam extends TypertRemoteService {
     if (request.token !== undefined && request.token.trim() === '') {
       throw new Error('the boot token must not be empty; disable the gateway instead of clearing its token')
     }
+    if (request.bind !== undefined && /^[A-Za-z0-9._:-]{1,64}$/.test(request.bind.trim()) === false) {
+      throw new Error('the bind address must be an IP literal or a resolvable hostname (empty means loopback-only 127.0.0.1)')
+    }
     const nextEnabled = request.enabled ?? this.config.externalApiEnabled.get() === true
     const nextToken = (request.token ?? this.config.externalApiToken.get() ?? '').trim()
     if (nextEnabled && nextToken === '') throw new Error('set a boot token before enabling the external gateway')
+    const nextBind = (request.bind ?? this.config.externalApiBind.get() ?? '').trim()
     const ops: SettingsPathOp[] = []
     if (request.enabled !== undefined) ops.push({ op: 'set', path: ['externalApiEnabled'], value: request.enabled })
     if (request.port !== undefined) ops.push({ op: 'set', path: ['externalApiPort'], value: request.port })
     if (request.token !== undefined) ops.push({ op: 'set', path: ['externalApiToken'], value: nextToken })
+    if (request.bind !== undefined) ops.push({ op: 'set', path: ['externalApiBind'], value: nextBind })
     if (ops.length !== 0) await settings.mutate(HUMAN_PROFILE_SETTINGS_NAMESPACE, ops)
     await this.reconcileExternalApi()
     return this.gatewayConfigForClient()

@@ -14,8 +14,10 @@ credentials after the one-time `join`, so every later command is a single call.
 
 ## One-time setup
 
-Ask the operator for three facts: the gateway URL (default
-`http://127.0.0.1:43110`), the Workspace id of the team, and the boot token.
+Ask the operator for three facts: the gateway URL (the loopback default is
+`http://127.0.0.1:43110`, but the operator may have exposed the port to your
+shared network via the bind address — use whatever URL they give you), the
+Workspace id of the team, and the boot token.
 Then:
 
 ```bash

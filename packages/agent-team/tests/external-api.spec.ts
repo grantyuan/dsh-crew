@@ -95,6 +95,18 @@ describe('external gateway — static client files', () => {
     const { port } = await startGateway(stubCore())
     expect((await get(port, '/agent-team/client/boot-token.txt')).status).toBe(404)
   })
+
+  it('honors a bind beyond loopback when the operator exposes the port', async () => {
+    const api = await new AgentTeamExternalApi(stubCore(), { port: 0, token: TOKEN, bind: '0.0.0.0' }).start()
+    cleanups.push(() => api.stop())
+    const port = api.boundPort
+    expect(port).toBeDefined()
+    expect(api.boundAddress).toBe('0.0.0.0')
+    // An all-interfaces bind still serves loopback callers; remote reachability
+    // is the network's concern, not the listener's.
+    const response = await get(port!, '/agent-team/client/SKILL.md')
+    expect(response.status).toBe(200)
+  })
 })
 
 describe('external gateway — join', () => {

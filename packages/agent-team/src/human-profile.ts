@@ -87,6 +87,16 @@ export const HUMAN_PROFILE_SETTINGS_SCHEMA = z.object({
   externalApiEnabled: z.boolean().default(false).volatile(),
   externalApiPort: z.number().default(43110).volatile(),
   externalApiToken: z.string().volatile(),
+  /**
+   * Bind address for the gateway listener. Empty or absent keeps the
+   * loopback-only default (`127.0.0.1`); a literal address (e.g. `0.0.0.0` or
+   * a LAN IP) exposes the port beyond this machine, which makes the boot
+   * secret and the per-Member tokens the only protection on that network —
+   * the settings page states that exposure and the Host log warns. An
+   * unresolvable address fails the listener start and the gateway stays off,
+   * like any other bind failure.
+   */
+  externalApiBind: z.string().volatile(),
 })
 
 /** Normalize one candidate display name the way Member handles normalize. */

@@ -147,6 +147,12 @@ export class AgentTeamExternalApi {
     return typeof address === 'object' && address !== null ? address.port : undefined
   }
 
+  /** The resolved bind address once listening (`0.0.0.0` for an all-interfaces bind). */
+  get boundAddress(): string | undefined {
+    const address = this.server?.address()
+    return typeof address === 'object' && address !== null ? address.address : undefined
+  }
+
   async stop(): Promise<void> {
     const server = this.server
     this.server = undefined

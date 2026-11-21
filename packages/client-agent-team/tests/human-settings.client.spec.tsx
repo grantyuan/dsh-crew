@@ -39,8 +39,8 @@ const INERT_ENVIRONMENT_SOURCE = {
   subscribe: () => () => {},
 }
 
-const GATEWAY_OFF = { enabled: false, port: 43110, token: '', listening: false }
-const GATEWAY_ON = { enabled: true, port: 43110, token: 'boot-secret', listening: true, boundPort: 43110 }
+const GATEWAY_OFF = { enabled: false, port: 43110, token: '', bind: '127.0.0.1', listening: false }
+const GATEWAY_ON = { enabled: true, port: 43110, token: 'boot-secret', bind: '127.0.0.1', listening: true, boundPort: 43110 }
 
 /** Render the page with the faces a test cares about; the rest stay inert. */
 function renderSection(injected: Record<string, unknown> = {}) {

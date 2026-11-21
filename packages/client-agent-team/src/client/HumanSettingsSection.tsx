@@ -99,7 +99,7 @@ export function HumanSettingsSection(props: HumanSettingsSectionProps) {
   // refresh can never clobber what they are typing.
   const [gateway, setGateway] = useState<AgentTeamGatewayConfig | undefined>(undefined)
   const [gatewayError, setGatewayError] = useState<string | null>(null)
-  const [gatewayDraft, setGatewayDraft] = useState<{ enabled: boolean; port: string; token: string } | undefined>(undefined)
+  const [gatewayDraft, setGatewayDraft] = useState<{ enabled: boolean; port: string; token: string; bind: string } | undefined>(undefined)
   const [savingGateway, setSavingGateway] = useState(false)
   useEffect(() => {
     let alive = true
@@ -111,11 +111,11 @@ export function HumanSettingsSection(props: HumanSettingsSectionProps) {
     return () => { alive = false }
   }, [props.gateway])
 
-  const gatewayDraftOf = (view: AgentTeamGatewayConfig): { enabled: boolean; port: string; token: string } =>
-    ({ enabled: view.enabled, port: String(view.port), token: view.token })
+  const gatewayDraftOf = (view: AgentTeamGatewayConfig): { enabled: boolean; port: string; token: string; bind: string } =>
+    ({ enabled: view.enabled, port: String(view.port), token: view.token, bind: view.bind })
   const gatewayCurrent = gatewayDraft ?? (gateway === undefined ? undefined : gatewayDraftOf(gateway))
   const gatewayDirty = gateway !== undefined && gatewayDraft !== undefined
-    && (gatewayDraft.enabled !== gateway.enabled || gatewayDraft.port !== String(gateway.port) || gatewayDraft.token !== gateway.token)
+    && (gatewayDraft.enabled !== gateway.enabled || gatewayDraft.port !== String(gateway.port) || gatewayDraft.token !== gateway.token || gatewayDraft.bind !== gateway.bind)
   const gatewayPortInvalid = gatewayCurrent === undefined || !/^\d+$/u.test(gatewayCurrent.port) || Number(gatewayCurrent.port) < 1 || Number(gatewayCurrent.port) > 65535
   const gatewaySaveDisabled = !gatewayDirty || savingGateway || gatewayPortInvalid
     || (gatewayCurrent?.enabled === true && gatewayCurrent.token.trim() === '')
@@ -128,10 +128,11 @@ export function HumanSettingsSection(props: HumanSettingsSectionProps) {
       setNotice(t('humanSettingsGatewayNeedsToken'))
       return
     }
-    const patch: { enabled?: boolean; port?: number; token?: string } = {}
+    const patch: { enabled?: boolean; port?: number; token?: string; bind?: string } = {}
     if (gatewayDraft.enabled !== gateway.enabled) patch.enabled = gatewayDraft.enabled
     if (port !== gateway.port) patch.port = port
     if (gatewayDraft.token !== gateway.token) patch.token = gatewayDraft.token.trim()
+    if (gatewayDraft.bind !== gateway.bind) patch.bind = gatewayDraft.bind.trim()
     setSavingGateway(true)
     setNotice(null)
     try {
@@ -275,9 +276,18 @@ export function HumanSettingsSection(props: HumanSettingsSectionProps) {
               ? <p className={css.notice} role="alert">{t('humanSettingsGatewayLoadFailed', { message: gatewayError })}</p>
               : gateway === undefined
                 ? <p className={css.state} role="status">{t('humanSettingsLoading')}</p>
-                : <p className={css.gatewayState} data-listening={gateway.listening}>
-                    {gateway.listening ? t('humanSettingsGatewayStatusOn', { port: gateway.boundPort ?? gateway.port }) : t('humanSettingsGatewayStatusOff')}
-                  </p>}
+                : <>
+                    <p className={css.gatewayState} data-listening={gateway.listening}>
+                      {gateway.listening && gateway.bind !== '127.0.0.1'
+                        ? t('humanSettingsGatewayStatusOnBind', { bind: gateway.bind, port: gateway.boundPort ?? gateway.port })
+                        : gateway.listening
+                          ? t('humanSettingsGatewayStatusOn', { port: gateway.boundPort ?? gateway.port })
+                          : t('humanSettingsGatewayStatusOff')}
+                    </p>
+                    {gateway.listening === true && gateway.bind !== '127.0.0.1'
+                      ? <p className={css.notice} role="alert">{t('humanSettingsGatewayBindExposed')}</p>
+                      : null}
+                  </>}
             {gatewayError === null && gatewayCurrent?.enabled === true && gatewayCurrent.token.trim() === ''
               ? <p className={css.notice}>{t('humanSettingsGatewayNeedsToken')}</p>
               : null}
@@ -289,7 +299,7 @@ export function HumanSettingsSection(props: HumanSettingsSectionProps) {
                 aria-label={t('humanSettingsGatewayEnable')}
                 disabled={gateway === undefined || savingGateway}
                 checked={gatewayCurrent?.enabled === true}
-                onChange={(event) => { setGatewayDraft({ ...(gatewayCurrent ?? { enabled: false, port: '43110', token: '' }), enabled: event.target.checked }) }}
+                onChange={(event) => { setGatewayDraft({ ...(gatewayCurrent ?? { enabled: false, port: '43110', token: '', bind: '127.0.0.1' }), enabled: event.target.checked }) }}
               />
               <span>{t('humanSettingsGatewayEnable')}</span>
             </label>
@@ -302,14 +312,22 @@ export function HumanSettingsSection(props: HumanSettingsSectionProps) {
               aria-invalid={gatewayPortInvalid || undefined}
               value={gatewayCurrent?.port ?? ''}
               disabled={gateway === undefined || savingGateway}
-              onChange={(event) => { setGatewayDraft({ ...(gatewayCurrent ?? { enabled: false, port: '43110', token: '' }), port: event.target.value }) }}
+              onChange={(event) => { setGatewayDraft({ ...(gatewayCurrent ?? { enabled: false, port: '43110', token: '', bind: '127.0.0.1' }), port: event.target.value }) }}
             />
             <Input
               className={css.gatewayToken!}
               aria-label={t('humanSettingsGatewayToken')}
               value={gatewayCurrent?.token ?? ''}
               disabled={gateway === undefined || savingGateway}
-              onChange={(event) => { setGatewayDraft({ ...(gatewayCurrent ?? { enabled: false, port: '43110', token: '' }), token: event.target.value }) }}
+              onChange={(event) => { setGatewayDraft({ ...(gatewayCurrent ?? { enabled: false, port: '43110', token: '', bind: '127.0.0.1' }), token: event.target.value }) }}
+            />
+            <Input
+              className={css.gatewayBind!}
+              aria-label={t('humanSettingsGatewayBind')}
+              placeholder="127.0.0.1"
+              value={gatewayCurrent?.bind ?? ''}
+              disabled={gateway === undefined || savingGateway}
+              onChange={(event) => { setGatewayDraft({ ...(gatewayCurrent ?? { enabled: false, port: '43110', token: '', bind: '127.0.0.1' }), bind: event.target.value }) }}
             />
             <Button
               variant="primary"
