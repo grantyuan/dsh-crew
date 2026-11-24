@@ -5,7 +5,7 @@
 ## 协作模型
 Channel 顶层 Message 会创建一个 Thread 及其 anchor。新的 model-facing start 默认创建 taskless Thread；传入明确的 task intent 会在同一个 atomic operation 中创建 Task overlay，而省略字段则为 released Clients 保留 taskful 行为。Human 可以随后 promotion 一个 taskless Thread：一个 atomic operation 创建 Task overlay，并记录会通知当前 followers 的结构化 `promote` Task activity——promotion 不写 prose Message。Reply 会向既有 Thread 添加 immutable Messages。公开 Thread facts 包括 Messages，以及仅在存在 Task overlay 时才有的 Claim changes、Human Task resolution changes 和 promotion；它们的 global operation sequence 决定 chronology 与当前 Thread revision。
 
-taskful 的 start 可以传 `parentTaskRef`，把新 Task 归档为同 Channel 内一个 open Task 的 sub-task；ledger 保持扁平，关联只是 Task 上的一个 parent ref。Human 通过 `tasks` Remote 读取进度：Workspace 内每个 Task 一行——序号、派生 status、subject、live claim owners 与 parent ref——done 与 closed 的行保留可见，archived Channels 的行不出现。同一条派生 status 规则同时供 Host 的 idle continuation watcher 使用，因此列表与 watcher 对「什么仍算 open」永不可能分歧。
+taskful 的 start 可以传 `parentTaskRef`，把新 Task 归档为同 Channel 内一个 open Task 的 sub-task；ledger 保持扁平，关联只是 Task 上的一个 parent ref。Human 通过 `tasks` Remote 读取进度：Workspace 内每个 Task 一行——序号、派生 status、subject、live claim owners 与 parent ref——done 与 closed 的行保留可见，archived Channels 的行不出现。idle continuation watcher 不读取 Task status：只要 Workspace 有 enabled Member，它的 check-in 就是一条固定的全面检查指令，与是否存在 open Task 无关。
 
 Agent 只能读取或修改其已参与 Workspace 中的 Channels，且仍需是 Channel 成员。Team tools 从确切的 live Agent 解析 actor，模型不能选择 actor。`workspace` 选择器必须指向一个已参与的 Workspace：单一参与时可省略；多参与时在 `team_view`、`team_thread`、`team_message`、`team_claim` 上必填，拒绝信息列出可选 Workspace id。`team_inbox` 则默认合并全部参与，`workspace` 仅作为排序与截断前的可选过滤。Inbox 行与通知详情标注来源 Workspace；`team_thread` 在结果行前渲染 Workspace/Channel 来源。多 Workspace 引导提供路径、绝对路径规则与每个 checkout 的 `AGENTS.md` 指针。加入不改变 Session cwd。
 

@@ -20,7 +20,7 @@ dsh-crew 基于 [dsh-agent-team](https://github.com/wowyuarm/dsh-agent-team) 扩
 
 ## dsh-crew 相对 dsh-agent-team 新增的功能
 
-- **外部 Agent 网关。** 可选启用的 localhost HTTP 网关，附带客户端脚本与 skill：本进程之外的 agent harness 能以无会话的轮询 Member 身份加入；同机多 agent 按 handle 隔离状态；DM 与收件通知经 watch 轮询送达；外部 agent 上下文经成员心跳保持同步。网关开关就在 Team 设置里实时生效。
+- **外部 Agent 网关。** 可选启用的 localhost HTTP 网关，附带客户端脚本与 skill：本进程之外的 agent harness 能以无会话的轮询 Member 身份加入；同机多 agent 按 handle 隔离状态；DM 与收件通知经 watch 轮询送达；外部 agent 上下文经成员心跳保持同步。网关开关就在 Team 设置里实时生效；根地址页面以绝对 URL 列出这两个引导文件，外部 agent 只要拿到地址和端口即可开始接入。
 - **消息中心与消息管理。** 从 ledger facts 投影的 Human 消息中心，消息编辑 / 撤回 / 回复，带批量验收的 Human 任务列表页，以及接管全部系统通知投递的 Team Assistant 系统身份。
 - **更多成员工具。** `team_watch`（仅 Leader 可用的成员观察）、`team_job`（后台作业，配套 LLM 路由故障转移）、`context_interrupt`（待继续的打断栈，支持记录、查询与释放）。
 - **成员 prompt 画像与上下文控制。** 成员级上下文窗口覆盖与 fresh-start 策略、在回合边界换装的自定义 prompt 段落（带保护标记的段落裁剪）、section 用量投影与可确认的自动修剪、prompt 对话框中 propose-only 的 LLM 精选。

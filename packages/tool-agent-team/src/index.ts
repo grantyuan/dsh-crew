@@ -1222,6 +1222,28 @@ const teamJob = defineTool({
   },
 })
 
+const noMoreRemind = defineTool({
+  name: 'no_more_remind',
+  description: 'Stop the Host\'s periodic idle check-in for this Workspace. Call it only as the designated leader, after you have checked every unfinished Task/card and every unanswered or unhandled message or question — from Members, the Human, or external agents — in memory, history notes, the taskboard, and the task list, and finished the event/accident review plus the positive and negative notes or summary; or when the Human told you to stop. It changes no Team fact: new work and direct messages still wake Members normally.',
+  parameters: {
+    workspace: workspaceParam,
+  },
+  output: {
+    schema: { type: 'object', additionalProperties: false, properties: {
+      workspaceId: { type: 'string', required: true },
+      stopped: { type: 'boolean', required: true },
+    } },
+    render: (_args, value) => [{ type: 'text', text: `Idle check-ins stopped for Workspace ${value.workspaceId}. New work and direct messages still wake the Team normally.` }],
+  },
+  async execute(args, exec) {
+    const agent = exec.agent
+    if (agent === undefined) throw new Error('no_more_remind requires an Agent session')
+    const host = service(agent)
+    const result = host.stopIdleRemindersForAgent(agent, { workspaceId: workspaceOf(args, agent) })
+    return { workspaceId: result.workspaceId, stopped: result.stopped }
+  },
+})
+
 const queueRow = (position: number, entry: { entryRef: string; taskRef: string; taskNumber: number; subject: string; note?: string; standing: string; addedBy: string }): string =>
   `${position}. ${entry.entryRef} · Task #${entry.taskNumber} "${entry.subject}" · ${entry.standing}${entry.note === undefined ? '' : ` — ${entry.note}`}`
 
@@ -1358,5 +1380,6 @@ export function apply(ctx: Context): void {
   ctx.tools.register(teamSupervise)
   ctx.tools.register(teamWatch)
   ctx.tools.register(teamJob)
+  ctx.tools.register(noMoreRemind)
   registerContextTools(ctx)
 }

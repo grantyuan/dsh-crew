@@ -873,7 +873,17 @@ export default class AgentTeam extends TypertRemoteService {
       const member = this.ledger?.getMember(memberId)
       return member === undefined ? 'unavailable' : this.memberStatus(member).presence
     },
-    incompleteTasks: () => this.ledger?.incompleteTasksForWatch() ?? [],
+    workspaces: () => {
+      const ledger = this.ledger
+      if (ledger === undefined) return []
+      const ids = new Set<WorkspaceId>()
+      for (const member of ledger.listMembers()) {
+        if (member.state !== 'enabled') continue
+        for (const workspaceId of ledger.workspacesOf(member.memberId)) ids.add(workspaceId)
+      }
+      return [...ids]
+    },
+    hasLiveWork: workspaceId => this.hasLiveWork(workspaceId),
     leaderOf: workspaceId => {
       const ledger = this.ledger
       if (ledger === undefined) return undefined
@@ -3532,6 +3542,22 @@ export default class AgentTeam extends TypertRemoteService {
   }
 
   /**
+   * The designated leader ends the idle check-in loop for one Workspace. Called
+   * by the `no_more_remind` tool after the leader verified that every open
+   * Task/card and every unanswered or unhandled message has been dealt with,
+   * or when the Human told it to stand down. Ordinary direct messages still
+   * wake Members; this only silences the periodic check-in.
+   */
+  stopIdleRemindersForAgent(agent: Agent, request: { readonly workspaceId: WorkspaceId }): { readonly workspaceId: WorkspaceId; readonly stopped: true } {
+    const actor = this.memberCall(agent, request.workspaceId)
+    const member = this.requireLedger().getMember(actor.memberId)
+    if (member === undefined || member.leader !== true) throw new Error('only the designated Team leader can stop idle reminders')
+    this.continuationWatcher.suppress(request.workspaceId)
+    this.ctx.logger.info(`agent-team: idle check-ins stopped for workspace '${request.workspaceId}' by @${member.handle}`)
+    return { workspaceId: request.workspaceId, stopped: true }
+  }
+
+  /**
    * What supervision sees of one Member: a live Session whose preset composition
    * survived and no failure record. A context rollover or an in-flight turn is
    * `settling` (this policy never interrupts either) — except a turn that has
@@ -3768,19 +3794,19 @@ export default class AgentTeam extends TypertRemoteService {
   }
 
   /**
-   * Delivery for the idle-continuation watcher: the nudge rides the ordinary
-   * mention path in the Team Assistant's voice — the Host's own supervision
-   * identity, never the Human's — posted into the leader's Channel holding
-   * the most named open Tasks (ties fall back to the oldest), with the leader
-   * as the only explicit recipient. An earlier nudge chain in this Workspace
-   * is extended instead: the new delivery replies into the Thread that
-   * chain's anchor carries, so one `team_thread read` consumes every delivery
-   * and the Workspace's notice Threads stay bounded. A throw is caught by the
-   * watcher and logged — the next episode retries.
+   * Delivery for the idle-continuation watcher: the check-in rides the
+   * ordinary mention path in the Team Assistant's voice — the Host's own
+   * supervision identity, never the Human's — posted into the leader's
+   * founding Channel with the leader as the only explicit recipient. An
+   * earlier check-in chain in this Workspace is extended instead: the new
+   * delivery replies into the Thread that chain's anchor carries, so one
+   * `team_thread read` consumes every delivery and the Workspace's notice
+   * Threads stay bounded. A throw is caught by the watcher and logged — the
+   * next episode retries.
    */
-  private async announceContinuationNudge(input: { readonly workspaceId: WorkspaceId, readonly leader: ContinuationLeader, readonly tasks: readonly ContinuationTask[] }): Promise<void> {
+  private async announceContinuationNudge(input: { readonly workspaceId: WorkspaceId, readonly leader: ContinuationLeader }): Promise<void> {
     const ledger = this.requireLedger()
-    const body = continuationNudgeText({ leaderHandle: input.leader.handle, tasks: input.tasks })
+    const body = continuationNudgeText({ leaderHandle: input.leader.handle })
     const chain = ledger.assistantThreadAnchorsInWorkspace(input.workspaceId)
       .find(entry => firstNoticeLineOf(entry.body).includes(CONTINUATION_NUDGE_MARKER))
     if (chain !== undefined) {
@@ -3795,17 +3821,9 @@ export default class AgentTeam extends TypertRemoteService {
       return
     }
     const channels = ledger.channelsForMember(input.leader.memberId, input.workspaceId)
-    if (channels.length === 0) throw new Error(`leader '${input.leader.handle}' has no Channel in workspace '${input.workspaceId}'`)
-    const namedRefs = new Set(input.tasks.map(task => task.taskRef))
-    const openByChannel = new Map<AgentTeamChannelRef, number>()
-    for (const row of ledger.tasksForWorkspace({ workspaceId: input.workspaceId }).tasks) {
-      if (!namedRefs.has(row.taskRef)) continue
-      openByChannel.set(row.channelRef, (openByChannel.get(row.channelRef) ?? 0) + 1)
-    }
-    // channelsForMember is oldest-first; the stable sort keeps that order for
-    // ties, so open work that cannot be attributed to one Channel still lands
-    // on the leader's founding Channel.
-    const channelRef = [...channels].sort((a, b) => (openByChannel.get(b) ?? 0) - (openByChannel.get(a) ?? 0))[0]
+    // channelsForMember is oldest-first: a Workspace-wide check-in has no Task
+    // to attribute, so it lands on the leader's founding Channel.
+    const channelRef = channels[0]
     if (channelRef === undefined) throw new Error(`leader '${input.leader.handle}' has no resolvable Channel in workspace '${input.workspaceId}'`)
     await this.sendMessageAs(agentTeamAssistantActor(), {
       requestId: randomUUID() as AgentTeamRequestId,
@@ -3823,7 +3841,7 @@ export default class AgentTeam extends TypertRemoteService {
    * each holds (ties fall back to the oldest, like the continuation nudge),
    * so the notice lands where the work actually lives.
    */
-  private liaisonChannelFor(memberId: AgentTeamMemberId, workspaceId: WorkspaceId, tasks: readonly ContinuationTask[]): AgentTeamChannelRef | undefined {
+  private liaisonChannelFor(memberId: AgentTeamMemberId, workspaceId: WorkspaceId, tasks: readonly { readonly taskRef: string }[]): AgentTeamChannelRef | undefined {
     const ledger = this.requireLedger()
     const channels = ledger.channelsForMember(memberId, workspaceId)
     if (channels.length === 0) return undefined
@@ -6793,8 +6811,79 @@ export default class AgentTeam extends TypertRemoteService {
     })
   }
 
+  /**
+   * Whether autonomous work outside a Member's turn is still running for one
+   * Workspace: a Team background job, a Session-owned background job, a
+   * running subagent, or an active scheduled task tied to one of the
+   * Workspace's Member Sessions. The idle check-in must wait for these,
+   * because the Agents themselves read `available` while the work is in
+   * flight.
+   */
+  private async hasLiveWork(workspaceId: WorkspaceId): Promise<boolean> {
+    const ledger = this.ledger
+    if (ledger === undefined) return false
+    const members = ledger.listMembers().filter(member =>
+      member.state === 'enabled' && ledger.workspacesOf(member.memberId).includes(workspaceId))
+    if (members.length === 0) return false
+    const agents = this.ctx.agents.list()
+    const agentById = new Map(agents.map(agent => [agent.id, agent]))
+    const memberSessionIds = new Set<string>()
+    for (const member of members) {
+      if (this.backgroundJobs.listForMember(member.memberId).some(job => job.status === 'running')) return true
+      const agent = this.handles.get(member.memberId)?.agent
+      if (agent !== undefined) memberSessionIds.add(agent.id)
+    }
+    if (this.hasRunningSessionJob(memberSessionIds, agentById)) return true
+    if (this.hasRunningSubagent(memberSessionIds, agentById)) return true
+    return await this.hasActiveSchedule(memberSessionIds)
+  }
+
+  /** A background job owned by one of the Workspace's Member Sessions (the cursor also exposes unowned Host jobs). */
+  private hasRunningSessionJob(sessionIds: ReadonlySet<string>, agents: ReadonlyMap<string, Agent>): boolean {
+    const seen = new Set<string>()
+    const isRunning = (job: { readonly id: string; readonly status: string }): boolean => {
+      if (seen.has(job.id)) return false
+      seen.add(job.id)
+      return job.status === 'running' || job.status === 'stopping'
+    }
+    for (const sessionId of sessionIds) {
+      const jobs = agents.get(sessionId)?.ctx.get('jobs') as { list(caller?: string): readonly { readonly id: string; readonly status: string }[] } | undefined
+      if (jobs !== undefined && jobs.list(sessionId).some(isRunning)) return true
+    }
+    return false
+  }
+
+  /** A running subagent whose parent chain reaches one of the Workspace's Member Sessions. */
+  private hasRunningSubagent(sessionIds: ReadonlySet<string>, agents: ReadonlyMap<string, Agent>): boolean {
+    if (sessionIds.size === 0) return false
+    for (const agent of agents.values()) {
+      if (agent.status !== 'running' || agent.session.header.origin !== 'subagent') continue
+      let parent = agent.session.header.parentSession
+      for (let depth = 0; parent !== undefined && depth < 64; depth += 1) {
+        if (sessionIds.has(parent)) return true
+        parent = agents.get(parent)?.session.header.parentSession
+      }
+    }
+    return false
+  }
+
+  /** An active scheduled task whose involved Sessions include one of the Workspace's Member Sessions. */
+  private async hasActiveSchedule(sessionIds: ReadonlySet<string>): Promise<boolean> {
+    if (sessionIds.size === 0) return false
+    const schedules = this.ctx.get('schedule') as { list(request: { readonly active?: boolean }): Promise<{ readonly items: readonly { readonly involvedSessionIds?: readonly string[] }[] }> } | undefined
+    if (schedules === undefined) return false
+    try {
+      const page = await schedules.list({ active: true })
+      return page.items.some(task => (task.involvedSessionIds ?? []).some(sessionId => sessionIds.has(sessionId)))
+    } catch (error) {
+      this.ctx.logger.warn(`agent-team: idle check-in could not read scheduled tasks: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+  }
+
   /** The enabled designated Leader of one Workspace, or undefined (the monitors' shared lookup). */
-  private designatedLeaderOf(workspaceId: WorkspaceId): { readonly memberId: AgentTeamMemberId; readonly handle: string } | undefined {    const ledger = this.ledger
+  private designatedLeaderOf(workspaceId: WorkspaceId): { readonly memberId: AgentTeamMemberId; readonly handle: string } | undefined {
+    const ledger = this.ledger
     if (ledger === undefined) return undefined
     const leader = ledger.listMembers().find(member =>
       member.state === 'enabled' && member.leader === true && ledger.workspacesOf(member.memberId).includes(workspaceId))

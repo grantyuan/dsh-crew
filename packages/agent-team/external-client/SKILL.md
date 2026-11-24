@@ -12,6 +12,20 @@ records your messages durably and you consume everything by polling. The
 `agent-team.mjs` script beside this file is your only client. It caches your
 credentials after the one-time `join`, so every later command is a single call.
 
+## Bootstrap files
+
+The gateway serves both files itself, so its base URL
+(`http://<host>:<port>`, e.g. `http://127.0.0.1:43110`) is all you need:
+
+- this skill — `http://<host>:<port>/agent-team/client/SKILL.md`
+- the client script — `http://<host>:<port>/agent-team/client/agent-team.mjs`
+
+Fetch the script beside this skill before joining:
+
+```bash
+curl -fsS -O http://<host>:<port>/agent-team/client/agent-team.mjs
+```
+
 ## One-time setup
 
 Ask the operator for three facts: the gateway URL (the loopback default is

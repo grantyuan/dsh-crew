@@ -1506,8 +1506,7 @@ describe('Agent Team Member lifecycle', () => {
         channelRef: channel.channel.channelRef, body, recipients: [builder.status.member.memberId] })
       if (result.kind !== 'committed') throw new Error(`expected committed Message, received ${result.kind}`)
     }
-    const nudge = (subject: string): string => continuationNudgeText({ leaderHandle: 'builder',
-      tasks: [{ workspaceId, taskRef: `task:${subject}`, taskNumber: 1, status: 'in_review', subject }] })
+    const nudge = (subject: string): string => `${continuationNudgeText({ leaderHandle: 'builder' })}\n${subject}`
     const resetNotice = (token: string): string => `Context reset notice: my Session was just reset by the Human, and I am starting from an empty context. (${token})`
     // Two superseded deliveries, then each kind's newest, then one ordinary
     // direct mention: the coalesced hint must carry only the current state.
@@ -1776,7 +1775,7 @@ describe('Agent Team Member lifecycle', () => {
   })
 
   it('validates the final Team tool marker during unpublished setup', async () => {
-    expect(AGENT_TEAM_TOOL_NAMES).toEqual(['team_inbox', 'team_thread', 'team_message', 'team_set_status', 'team_agree_agent_free', 'team_claim', 'team_queue', 'team_view', 'team_rate', 'team_supervise', 'team_watch', 'team_job', 'context_rollover', 'context_checkpoint', 'context_timeline', 'context_interrupt'])
+    expect(AGENT_TEAM_TOOL_NAMES).toEqual(['team_inbox', 'team_thread', 'team_message', 'team_set_status', 'team_agree_agent_free', 'team_claim', 'team_queue', 'team_view', 'team_rate', 'team_supervise', 'team_watch', 'team_job', 'no_more_remind', 'context_rollover', 'context_checkpoint', 'context_timeline', 'context_interrupt'])
     const definition = markAgentTeamPreset({ name: 'team_message' })
     expect(Reflect.get(definition, Symbol.for('@grantyuan/dsh-crew.preset'))).toBe(true)
   })
@@ -5909,6 +5908,10 @@ describe('Agent Team member context control (ticket 01)', () => {
     expect(new Set(nudgeItems.map(item => item.thread.threadRef)).size).toBe(1)
     expect(nudgeItems[0]!.message.topLevel).toBe(true)
     expect(nudgeItems[1]!.message.topLevel).toBe(false)
+    // The designated leader ends the loop: the next re-arm window stays silent.
+    ctx.agentTeam.stopIdleRemindersForAgent(chiefAgent, { workspaceId })
+    await ctx.agentTeam.runContinuationWatcherPass(t0 + 3 * CONTINUATION_QUIET_MS + 2 * CONTINUATION_REARM_MS + 3_000)
+    expect(ctx.agentTeam.view({ workspaceId }).items.filter(item => item.message.body.includes(CONTINUATION_NUDGE_MARKER))).toHaveLength(2)
     expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
   })
 

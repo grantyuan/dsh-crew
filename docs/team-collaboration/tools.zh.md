@@ -112,6 +112,12 @@ leader 的 `list` 就是告知 watch 已消失的读取；被监控的 Member �
 
 registry 按设计是 process-local 的：一个 job 一生的 durable 记录是它产生的 Messages，而非 ledger operation。Host 关停会杀掉活着的子进程且不发通知——团队不能丢的工作属于 Task，不属于 job。
 
+## `no_more_remind`
+
+`no_more_remind` 结束 Host 对调用 Member 所在 Workspace 的周期性 idle check-in。只有该 Workspace 的指定 leader 能调用，Host 拒绝其他 Member。leader 在检查完 memory、history notes、taskboard 与 task list 中未完成的 Task/card，以及来自 Member、Human 或外部 agent 的未回复/未处理消息与问题，并完成事件/事故复盘与正反面记录之后调用；Human 要求停止时也可调用。
+
+该工具不改变任何 Team 事实，也不阻塞新工作：新消息、mention 与 Task 指派仍会正常唤醒 Member。抑制状态与 check-in 本身一样是进程内的。
+
 ## `context_rollover`
 
 `context_rollover` 为调用的 Member 安排一次进入全新上下文的 rollover。Agent 传入私有 `handoff`（及可选 `relatedFiles`；传入 `checkpointRef` 则改为回返到已记录的 checkpoint）。`checkpointRef` 在工具与参数两级 description 上做了 copy hardening：普通续代与压力换窗必须省略，只有引用 `context_timeline` 结果中列为 restorable 的精确 ref 时才提供——绝不合成或猜测。工具只做校验并返回 `status: 'scheduled'`，同时结束当前 turn——工具体本身不做任何 lifecycle 或 Inbox 副作用。

@@ -48,7 +48,7 @@ Host 从 durable unread state 派生 Agent notifications，并通过 Agent publi
 
 Automatic context 最多包含 8 个 Inbox Threads、20 条详细 direct 或 Activity facts、每条 direct Message body 8 KiB、总计 32 KiB。省略内容仍由 `team_inbox` 与 `team_thread` 持久保存并可发现。成功的 Thread read 会同时消费相关 direct/Activity markers 和 ordinary read watermark。
 
-Host 发布的周期性通知（continuation check，完成联络员的 report check（按被查 Member 分组），以及只有记录过已废止广播的旧 ledger 仍会携带的 context-reset Channel 公告）每次投递都重述完整现状，比所在组最新一条更早的 unread 实例不携带新信息：automatic context 只完整渲染每组最新一条，被取代的旧实例折叠为一行摘要并腾出其配额，不再把重复的历史灌入被重置或被唤醒的 Agent；这些 Messages 仍完整留在 durable Inbox。
+Host 发布的周期性通知（idle check-in，完成联络员的 report check（按被查 Member 分组），以及只有记录过已废止广播的旧 ledger 仍会携带的 context-reset Channel 公告）每次投递都会重复其所在组的当前状态，比所在组最新一条更早的 unread 实例不携带新信息：idle check-in 复用同一段固定指令（不再列出 open Tasks），report check 则重述被查 Member 的状态。automatic context 只完整渲染每组最新一条，被取代的旧实例折叠为一行摘要并腾出其配额，不再把重复的历史灌入被重置或被唤醒的 Agent；这些 Messages 仍完整留在 durable Inbox。
 
 Pending hints 按 Member 合并。Consumed 或 ignored hint 不会再触发 turn，直到后续相关 durable change、resume 或 runtime-error recovery 重置 notification state。Restart/resume 使用同一 durable Inbox check，因此 transient Session queues 不是 authority。这是 at-least-once notification intent，不是 exactly-once model processing；Agent 可能忽略、失败或重复 Team read operation。
 

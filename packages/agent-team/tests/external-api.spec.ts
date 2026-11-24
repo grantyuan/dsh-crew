@@ -80,6 +80,16 @@ function post(port: number, path: string, headers?: Record<string, string>, body
 }
 
 describe('external gateway — static client files', () => {
+  it('answers the root with a bootstrap page naming both client files absolutely', async () => {
+    const { port } = await startGateway(stubCore())
+    const response = await get(port, '/')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/markdown')
+    const body = await response.text()
+    expect(body).toContain(`http://127.0.0.1:${port}/agent-team/client/agent-team.mjs`)
+    expect(body).toContain(`http://127.0.0.1:${port}/agent-team/client/SKILL.md`)
+  })
+
   it('serves the bundled client script and skill verbatim', async () => {
     const { port } = await startGateway(stubCore())
     const script = await get(port, '/agent-team/client/agent-team.mjs')

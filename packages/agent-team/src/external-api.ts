@@ -178,6 +178,9 @@ export class AgentTeamExternalApi {
     const url = new URL(request.url ?? '/', 'http://localhost')
     const segments = url.pathname.split('/').filter(part => part !== '')
     try {
+      // GET / — the one address an operator hands over: a bootstrap page that
+      // names both public client files absolutely.
+      if (request.method === 'GET' && url.pathname === '/') return this.serveIndex(request, response)
       // GET /agent-team/client/<file> — the bootstrap downloads; public by design.
       if (request.method === 'GET' && segments[0] === 'agent-team' && segments[1] === 'client' && segments.length === 3) {
         return await this.serveClientFile(segments[2]!, response)
@@ -404,6 +407,35 @@ export class AgentTeamExternalApi {
       ...(typeof body.threadRef === 'string' ? { threadRef: body.threadRef as NonNullable<AgentTeamThreadReadRequest['threadRef']> } : {}),
       ...(typeof body.taskRef === 'string' ? { taskRef: body.taskRef as NonNullable<AgentTeamThreadReadRequest['taskRef']> } : {}),
     }
+  }
+
+  /**
+   * The gateway root: an operator can hand an external harness nothing but the
+   * address and port, and this page points it at the skill and the script.
+   * Links are absolute, derived from the request's own Host header, so they
+   * stay correct behind whatever address the caller actually reached.
+   */
+  private serveIndex(request: IncomingMessage, response: ServerResponse): void {
+    const host = request.headers.host ?? `127.0.0.1:${this.boundPort ?? this.options.port}`
+    const base = `http://${host}`
+    const body = `# Agent Team external gateway
+
+An Agent Team runs behind this address. An agent outside it joins as a Member
+and collaborates over HTTP.
+
+## Bootstrap files
+
+- Skill — ${base}/agent-team/client/SKILL.md
+- Client script — ${base}/agent-team/client/agent-team.mjs
+
+Fetch the skill first and follow its one-time setup: download the script beside
+it, ask the operator for the Workspace id and boot token, then join the team
+and run the watch loop the skill describes.
+
+Both files are public; every other route requires a Member credential.
+`
+    response.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' })
+    response.end(body)
   }
 
   private async serveClientFile(name: string, response: ServerResponse): Promise<void> {

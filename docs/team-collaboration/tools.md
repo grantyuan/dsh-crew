@@ -144,6 +144,12 @@ When the process exits, the Host posts one Team Assistant completion notice addr
 
 The registry is process-local by design: the durable record of a job's life is the Messages it produced, never a ledger operation. A Host shutdown kills live children and posts no notices, so work the Team must not lose belongs in a Task, not a job.
 
+## `no_more_remind`
+
+`no_more_remind` ends the Host's periodic idle check-in for the calling Member's Workspace. Only the Workspace's designated leader may call it; the Host rejects every other Member. The leader calls it after checking every unfinished Task/card and every unanswered or unhandled message or question — from Members, the Human, or external agents — in memory, history notes, the taskboard, and the task list, and after the event/accident review and the positive and negative notes or summary; or when the Human told it to stop.
+
+The tool changes no Team fact and does not block incoming work: new messages, mentions, and Task assignments still wake Members normally. The suppression is process-local, exactly like the check-in that it silences.
+
 ## `context_rollover`
 
 `context_rollover` schedules one rollover of the calling Member into a fresh context. The Agent passes a private `handoff` (plus optional `relatedFiles`, or a `checkpointRef` to return to a recorded checkpoint instead). The `checkpointRef` is copy-hardened on both the tool and parameter descriptions: omit it for ordinary generation changes and pressure-driven handoffs, and supply it only when citing the exact ref a `context_timeline` result listed as restorable — never a synthesized or guessed one.

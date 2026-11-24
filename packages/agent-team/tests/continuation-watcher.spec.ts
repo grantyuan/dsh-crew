@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   TaskContinuationWatcher,
   continuationNudgeText,
+  CONTINUATION_NUDGE_MARKER,
   CONTINUATION_INTERVAL_MS,
   CONTINUATION_QUIET_MS,
   CONTINUATION_REARM_MS,
-  type ContinuationTask,
 } from '../src/continuation-watcher.ts'
 import type { AgentTeamMemberId } from '../src/types.ts'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
@@ -15,33 +15,37 @@ const reviewer = 'member:reviewer' as AgentTeamMemberId
 const alpha = WorkspaceId('workspace:alpha')
 const beta = WorkspaceId('workspace:beta')
 
-const openTask = (workspaceId: WorkspaceId, taskRef: string, status = 'todo', subject = 'Ship the thing'): ContinuationTask =>
-  ({ workspaceId, taskRef, taskNumber: 7, status, subject })
+type Presence = 'available' | 'working' | 'error' | 'unavailable'
 
 interface HarnessOptions {
   readonly members?: readonly AgentTeamMemberId[]
-  readonly presence?: Partial<Record<AgentTeamMemberId, 'available' | 'working' | 'error' | 'unavailable'>>
-  readonly tasks?: readonly ContinuationTask[]
+  readonly presence?: Partial<Record<AgentTeamMemberId, Presence>>
   readonly leaders?: Partial<Record<string, { readonly memberId: AgentTeamMemberId; readonly handle: string } | undefined>>
   /** Which Workspaces each Member participates in; drives membersInWorkspace. */
   readonly memberWorkspace?: Partial<Record<AgentTeamMemberId, readonly WorkspaceId[]>>
   /** Explicit per-Workspace positions; absent falls back to the global position. */
   readonly positions?: Partial<Record<string, number>>
+  /** Every Workspace the watcher should scan; defaults to alpha. */
+  readonly workspaces?: readonly WorkspaceId[]
+  /** Scripted background activity: a scheduled task, background job, or subagent. */
+  readonly liveWork?: boolean | (() => boolean | Promise<boolean>)
 }
 
 /** A watcher with scripted Host hooks: every fact is fixed until a test mutates it. */
 function harness(options: HarnessOptions = {}) {
   const members = options.members ?? [builder]
-  const presence = new Map<AgentTeamMemberId, 'available' | 'working' | 'error' | 'unavailable'>(Object.entries(options.presence ?? { [builder]: 'available' }).map(([memberId, value]) => [memberId as AgentTeamMemberId, value as 'available' | 'working' | 'error' | 'unavailable']))
-  let tasks = options.tasks ?? [openTask(alpha, 'task:alpha-1')]
+  const presence = new Map<AgentTeamMemberId, Presence>(Object.entries(options.presence ?? { [builder]: 'available' }).map(([memberId, value]) => [memberId as AgentTeamMemberId, value as Presence]))
   const leaders = new Map(Object.entries(options.leaders ?? { [alpha]: { memberId: builder, handle: 'builder' } }))
   let ledgerPosition = 10
   const positions = new Map<string, number>(Object.entries(options.positions ?? {}).filter((entry): entry is [string, number] => entry[1] !== undefined))
+  const workspaces = options.workspaces ?? (options.memberWorkspace === undefined ? [alpha] : [...new Set(Object.values(options.memberWorkspace).flatMap(value => value ?? []))])
+  let liveWork = options.liveWork ?? false
   let notifyError: Error | undefined
-  const notifications: Array<{ workspaceId: WorkspaceId; leader: { readonly memberId: AgentTeamMemberId; readonly handle: string }; tasks: readonly ContinuationTask[] }> = []
+  const notifications: Array<{ readonly workspaceId: WorkspaceId; readonly leader: { readonly memberId: AgentTeamMemberId; readonly handle: string } }> = []
   const logs: string[] = []
   const watcher = new TaskContinuationWatcher({
     watchList: () => members,
+    workspaces: () => workspaces,
     membersInWorkspace: workspaceId => {
       const lookup = options.memberWorkspace
       if (lookup === undefined) return members
@@ -49,9 +53,9 @@ function harness(options: HarnessOptions = {}) {
     },
     positionInWorkspace: workspaceId => positions.get(workspaceId) ?? ledgerPosition,
     presenceOf: memberId => presence.get(memberId) ?? 'unavailable',
-    incompleteTasks: () => tasks,
     leaderOf: workspaceId => leaders.get(workspaceId),
     ledgerPosition: () => ledgerPosition,
+    hasLiveWork: async () => typeof liveWork === 'function' ? await liveWork() : liveWork,
     notify: async input => {
       if (notifyError !== undefined) throw notifyError
       notifications.push(input)
@@ -60,8 +64,8 @@ function harness(options: HarnessOptions = {}) {
   })
   return {
     watcher, notifications, logs,
-    setPresence: (memberId: AgentTeamMemberId, value: 'available' | 'working' | 'error' | 'unavailable') => { presence.set(memberId, value) },
-    setTasks: (next: readonly ContinuationTask[]) => { tasks = next },
+    setPresence: (memberId: AgentTeamMemberId, value: Presence) => { presence.set(memberId, value) },
+    setLiveWork: (next: boolean | (() => boolean | Promise<boolean>)) => { liveWork = next },
     commit: () => { ledgerPosition += 1 },
     commitIn: (workspaceId: WorkspaceId) => { positions.set(workspaceId, (positions.get(workspaceId) ?? ledgerPosition) + 1) },
     failDeliveries: (error: Error | undefined) => { notifyError = error },
@@ -76,11 +80,18 @@ describe('TaskContinuationWatcher pass policy', () => {
     expect(notifications).toEqual([])
     await watcher.runPass(CONTINUATION_QUIET_MS)
     expect(notifications).toEqual([
-      { workspaceId: alpha, leader: { memberId: builder, handle: 'builder' }, tasks: [openTask(alpha, 'task:alpha-1')] },
+      { workspaceId: alpha, leader: { memberId: builder, handle: 'builder' } },
     ])
     // Time alone never re-arms: the leader stays quiet, so no further nudges.
     await watcher.runPass(CONTINUATION_QUIET_MS + CONTINUATION_INTERVAL_MS)
     await watcher.runPass(CONTINUATION_QUIET_MS + 10 * CONTINUATION_INTERVAL_MS)
+    expect(notifications).toHaveLength(1)
+  })
+
+  it('fires without any open Task: the check-in asks for a full sweep, not a Task list', async () => {
+    const { watcher, notifications } = harness()
+    await watcher.runPass(0)
+    await watcher.runPass(CONTINUATION_QUIET_MS)
     expect(notifications).toHaveLength(1)
   })
 
@@ -102,19 +113,30 @@ describe('TaskContinuationWatcher pass policy', () => {
     expect(notifications).toHaveLength(2)
   })
 
-  it('re-arms when the open-Task landscape changes', async () => {
-    const { watcher, notifications, setTasks, commit } = harness()
+  it('holds while a background job, subagent, or scheduled task is live', async () => {
+    const { watcher, notifications, setLiveWork } = harness({ liveWork: true })
+    for (let pass = 0; pass < 5; pass += 1) await watcher.runPass(pass * CONTINUATION_QUIET_MS)
+    expect(notifications).toEqual([])
+    // When the autonomous work ends, a fresh quiet hold starts.
+    setLiveWork(false)
+    await watcher.runPass(5 * CONTINUATION_QUIET_MS)
+    expect(notifications).toEqual([])
+    await watcher.runPass(5 * CONTINUATION_QUIET_MS + CONTINUATION_QUIET_MS)
+    expect(notifications).toHaveLength(1)
+  })
+
+  it('does not re-arm a delivered check-in just because background work ran', async () => {
+    const { watcher, notifications, setLiveWork } = harness()
     await watcher.runPass(0)
     await watcher.runPass(CONTINUATION_QUIET_MS)
     expect(notifications).toHaveLength(1)
-    // A new open Task (added through a ledger commit) re-arms the episode.
-    setTasks([openTask(alpha, 'task:alpha-1'), openTask(alpha, 'task:alpha-2', 'in_progress')])
-    commit()
+    // Background work makes the Team busy, so the latch holds rather than
+    // re-arming; once it ends, the leader is still inside the re-arm window.
+    setLiveWork(true)
     await watcher.runPass(CONTINUATION_QUIET_MS + CONTINUATION_INTERVAL_MS)
+    setLiveWork(false)
+    await watcher.runPass(CONTINUATION_QUIET_MS + 2 * CONTINUATION_INTERVAL_MS)
     expect(notifications).toHaveLength(1)
-    await watcher.runPass(CONTINUATION_QUIET_MS + CONTINUATION_INTERVAL_MS + CONTINUATION_QUIET_MS)
-    expect(notifications).toHaveLength(2)
-    expect(notifications[1]!.tasks).toHaveLength(2)
   })
 
   it('restarts the quiet hold on any ledger commit while idle', async () => {
@@ -145,21 +167,17 @@ describe('TaskContinuationWatcher pass policy', () => {
     }
   })
 
-  it('does not fire with no open Tasks or no watched Members', async () => {
-    const quiet = harness({ tasks: [] })
-    for (let pass = 0; pass < 5; pass += 1) await quiet.watcher.runPass(pass * CONTINUATION_QUIET_MS)
-    expect(quiet.notifications).toEqual([])
-
+  it('does not fire with no watched Members', async () => {
     const empty = harness({ members: [] })
     for (let pass = 0; pass < 5; pass += 1) await empty.watcher.runPass(pass * CONTINUATION_QUIET_MS)
     expect(empty.notifications).toEqual([])
   })
 
-  it('groups open Tasks per Workspace and nudges each designated leader', async () => {
+  it('nudges each designated leader in every Workspace', async () => {
     const { watcher, notifications } = harness({
       members: [builder, reviewer],
       presence: { [builder]: 'available', [reviewer]: 'available' },
-      tasks: [openTask(alpha, 'task:alpha-1'), openTask(beta, 'task:beta-1', 'in_review'), openTask(beta, 'task:beta-2')],
+      workspaces: [alpha, beta],
       leaders: {
         [alpha]: { memberId: builder, handle: 'builder' },
         [beta]: { memberId: reviewer, handle: 'reviewer' },
@@ -168,7 +186,6 @@ describe('TaskContinuationWatcher pass policy', () => {
     await watcher.runPass(0)
     await watcher.runPass(CONTINUATION_QUIET_MS)
     expect(notifications.map(notification => [notification.workspaceId, notification.leader.handle])).toEqual([['workspace:alpha', 'builder'], ['workspace:beta', 'reviewer']])
-    expect(notifications[1]!.tasks.map(task => task.taskRef)).toEqual(['task:beta-1', 'task:beta-2'])
   })
 
   it('logs a missing leader once per episode, not once per pass', async () => {
@@ -201,8 +218,8 @@ describe('TaskContinuationWatcher pass policy', () => {
     let deliveries = 0
     const watcher = new TaskContinuationWatcher({
       watchList: () => [builder],
+      workspaces: () => [alpha],
       presenceOf: () => 'available',
-      incompleteTasks: () => [openTask(alpha, 'task:alpha-1')],
       leaderOf: () => ({ memberId: builder, handle: 'builder' }),
       ledgerPosition: () => 1,
       notify: async () => { deliveries += 1; await gate.promise },
@@ -222,13 +239,12 @@ describe('TaskContinuationWatcher pass policy', () => {
   })
 
   it('does not let one Workspace working stall another Workspace\'s reminder', async () => {
-    // builder (alpha) is idle with an open Task; reviewer (beta) is working. The
-    // beta activity must not stop alpha from firing after its own quiet hold.
+    // builder (alpha) is idle; reviewer (beta) is working. The beta activity
+    // must not stop alpha from firing after its own quiet hold.
     const { watcher, notifications } = harness({
       members: [builder, reviewer],
       presence: { [builder]: 'available', [reviewer]: 'working' },
       memberWorkspace: { [builder]: [alpha], [reviewer]: [beta] },
-      tasks: [openTask(alpha, 'task:alpha-1'), openTask(beta, 'task:beta-1')],
       leaders: {
         [alpha]: { memberId: builder, handle: 'builder' },
         [beta]: { memberId: reviewer, handle: 'reviewer' },
@@ -246,7 +262,6 @@ describe('TaskContinuationWatcher pass policy', () => {
       presence: { [builder]: 'available', [reviewer]: 'available' },
       memberWorkspace: { [builder]: [alpha], [reviewer]: [beta] },
       positions: { [alpha]: 100, [beta]: 200 },
-      tasks: [openTask(alpha, 'task:alpha-1'), openTask(beta, 'task:beta-1')],
       leaders: {
         [alpha]: { memberId: builder, handle: 'builder' },
         [beta]: { memberId: reviewer, handle: 'reviewer' },
@@ -279,7 +294,7 @@ describe('TaskContinuationWatcher pass policy', () => {
     expect(notifications).toHaveLength(1)
   })
 
-  it('time alone re-arms a nudge the leader left unheard', async () => {
+  it('time alone re-arms a check-in the leader left unheard', async () => {
     const { watcher, notifications } = harness()
     await watcher.runPass(0)
     await watcher.runPass(CONTINUATION_QUIET_MS)
@@ -287,36 +302,66 @@ describe('TaskContinuationWatcher pass policy', () => {
     // Still quiet shortly after: the latch holds within the re-arm window.
     await watcher.runPass(CONTINUATION_QUIET_MS + CONTINUATION_INTERVAL_MS)
     expect(notifications).toHaveLength(1)
-    // Past CONTINUATION_REARM_MS of silence, still all-idle with the same Task
-    // landscape, time alone re-arms and the next quiet elapse nudges again.
+    // Past CONTINUATION_REARM_MS of silence, still all-idle, time alone
+    // re-arms and the next quiet elapse nudges again.
     await watcher.runPass(CONTINUATION_QUIET_MS + CONTINUATION_REARM_MS + 1)
     expect(notifications).toHaveLength(2)
+  })
+
+  it('suppressed Workspaces stay quiet for the process lifetime', async () => {
+    const { watcher, notifications } = harness()
+    await watcher.runPass(0)
+    await watcher.runPass(CONTINUATION_QUIET_MS)
+    expect(notifications).toHaveLength(1)
+    watcher.suppress(alpha)
+    // Even a full re-arm window and a fresh idle stretch must not revive it.
+    await watcher.runPass(CONTINUATION_QUIET_MS + CONTINUATION_REARM_MS + 1)
+    await watcher.runPass(CONTINUATION_QUIET_MS + 5 * CONTINUATION_REARM_MS)
+    expect(notifications).toHaveLength(1)
+  })
+
+  it('suppresses only the Workspace the leader stopped', async () => {
+    const { watcher, notifications } = harness({
+      members: [builder, reviewer],
+      presence: { [builder]: 'available', [reviewer]: 'available' },
+      workspaces: [alpha, beta],
+      leaders: {
+        [alpha]: { memberId: builder, handle: 'builder' },
+        [beta]: { memberId: reviewer, handle: 'reviewer' },
+      },
+    })
+    await watcher.runPass(0)
+    await watcher.runPass(CONTINUATION_QUIET_MS)
+    expect(notifications).toHaveLength(2)
+    watcher.suppress(alpha)
+    // Alpha's next re-arm is silenced; beta still checks in on its own clock.
+    await watcher.runPass(CONTINUATION_QUIET_MS + CONTINUATION_REARM_MS + 1)
+    expect(notifications.map(notification => notification.workspaceId)).toEqual([alpha, beta, beta])
   })
 
   it('logs a compact diagnostic for a Workspace that does not fire', async () => {
     const { watcher, logs } = harness()
     await watcher.runPass(0)
-    expect(logs.some(log => log.includes('continuation watcher diagnostics') && log.includes('workspace:alpha'))).toBe(true)
+    expect(logs.some(log => log.includes('continuation watcher diagnostics') && log.includes('workspace:alpha') && log.includes('live-work=false'))).toBe(true)
+  })
+
+  it('reports live background work in the diagnostic', async () => {
+    const { watcher, logs } = harness({ liveWork: true })
+    await watcher.runPass(0)
+    expect(logs.some(log => log.includes('live-work=true'))).toBe(true)
   })
 })
 
 describe('continuationNudgeText', () => {
-  it('names the leader, lists the open Tasks, and states the expectation', () => {
-    const text = continuationNudgeText({
-      leaderHandle: 'builder',
-      tasks: [openTask(alpha, 'task:alpha-1'), openTask(alpha, 'task:alpha-2', 'in_review', 'Review the split')],
-    })
-    expect(text).toContain('@builder Continuation check: every Agent is stopped, but these Task(s) are still open:')
-    expect(text).toContain('- task:alpha-1 (#7) — todo — Ship the thing')
-    expect(text).toContain('- task:alpha-2 (#7) — in_review — Review the split')
-    expect(text).toContain('Please continue the unfinished work')
-  })
-
-  it('omits the ordinal for a Task the Channel has not numbered yet', () => {
-    const text = continuationNudgeText({
-      leaderHandle: 'builder',
-      tasks: [{ workspaceId: alpha, taskRef: 'task:alpha-1', taskNumber: 0, status: 'todo', subject: 'Ship the thing' }],
-    })
-    expect(text).toContain('- task:alpha-1 — todo — Ship the thing')
+  it('names the leader with the idle marker and the full sweep, without listing Tasks', () => {
+    const text = continuationNudgeText({ leaderHandle: 'builder' })
+    expect(text).toContain(`@builder ${CONTINUATION_NUDGE_MARKER}`)
+    expect(text).toContain('Idle check-in: every Agent is stopped and no background job, subagent, or scheduled task is running.')
+    expect(text).toContain('memory, history notes, the taskboard, and the task list')
+    expect(text).toContain('unanswered or unhandled messages and questions from Members, the Human, or external agents')
+    expect(text).toContain('Do not update or sync documentation or code during this check.')
+    expect(text).toContain('review events and accidents')
+    expect(text).toContain('call no_more_remind to end these reminders')
+    expect(text).not.toContain('task:alpha-1')
   })
 })
