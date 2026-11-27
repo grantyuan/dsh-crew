@@ -43,7 +43,7 @@
 
 .filterSelect,
 .filterInput {
-  background: var(--dsw-specific-input-major, var(--dsw-alias-bg-l1));
+  background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1));
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm, 6px);
   color: var(--dsw-alias-label-primary);
@@ -63,7 +63,7 @@
 
 .searchField {
   align-items: center;
-  background: var(--dsw-specific-input-major, var(--dsw-alias-bg-l1));
+  background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1));
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm, 6px);
   display: flex;
@@ -105,7 +105,8 @@
 }
 
 .panel:focus-visible {
-  outline: none;
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 
 .rows {
@@ -233,7 +234,7 @@
 }
 
 .replyArea {
-  background: var(--dsw-specific-input-major, var(--dsw-alias-bg-l1));
+  background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1));
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm, 6px);
   color: var(--dsw-alias-label-primary);
@@ -263,7 +264,7 @@
 }
 
 .replyNotice[role='alert'] {
-  color: var(--dsw-alias-state-danger-primary, var(--dsw-alias-label-secondary));
+  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-secondary));
 }
 
 .replyNotice[role='status'] {

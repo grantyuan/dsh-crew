@@ -18,15 +18,15 @@ Service 使用 `ctx.storageDomain`、`ctx.workspaceRegistry`、`ctx.agents`、`c
 
 `storage-domain` 在持久读取处校验每条 record，并拒绝被其他版本标记的 backend unit。Team 只在 `KvTable.put()` 完成后更新 projection。其 Fiber 持有 Domain handle；dispose 通过 Cordis 移除拒绝新的 Service 调用，排空已接受的 Domain write，并在名称可重新打开前关闭 backend unit。
 
-创建 Member 时，先提交稳定的 Member/session/Workspace/preset/private-memory 身份，再执行 unpublished Agent setup。创建 Workspace 记录为 Member 的创建地；更多 Workspace 通过参与操作（`team/member-workspace-joined`/`team/member-workspace-left`）加入与退出——加入即获得协作能力，不移动 Session。Setup 挂载指定 preset，并在发布前检查带 marker 的 `team_message` 和全部十一个 Team tools。失败只把该 Member 标为 unavailable。Suspend 等待所属 `AgentHandle` 完全停止；resume 和 Host remount 恢复同一个持久 session。
+创建 Member 时，先提交稳定的 Member/session/Workspace/preset/private-memory 身份，再执行 unpublished Agent setup。创建 Workspace 记录为 Member 的创建地；更多 Workspace 通过参与操作（`team/member-workspace-joined`/`team/member-workspace-left`）加入与退出——加入即获得协作能力，不移动 Session。Setup 挂载指定 preset，并在发布前检查带 marker 的 `team_message` 和全部十四个 Team tools。失败只把该 Member 标为 unavailable。Suspend 等待所属 `AgentHandle` 完全停止；resume 和 Host remount 恢复同一个持久 session。
 
 归档（archival）是介于 suspend 与 remove 之间的可逆第三态，Member 与 Channel 通用。`archiveMember` 提交 `team/member-archived`，dispose 活跃 session（私有记忆与 Session log 留在磁盘），把 Session 从分组面归档，并释放该 Member 的活跃 Claim（公开 `claims_released` Activity + Attention/marker 清理）。`archiveChannel` 提交 `team/channel-archived`，对该频道全部 Threads 上所有 owner 做同样的释放。两种归档都保留 Memberships——是隐藏而非离开。归档实体在所有 Team API 面上"默认不存在"：投影、ref 解析（其 Task ref 不再解析，消息正文渲染为纯文本）、按 ref 的读取（`readThread`/`threadHistory`/`threadObservations`/`listClaims` 以明确的 archived 错误拒绝）——而事实在 ledger 中完整保留，供重放与未来恢复；这条边界正是归档与 remove 的分界。从归档态 remove 仍可用（数据卫生路径）；本轮有意不提供恢复入口（对齐 dsh session 归档现状）。
 
-Member 不都必须在本进程拥有 session。`addExternalMember` 为运行在本进程之外的 agent harness 提供同一套持久 roster 身份——一个永不激活 session 的 Member，加入时授予 Channel 覆盖面，presence 显示 unavailable，而它的 mention 照常累积为 ordinary unread。虚拟性质是持久的：Member 实体上的 `external` 标记让重启恢复、resume、recover 与 supervision 永远不会为它构建真实会话，派发的工作只会被轮询的外部 agent 消费，绝不会被 Host 内部的克隆体抢走。这样的 Member 通过 external HTTP 网关（`external-api.ts`）访问 Host：一个可选启用的监听，从 Team 设置行启用并实时调和（启用、端口、boot token 与绑定地址都是 volatile 控件，改配无需重启；默认仅绑本机回环，可绑局域网地址供远程 harness 接入），其路由在同样 fences 之下转发到按 Member 键控的 `*ForMember` 入口，由唯一的 boot secret 保护，每个 Member 的 `HMAC-SHA256` 凭证都从它派生。网关不持有任何 Team facts：它镜像四个交流 tool 的结构化形态，把 ledger 拒绝连同 kind 映射为 409，并自带客户端脚本与 skill（`packages/agent-team/external-client/`），其 `watch` 命令——轮询、清空、打印、退出——就是外部 Member 在 DSH 后台任务上的唤醒。网关根地址以绝对 URL 列出这两个引导文件，因此给出基础地址就是全部接入步骤。信任模型与路由集合在 Host-authority 架构文档中固定。
+Member 不都必须在本进程拥有 session。`addExternalMember` 为运行在本进程之外的 agent harness 提供同一套持久 roster 身份——一个永不激活 session 的 Member，加入时授予 Channel 覆盖面，presence 显示 unavailable，而它的 mention 照常累积为 ordinary unread。虚拟性质是持久的：Member 实体上的 `external` 标记让重启恢复、resume、recover 与 supervision 永远不会为它构建真实会话，派发的工作只会被轮询的外部 agent 消费，绝不会被 Host 内部的克隆体抢走。这样的 Member 通过 external HTTP 网关（`external-api.ts`）访问 Host：一个可选启用的监听，从 Team 设置行启用并实时调和（启用、端口、boot token 与绑定地址都是 volatile 控件，改配无需重启；默认仅绑本机回环，可绑局域网地址供远程 harness 接入），其路由在同样 fences 之下转发到按 Member 键控的 `*ForMember` 入口，由唯一的 boot secret 保护，每个 Member 的 `HMAC-SHA256` 凭证都从它派生。网关不持有任何 Team facts：它镜像既有交流 tool 的结构化形态，并增加 Member 级全局 Topic 路由，把 ledger 拒绝连同 kind 映射为 409，并自带客户端脚本与 skill（`packages/agent-team/external-client/`），其 `watch` 命令——轮询、清空、打印、退出——就是外部 Member 在 DSH 后台任务上的唤醒。网关根地址以绝对 URL 列出这两个引导文件，因此给出基础地址就是全部接入步骤。信任模型与路由集合在 Host-authority 架构文档中固定。
 
 Member 可携带持久能力意图（`capabilities.tools.allow`、`capabilities.skills.allow`）。它随全部 lifecycle operation 原样流转，Host restart 后原样重放，commit 时不做已知名校验（Harness 升级不会破坏旧 ledger）；与已知名的偏差在 activation 时派生为不持久化的 `capabilityWarnings`。`tools.allow` 是有意的接口预留（当前无 UI 写入路径），供后续 Runtime Revision manifest 编排依赖。编辑语义与 `model` 一致（absent 即清除）：不管理 capabilities 的调用方必须回传已存储的值，否则其编辑会清掉该覆盖。
 
-Activation 把 `tools.allow` 作为 scoped restriction 应用在已组合的 preset 面上（mount → restrict → validate），十一个 Team tools 在配置之上强制并集；未知名 drop + warning，不使 Member 失败。对 live Member 的 allow-list 编辑在 turn 边界同 Session 换装 restriction——idle 立即生效，与 running turn 竞争的编辑等待其结束，后续 lifecycle 操作在该等待之后排队。restriction 失败只隔离为该 Member 的 activation diagnostic。
+Activation 把 `tools.allow` 作为 scoped restriction 应用在已组合的 preset 面上（mount → restrict → validate），十四个 Team tools 在配置之上强制并集；未知名 drop + warning，不使 Member 失败。对 live Member 的 allow-list 编辑在 turn 边界同 Session 换装 restriction——idle 立即生效，与 running turn 竞争的编辑等待其结束，后续 lifecycle 操作在该等待之后排队。restriction 失败只隔离为该 Member 的 activation diagnostic。
 
 Skills 是 Member 私有的：preset 不带共享 skill-filesystem row，Host 为每个 Member 注册一个 provider，只扫插件内置的只读 core skills（`packages/agent-team/core-skills/`——`member-skill-manager` meta skill，全部 skill 写作/安装/credentials 引导都在它里面）加该 Member 可写的私有 `skills/` 目录（排除默认 roots）。安装就是往自己目录写——目录形态 `skills/<name>/SKILL.md` + 可选 references/scripts，或平铺 `.md`——有意不提供上传 Remote。persona 只陈述私有空间物理事实，meta skill 的 description 负责"涉及 skill 管理工作时先读我"。`skills.allow` 通过同一 turn 边界换装的 live selection ref 过滤 catalog；自装后的发现由 filesystem watcher 驱动。
 
@@ -38,15 +38,29 @@ Member reply 必须携带准确的当前 Thread revision，并在一个 operatio
 
 Human 的 Message 在发出后仍可更正。`editMessage` 重写正文并把它重新投递给已读过旧正文的 Member；`recallMessage` 打上 `recalledAt` 戳——撤回模式保留该 fact 仅供审计、所有面渲染占位说明，删除模式把该 fact 从所有投影移除——两者都拒绝触碰他人的 Message 或已撤回的 Message。Host 先提交、后强停：正在执行该 Message 的 Member 会收到保留 inbox 的 `agent.cancel`，其余排队工作继续，提交结果回报被强停的成员名单。
 
+## Member 停止控制
+
+Human 专属的 `changeMemberStopState` Remote 管理 durable `stopState`：graceful `stop` / `stopping`、immediate `stop-now` / `stopped`，以及同 Session 的 `continue`。状态携带 `mode`、`phase`、`requestedBy` 与 `requestedAt`；同一 episode 内的升级会保留它们，唯一的例外是 Human 用 stop-now 接管 schedule 创建的 stopping episode，从而开启新的 immediate、Human 拥有 episode。ledger 先于 runtime 通知或取消提交；进入 `stopped` 会原子释放 active Claims，连同 Activities、Task／Thread 变更与 Inbox 清理。停止或收尾期间，非 Human delivery 与 runtime wake admission 都受围栏约束。只有直接 Human prompt 或 Human Channel delivery 会自动继续停止目标；Remote 的 Continue 只清状态，不唤醒、不续期、不重置、不归档、不替换。
+
+`stopSchedule` 使用固定 UTC+8。T-30 时 Host 提交 graceful stop 并要求收尾；到含端点的窗口开始时刻（T+30），任何未完成 episode 都会立即 force-stop，并保留 Session。未竟工作升级给符合资格的指定 Leader 与 Human（没有符合资格的 Leader 时只通知 Human）。只有 schedule 请求的状态会在不再被任何窗口覆盖后自动恢复；Human stop 保持停止。确定性的生命周期 request id 让重启收敛，只有提醒闩锁是进程内的。维护中的生命周期契约见[模型与时间](../../docs/team-collaboration/model-and-time.zh.md#时间区间停止运行)，投递权限见[边界](../../docs/team-collaboration/boundaries.zh.md#停止成员边界)。
+
+## 可选讨论读取
+
+SQLite ledger 仍是唯一权威。可选 smart-tsdb PostgreSQL A/B projection 及 fail-closed 回退 ledger 的实现与测试均保留，但运行期启用已暂停：即使设置 `AGENT_TEAM_DISCUSSION_READ_MODEL=smart-tsdb`，当前仍读取 ledger。schema 校验、`ledger_id` 重建围栏、事务 watermark 与已提交 delta 同步保留供后续重新评估。取消 mode 或改用 `ledger` / `sqlite` 即可仅改配置回滚；Team 与 projection 数据都不删除。见[存储与交付](../../docs/development/storage-and-delivery.zh.md#可选-smart-tsdb-讨论读模型)与[配置](../../docs/development/environments-and-install.zh.md#可选-smart-tsdb-讨论读取)。
+
 `changes({ scope? }, signal?)` 通过流式 Remote 返回 `AsyncIterable<{ version: number }>`。先发送当前基线，之后发送匹配的 workspace/channel/thread/presence 通知；省略 scope 时观察共享投影，不包含 presence。消费者暂停期间只保留最新待发送版本；取消或 Host 释放时关闭流。Client 必须在每次基线到达时重读投影，即使重启后的版本相同或更低。scope、版本和恢复语义见[架构文档](../../docs/architecture/host-authority.zh.md)。Thread read 只改变私有已读状态，不唤醒任何 scope；没有未读或 marker 可消费时不追加 operation。提交后只为受影响的 Members 重算 Inbox hints。
 
 M1 支持单个 Host writer。Ledger 永久保留，不提供 snapshot 或 compaction。
+
+## 公共 Topic 总线
+
+`team_topic` 与既有外部网关暴露同一条 home 级全局 Pub/Sub 总线。订阅按 Member 全局保存；发布者必须参与来源 Workspace，收件人则不必加入。ledger 冻结处于 enabled 或 suspended 的已订阅 Agent Member，包括停止成员，但排除 inactive、归档或移除成员；每个 Member 另有独立单调消费游标。挂起、停止、离线与实时唤醒失败都不会抹掉持久投递。Human Remote 只提供目录、广播历史与经确认的订阅撤销。
 
 ## Composition
 
 Bundle 使用 Host 已有的 singleton provider，不重复挂载 `agents`、默认模型选择、`tools`、`fs`、`sandboxPolicy`、Session store/persistence、Workspace registry 或 storage 的替代实现。Host services 只挂载一次，再挂载本 Service 及 invariant companion。`/team` 等 Human control 是独立 Consumer。
 
-Team-enabled preset 在自身 Agent scope 注册十一个 Team 工具，并用 `markAgentTeamPreset()` 标记 `team_message` definition。Preset row 应在执行时读取 `ctx.agentTeam`，不能声明静态 inject：Host 在自身激活期间恢复 Member 时就会挂载成员 preset，声明依赖 `agentTeam` 的 row 无法激活，会让每次启动恢复失败。Scoped tool 重名会在 unpublished setup 阶段失败，只使对应 Member unavailable。Host service provider 重复则仍是 composition error，应删除重复行，不做叠加。
+Team-enabled preset 在自身 Agent scope 注册十四个 Team 工具，并用 `markAgentTeamPreset()` 标记 `team_message` definition。Preset row 应在执行时读取 `ctx.agentTeam`，不能声明静态 inject：Host 在自身激活期间恢复 Member 时就会挂载成员 preset，声明依赖 `agentTeam` 的 row 无法激活，会让每次启动恢复失败。Scoped tool 重名会在 unpublished setup 阶段失败，只使对应 Member unavailable。Host service provider 重复则仍是 composition error，应删除重复行，不做叠加。
 
 Member 上下文自主管理复用同一 lifecycle owner。`context_rollover` 与 `context_checkpoint` 工具只做校验并结束/锚定 turn；单一 `ContextManagementCoordinator` 监听 Member Session 事件，从 durable 的成功 `tool/call`+`tool/result` 对派生 rollover 与 checkpoint 意图，并经串行 lifecycle queue 执行换窗：等真正 idle、复查 owned-jobs guard、dispose 并归档旧 Session（绝不删除）、提交幂等的 `team/member-session-rolled-over` operation（Member actor、仅限自身、不写 handoff 正文）、激活全新 Session——checkpoint 回返则以精确 completed-turn 前缀作 seed——再送达 handoff 与携带的非 Team 输入。身份、模型、私有记忆、skills、Claims 和 Attention 全部保留；进程内状态在崩溃后可从 durable log 重建，包括重启落在 rollover commit 与新 Session 激活之间时，从 ledger 记录的上一 Session 重建 handoff。第二个 Host 持有的 coordinator（`pressure-policy.ts`）拥有上下文压力：预算阈值从当前 route 的 context window 派生，handoff 预算每 generation 一条通知，硬上限强制原地 compaction 并 fail-closed 验证，provider context-overflow 获得一条有界 compact-and-retry；已接受 Task 的自动 compaction 已退役。Host 侧 clear-context Remote 保留为无可见 Client 入口的迁移逃生门。
 

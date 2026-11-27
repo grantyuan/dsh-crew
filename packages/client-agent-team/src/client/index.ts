@@ -7,6 +7,9 @@ import type {
   AgentTeamClientMemberStatus,
   AgentTeamInboxRequest,
   AgentTeamMessageCenterRequest,
+  AgentTeamTopicBroadcastsRequest,
+  AgentTeamTopicListRequest,
+  AgentTeamTopicRevokeSubscriptionRequest,
   AgentTeamSendMessageRequest,
   AgentTeamSummarizeThreadRequest,
   AgentTeamThreadHistoryRequest,
@@ -22,6 +25,7 @@ import type {
   AgentTeamPromoteThreadRequest,
   AgentTeamPutAttachmentRequest,
   AgentTeamRecoverMemberRequest,
+  AgentTeamChangeMemberStopStateRequest,
   AgentTeamClearMemberContextRequest,
   AgentTeamCompactMemberContextRequest,
   AgentTeamMemberInterruptsRequest,
@@ -41,10 +45,10 @@ import type {
   AgentTeamTasksBatchRequest,
   AgentTeamTasksRequest,
   AgentTeamMemberTasksRequest,
+  AgentTeamMemberFreeDecideRequest,
   AgentTeamQueueAssignRequest,
   AgentTeamQueueAmendRequest,
   AgentTeamQueueReassignRequest,
-  AgentTeamMemberFreeDecideRequest,
   AgentTeamUpdateChannelRequest,
   AgentTeamUpdateMemberRequest,
   AgentTeamViewRequest,
@@ -329,6 +333,10 @@ function applyUi(ctx: ClientContext): void {
     loadInbox: (request: AgentTeamInboxRequest) => ctx.remote.agentTeam.inbox(request),
     loadTasks: (request: AgentTeamTasksRequest) => ctx.remote.agentTeam.tasks(request),
     loadMessageCenter: (request: AgentTeamMessageCenterRequest) => ctx.remote.agentTeam.messageCenter(request),
+    topics: (request: AgentTeamTopicListRequest) => ctx.remote.agentTeam.topics(request),
+    topicBroadcasts: (request: AgentTeamTopicBroadcastsRequest) => ctx.remote.agentTeam.topicBroadcasts(request),
+    revokeTopicSubscription: (request: AgentTeamTopicRevokeSubscriptionRequest) => ctx.remote.agentTeam.revokeTopicSubscription(request),
+    subscribeReads: (listener: () => void) => reads.subscribe(listener),
     subscribeChanges: (scope: TeamChangeScope, listener: TeamChangeListener) => changes.subscribe(scope, listener),
     drafts,
     humanIdentity,
@@ -339,8 +347,8 @@ function applyUi(ctx: ClientContext): void {
     queueAssign: (request: AgentTeamQueueAssignRequest) => ctx.remote.agentTeam.queueAssign(request),
     queueAmend: (request: AgentTeamQueueAmendRequest) => ctx.remote.agentTeam.queueAmend(request),
     queueReassign: (request: AgentTeamQueueReassignRequest) => ctx.remote.agentTeam.queueReassign(request),
-    // The Agents panel's row menu: the Human's free-approval decision. The
-    // human actor is injected Host-side — the Client posts only the decision.
+    // Human free decisions are durable writes; the row refresh waits for the
+    // workspace-scoped commit wake rather than moving optimistically here.
     memberFreeDecide: (request: AgentTeamMemberFreeDecideRequest) => ctx.remote.agentTeam.memberFreeDecide(request),
     // The Agents panel's reassignment consultation: one Human Message naming
     // the Task and the requested taker, delivered to the Team leader's Channel.
@@ -351,6 +359,7 @@ function applyUi(ctx: ClientContext): void {
     archiveChannel: (request: AgentTeamArchiveChannelRequest) => ctx.remote.agentTeam.archiveChannel(request),
     updateMember: (request: AgentTeamUpdateMemberRequest) => ctx.remote.agentTeam.updateMember(request),
     loadPromptView: (request: AgentTeamMemberPromptViewRequest) => ctx.remote.agentTeam.memberPromptView(request),
+    changeMemberStopState: (request: AgentTeamChangeMemberStopStateRequest) => ctx.remote.agentTeam.changeMemberStopState(request),
     recoverMember: (request: AgentTeamRecoverMemberRequest) => ctx.remote.agentTeam.recoverMember(request),
     clearMemberContext: (request: AgentTeamClearMemberContextRequest) => ctx.remote.agentTeam.clearMemberContext(request),
     diagnoseMember: (request: AgentTeamDiagnoseMemberRequest) => ctx.remote.agentTeam.diagnoseMember(request),
@@ -373,7 +382,7 @@ function applyUi(ctx: ClientContext): void {
   // The tab bodies render the same pages the conversation seat used to, so
   // they carry the same Thread-level remotes — including the durable read
   // that consumes this reader's mention markers (the Host's changes stream
-  // never wakes on reads, so the Human's toast refreshes from the read itself).
+  // never wakes on reads, so the Human's badge refreshes from the read itself).
   const pageRemotes = {
     ...sharedRemotes,
     readThread: async (request: AgentTeamThreadReadRequest) => {
@@ -404,7 +413,7 @@ function applyUi(ctx: ClientContext): void {
   const landCurrentFace = (): void => {
     const snapshot = navigation.getSnapshot()
     const face = faceOfSnapshot(snapshot)
-    if (face !== undefined) openTeamTabFor(face, ctx.sidebarRight, face.kind === 'thread' ? snapshot.focusSequence : undefined)
+    if (face !== undefined) openTeamTabFor(face, ctx.sidebarRight, face.kind === 'thread' ? snapshot.focusSequence : undefined, face.kind === 'thread' ? snapshot.locateMessageRef : undefined)
   }
   const tabLandingActions = withTeamSidebarTabs(navigation.actions(), landCurrentFace)
 
@@ -488,7 +497,7 @@ function applyUi(ctx: ClientContext): void {
   // both modes: an assistant notice or a teammate mention addressed to the
   // Human slides a ten-second banner across the window, and its action jumps
   // to the Thread (entering Team mode when needed). The reads it watches are
-  // the same durable Inbox the Channel page's unread counts read.
+  // the same durable Inbox the sidebar badge sums.
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay',
     id: 'agent-team-human-toast',

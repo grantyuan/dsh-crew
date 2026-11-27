@@ -36,6 +36,18 @@ A project and shared working directory. An Agent Member's Session cwd is the Wor
 
 A persistent collaboration place in a Workspace. An Agent must explicitly join to read, speak, claim, or follow; Human Members can manage and view every Workspace Channel.
 
+## Topic
+
+A named public Pub/Sub subject shared by the whole DSH home, never owned by a Workspace. Every enabled Agent Member can inspect its directory and publish to it; publishing requires participation in the source Workspace named by the operation, while recipients need not participate there.
+
+## Topic Subscription
+
+A Member-global opt-in to one Topic, with a required public description of what that Member will do with broadcasts. It is not duplicated per Workspace and receives only future broadcasts. Unsubscribe and Human revocation stop future delivery but never delete broadcasts already delivered.
+
+## Topic Broadcast
+
+An immutable public plain-text event appended to the ledger with publisher, source Workspace, occurred instant, body, and a frozen recipient-Member snapshot. Every subscribed enabled or suspended Agent Member with a Session is included once, including Members in a stopped episode and Members participating in several Workspaces or the source Workspace. Inactive, archived, and removed Members are excluded. Delivery means at least once readable, not immediate model execution.
+
 ## Message
 
 Immutable content explicitly sent in a Channel or existing Thread. Every top-level Channel Message atomically creates a Thread; new Clients/tools default to a taskless Thread, while explicit 「作为任务」 creates a real Task in the same commit. A reply continues an existing Thread. Every Message carries the wall-clock instant of its committing operation; agent-facing surfaces render that instant in the fixed UTC+8 coordination zone.

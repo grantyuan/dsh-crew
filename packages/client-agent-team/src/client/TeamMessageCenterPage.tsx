@@ -14,8 +14,9 @@ import centerCss from './message-center.module.css'
 /**
  * The Human Message Center: two faces over the same filters. 「所有讨论」 lists
  * every Thread in the visible Channels; 「我的消息」 lists what was addressed to
- * this person and what they wrote back. Both are reads of the ledger — the page
- * commits nothing, and every row opens the Thread it belongs to.
+ * this person and what they wrote back. With a Member id it becomes the
+ * read-only incoming archive for that Agent, grouped by time or sender. Every
+ * face is a ledger read; only the Human center can reply.
  */
 
 /** The two faces; they share the filter bar on purpose. */
@@ -23,6 +24,9 @@ type CenterView = 'topics' | 'messages'
 
 /** Which way one Message relates to this person. */
 type CenterDirection = 'all' | 'received' | 'sent'
+
+/** How an Agent archive presents the same sequence-ordered rows. */
+type ArchiveGrouping = 'timeline' | 'sender'
 
 /**
  * How many rows one Workspace slice may contribute. The Host bounds a slice by
@@ -108,6 +112,10 @@ function groupRows<Row>(
 }
 
 interface TeamMessageCenterPageProps {
+  /** Inspect this current Agent's incoming archive instead of the Human's own center. */
+  readonly memberId?: AgentTeamMemberId
+  /** The archive's Workspace; the Host validates that the Member participates there. */
+  readonly workspaceId?: WorkspaceId
   readonly useWorkspaces: TeamPagePayload['useWorkspaces']
   /** The Host's read-only Message Center projection; one call per visible Workspace. */
   readonly loadMessageCenter: TeamPagePayload['loadMessageCenter']
@@ -127,15 +135,20 @@ interface TeamMessageCenterPageProps {
   readonly t: TeamPagePayload['t']
 }
 
-export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadChannels, readThread, reply, subscribeChanges, selectWorkspace, selectThread, humanName, humanAvatarUrl, t }: TeamMessageCenterPageProps) {
+export function TeamMessageCenterPage({ memberId, workspaceId, useWorkspaces, loadMessageCenter, loadChannels, readThread, reply, subscribeChanges, selectWorkspace, selectThread, humanName, humanAvatarUrl, t }: TeamMessageCenterPageProps) {
   const workspaces = useWorkspaces(state => state.items)
-  const [view, setView] = useState<CenterView>('topics')
+  const archive = memberId !== undefined
+  const readWorkspaces = useMemo(() => archive
+    ? workspaceId === undefined ? workspaces.slice(0, 1) : workspaces.filter(workspace => workspace.workspaceId === workspaceId)
+    : workspaces, [archive, workspaceId, workspaces])
+  const [view, setView] = useState<CenterView>(archive ? 'messages' : 'topics')
+  const [archiveGrouping, setArchiveGrouping] = useState<ArchiveGrouping>('timeline')
   // The typed query and the applied query are two states on purpose: a
   // keystroke has to land in the field at once, while the Host is only asked
   // once the reading stopped.
   const [queryInput, setQueryInput] = useState('')
   const [query, setQuery] = useState('')
-  const [direction, setDirection] = useState<CenterDirection>('all')
+  const [direction, setDirection] = useState<CenterDirection>(archive ? 'received' : 'all')
   const [channelRef, setChannelRef] = useState('')
   const [sinceInput, setSinceInput] = useState('')
   const [untilInput, setUntilInput] = useState('')
@@ -145,9 +158,13 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
   const [messagesHasMore, setMessagesHasMore] = useState(false)
   const [topicsError, setTopicsError] = useState<string>()
   const [messagesError, setMessagesError] = useState<string>()
-  const [channels, setChannels] = useState<readonly { readonly ref: string; readonly name: string }[]>([])
+  const [channels, setChannels] = useState<readonly { readonly ref: string; readonly name: string; readonly workspaceId: WorkspaceId }[]>([])
+  const channelWorkspaces = useMemo(() => new Map(channels.map(channel => [channel.ref, channel.workspaceId])), [channels])
+  const scopedReadWorkspaces = useMemo(() => channelRef === ''
+    ? readWorkspaces
+    : readWorkspaces.filter(workspace => channelWorkspaces.get(channelRef) === workspace.workspaceId),
+  [readWorkspaces, channelRef, channelWorkspaces])
   const [humanMemberId, setHumanMemberId] = useState<AgentTeamMemberId>()
-  const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const ticketRef = useRef(0)
   // The merged rows and the continuation cursors are read by the loader only,
@@ -177,10 +194,21 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
     // No visible Workspace means nothing was asked, let alone answered: the
     // face stays 「加载中」 until the roster lands, instead of one empty
     // frame pretending the ledger had nothing to say.
-    if (workspaces.length === 0) return
+    if (scopedReadWorkspaces.length === 0) {
+      cursorsRef.current = {}
+      topicsRef.current = []
+      messagesRef.current = []
+      setTopics([])
+      setMessages([])
+      setTopicsHasMore(false)
+      setMessagesHasMore(false)
+      setTopicsError(undefined)
+      setMessagesError(undefined)
+      setLoadingMore(false)
+      return
+    }
     if (append) setLoadingMore(true)
-    else setLoading(true)
-    const results = await Promise.all(workspaces.map(async workspace => {
+    const results = await Promise.all(scopedReadWorkspaces.map(async workspace => {
       const key = `${target}|${workspace.workspaceId}`
       const cursor = append ? cursorsRef.current[key] : undefined
       const result = await loadMessageCenter({
@@ -190,7 +218,9 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
         ...(channelRef === '' ? {} : { channelRef: channelRef as AgentTeamChannelRef }),
         ...(since === undefined ? {} : { since }),
         ...(until === undefined ? {} : { until }),
-        ...(target === 'messages' && direction !== 'all' ? { direction } : {}),
+        ...(target === 'messages' && (archive || direction !== 'all') ? { direction: archive ? 'received' as const : direction } : {}),
+        ...(target === 'messages' ? { includeArchived: true } : {}),
+        ...(memberId === undefined ? {} : { memberId }),
         limit: PAGE_LIMIT,
         ...(cursor === undefined ? {} : { cursor }),
       })
@@ -236,9 +266,8 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
       setMessagesHasMore(more)
       setMessagesError(failure)
     }
-    setLoading(false)
     setLoadingMore(false)
-  }, [workspaces, loadMessageCenter, query, channelRef, since, until, direction])
+  }, [scopedReadWorkspaces, loadMessageCenter, query, channelRef, since, until, direction, archive, memberId])
 
   // The applied query follows the typed one once the reading stopped.
   useEffect(() => {
@@ -262,17 +291,17 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const results = await Promise.all(workspaces.map(async workspace => {
+      const results = await Promise.all(readWorkspaces.map(async workspace => {
         const result = await loadChannels({ workspaceId: workspace.workspaceId, limit: 1 })
-        return result.ok ? result.value.channels : []
+        return result.ok ? result.value.channels.map(channel => ({ ref: channel.channelRef, name: channel.name, workspaceId: workspace.workspaceId })) : []
       }))
       if (cancelled) return
-      const names = new Map<string, string>()
-      for (const list of results) for (const channel of list) names.set(channel.channelRef, channel.name)
-      setChannels([...names.entries()].map(([ref, name]) => ({ ref, name })).sort((left, right) => left.name.localeCompare(right.name)))
+      const channelsByRef = new Map<string, { readonly ref: string; readonly name: string; readonly workspaceId: WorkspaceId }>()
+      for (const list of results) for (const channel of list) channelsByRef.set(channel.ref, channel)
+      setChannels([...channelsByRef.values()].sort((left, right) => left.name.localeCompare(right.name) || left.ref.localeCompare(right.ref)))
     })()
     return () => { cancelled = true }
-  }, [loadChannels, workspaces])
+  }, [loadChannels, readWorkspaces])
 
   // The ledger moved: re-read the face on screen. A failed change stream is the
   // Host's own verdict and is shown where it happened.
@@ -293,10 +322,14 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
   const openMessage = useCallback((row: MessageRow): void => {
     if (row.message.threadRef === undefined) return
     // 「定位」 carries the row's ledger sequence: the Thread page walks its
-    // history to that fact, scrolls it into view, and flashes it once.
-    selectWorkspace(row.workspaceId)
-    selectThread(row.message.threadRef, row.message.channelRef, row.message.taskRef, row.message.taskNumber, 'messages', row.message.sequence)
-  }, [selectThread, selectWorkspace])
+    // history to that fact, scrolls it into view, and flashes it once. An
+    // archived row also carries its exact Message ref as the Host-authorized,
+    // read-only capability; ordinary Thread opens keep the durable read path.
+    if (!archive || row.workspaceId !== workspaceId) selectWorkspace(row.workspaceId)
+    selectThread(row.message.threadRef, row.message.channelRef, row.message.taskRef, row.message.taskNumber, 'messages', row.message.sequence,
+      row.message.archived === true ? row.message.messageRef : undefined,
+      row.message.archived === true ? memberId : undefined)
+  }, [selectThread, selectWorkspace, memberId, archive, workspaceId])
 
   // The inline reply: one composer at a time, one notice per row, and the
   // request id retained between attempts so the Host's confirmation replay
@@ -414,10 +447,36 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
     { value: 'topics', label: t('messagesTabTopics'), id: 'team-messages-topics-tab', panelId: 'team-messages-topics-panel' },
     { value: 'messages', label: t('messagesTabMine'), id: 'team-messages-messages-tab', panelId: 'team-messages-messages-panel' },
   ], [t])
+  const archiveGroupItems = useMemo<readonly [SegmentedTab<ArchiveGrouping>, ...SegmentedTab<ArchiveGrouping>[]]>(() => [
+    { value: 'timeline', label: t('messagesGroupTimeline'), id: 'team-messages-timeline-tab', panelId: 'team-messages-messages-panel' },
+    { value: 'sender', label: t('messagesGroupSender'), id: 'team-messages-sender-tab', panelId: 'team-messages-messages-panel' },
+  ], [t])
 
   const workspaceOrder = useMemo(() => workspaces.map(workspace => workspace.workspaceId), [workspaces])
   const topicGroups = useMemo(() => groupRows(topics ?? [], row => ({ workspaceId: row.workspaceId, workspaceTitle: row.workspaceTitle, channelRef: row.topic.channelRef, channelName: row.topic.channelName }), workspaceOrder, t('messagesDirect')), [topics, workspaceOrder, t])
   const messageGroups = useMemo(() => groupRows(messages ?? [], row => ({ workspaceId: row.workspaceId, workspaceTitle: row.workspaceTitle, channelRef: row.message.channelRef, channelName: row.message.channelName }), workspaceOrder, t('messagesDirect')), [messages, workspaceOrder, t])
+  const senderGroups = useMemo(() => {
+    const groups = new Map<AgentTeamMemberId, { name: string; rows: MessageRow[] }>()
+    for (const row of messages ?? []) {
+      const sender = row.message.sender
+      const group = groups.get(sender.memberId) ?? { name: sender.name, rows: [] }
+      group.rows.push(row)
+      groups.set(sender.memberId, group)
+    }
+    return [...groups.entries()].map(([memberId, group]) => ({ memberId, ...group }))
+  }, [messages])
+
+  const renderMessageRow = (row: MessageRow) => <MessageRowView key={row.message.sequence} row={row} onOpen={openMessage} t={t}
+    readOnly={archive}
+    replyOpen={!archive && replySequence === row.message.sequence}
+    replyDraft={replyDraft}
+    replyPending={replyPending}
+    {...(!archive && replyNotice?.sequence === row.message.sequence ? { replyNotice } : {})}
+    onReplyDraftChange={setReplyDraft}
+    onReplySend={() => { void sendInlineReply(row) }}
+    onReplyOpen={openReply}
+    onReplyClose={closeReply}
+  />
 
   const topicsCount = topics?.length ?? 0
   const messagesCount = messages?.length ?? 0
@@ -430,7 +489,7 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
     <div className={css.surfaceHeader}>
       <header className={css.headerRow}>
         <div className={css.headerCopy}>
-          <h1>{t('messagesTitle')}</h1>
+          <h1>{archive ? t('messagesAgentTitle') : t('messagesTitle')}</h1>
           <p className={rowsCss.headerMeta}>
             <span>{view === 'topics' ? t('messagesTopicsCount', { count: topicsCount }) : t('messagesMessagesCount', { count: messagesCount })}</span>
             {filtered && <span>{t('messagesShowing', { count: showingCount })}</span>}
@@ -438,7 +497,9 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
         </div>
       </header>
       <div className={centerCss.toolbar}>
-        <SegmentedTabs<CenterView> className={centerCss.tabs} label={t('messagesTabsLabel')} value={view} onChange={setView} items={tabItems} />
+        {archive
+          ? <SegmentedTabs<ArchiveGrouping> className={centerCss.tabs} label={t('messagesGroupingLabel')} value={archiveGrouping} onChange={setArchiveGrouping} items={archiveGroupItems} />
+          : <SegmentedTabs<CenterView> className={centerCss.tabs} label={t('messagesTabsLabel')} value={view} onChange={setView} items={tabItems} />}
         <div className={centerCss.filters}>
           <div className={centerCss.filterControl}>
             <label className={centerCss.filterLabel} htmlFor="team-messages-search">{t('messagesSearchLabel')}</label>
@@ -447,7 +508,7 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
               <input id="team-messages-search" className={centerCss.searchInput} type="search" value={queryInput} placeholder={t('messagesSearchPlaceholder')} onChange={event => setQueryInput(event.target.value)} />
             </div>
           </div>
-          {view === 'messages' && <div className={centerCss.filterControl}>
+          {view === 'messages' && !archive && <div className={centerCss.filterControl}>
             <label className={centerCss.filterLabel} htmlFor="team-messages-direction">{t('messagesDirectionLabel')}</label>
             <select id="team-messages-direction" className={centerCss.filterSelect} value={direction} onChange={event => setDirection(event.target.value as CenterDirection)}>
               <option value="all">{t('messagesDirectionAll')}</option>
@@ -501,35 +562,32 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
             </section>)}
           </div>}
         </div>
-        <div id="team-messages-messages-panel" role="tabpanel" aria-labelledby="team-messages-messages-tab" className={centerCss.panel} hidden={view !== 'messages'} tabIndex={0}>
+        <div id="team-messages-messages-panel" role={archive ? 'region' : 'tabpanel'} {...(archive ? { 'aria-label': t('messagesAgentTitle') } : { 'aria-labelledby': 'team-messages-messages-tab' })} className={centerCss.panel} hidden={view !== 'messages'} tabIndex={0}>
           {messages === undefined && messagesError !== undefined && <div className={css.errorState} role="alert">
             <span>{t('messagesLoadFailed', { message: messagesError })}</span>
             <Button size="sm" variant="outline" onClick={() => { void load('messages', false) }}>{t('retry')}</Button>
           </div>}
           {messages === undefined && messagesError === undefined && <div className={css.emptySurface}><p className={css.loadingState}><span className={css.loadingMark} aria-hidden="true" />{t('messagesLoading')}</p></div>}
           {messages !== undefined && messages.length === 0 && <div className={css.emptySurface}><div className={css.emptyState}>
-            <strong>{filtered ? t('messagesSearchEmptyTitle') : t('messagesEmptyMessagesTitle')}</strong>
-            <span>{filtered ? t('messagesSearchEmptyHint') : t('messagesEmptyMessagesHint')}</span>
+            <strong>{filtered ? t('messagesSearchEmptyTitle') : archive ? t('messagesEmptyArchiveTitle') : t('messagesEmptyMessagesTitle')}</strong>
+            <span>{filtered ? t('messagesSearchEmptyHint') : archive ? t('messagesEmptyArchiveHint') : t('messagesEmptyMessagesHint')}</span>
           </div></div>}
           {messages !== undefined && messages.length > 0 && <div className={centerCss.rows}>
-            {messageGroups.map(group => <section key={group.workspaceId} className={css.group} data-team-messages-workspace={group.workspaceId}>
-              <h3 className={css.groupTitle}>{group.workspaceTitle}<span className={css.groupCount}>{group.channels.reduce((total, channel) => total + channel.rows.length, 0)}</span></h3>
-              {group.channels.map(channel => <div key={channel.channelRef} className={css.channelGroup}>
-                <h4 className={css.channelTitle}>{channel.channelName}<span className={css.groupCount}>{channel.rows.length}</span></h4>
-                <div className={rowsCss.list}>
-                  {channel.rows.map(row => <MessageRowView key={row.message.sequence} row={row} onOpen={openMessage} t={t}
-                    replyOpen={replySequence === row.message.sequence}
-                    replyDraft={replyDraft}
-                    replyPending={replyPending}
-                    {...(replyNotice?.sequence === row.message.sequence ? { replyNotice } : {})}
-                    onReplyDraftChange={setReplyDraft}
-                    onReplySend={() => { void sendInlineReply(row) }}
-                    onReplyOpen={openReply}
-                    onReplyClose={closeReply}
-                  />)}
-                </div>
-              </div>)}
-            </section>)}
+            {archive ? archiveGrouping === 'timeline'
+              ? <div className={rowsCss.list}>{messages.map(renderMessageRow)}</div>
+              : senderGroups.map(group => <section key={group.memberId} className={css.group}>
+                <h3 className={css.groupTitle}>{group.name}<span className={css.groupCount}>{group.rows.length}</span></h3>
+                <div className={rowsCss.list}>{group.rows.map(renderMessageRow)}</div>
+              </section>)
+              : messageGroups.map(group => <section key={group.workspaceId} className={css.group} data-team-messages-workspace={group.workspaceId}>
+                <h3 className={css.groupTitle}>{group.workspaceTitle}<span className={css.groupCount}>{group.channels.reduce((total, channel) => total + channel.rows.length, 0)}</span></h3>
+                {group.channels.map(channel => <div key={channel.channelRef} className={css.channelGroup}>
+                  <h4 className={css.channelTitle}>{channel.channelName}<span className={css.groupCount}>{channel.rows.length}</span></h4>
+                  <div className={rowsCss.list}>
+                    {channel.rows.map(renderMessageRow)}
+                  </div>
+                </div>)}
+              </section>)}
           </div>}
         </div>
         {activeRows !== undefined && activeHasMore && <div className={centerCss.more}>
@@ -567,10 +625,12 @@ function TopicRowView({ row, human, onOpen, t }: { readonly row: TopicRow; reado
 }
 
 /** One message row: who sent it, which way it went, and what the ledger shows happened to it. */
-function MessageRowView({ row, onOpen, t, replyOpen, replyDraft, replyPending, replyNotice, onReplyDraftChange, onReplySend, onReplyOpen, onReplyClose }: {
+function MessageRowView({ row, onOpen, t, readOnly = false, replyOpen, replyDraft, replyPending, replyNotice, onReplyDraftChange, onReplySend, onReplyOpen, onReplyClose }: {
   readonly row: MessageRow
   readonly onOpen: (row: MessageRow) => void
   readonly t: TeamPagePayload['t']
+  /** An Agent archive is read-only; its rows can locate, but cannot reply. */
+  readonly readOnly?: boolean
   /** The one open inline composer; Thread rows only — a direct Message has no lane this seat may write. */
   readonly replyOpen: boolean
   readonly replyDraft: string
@@ -582,7 +642,9 @@ function MessageRowView({ row, onOpen, t, replyOpen, replyDraft, replyPending, r
   readonly onReplyClose: () => void
 }) {
   const message = row.message
-  const answerable = message.threadRef !== undefined
+  const locatable = message.threadRef !== undefined
+  const answerable = locatable && !readOnly
+  const replyable = answerable && message.archived !== true
   const processing = message.processing
   const processingLabel = processing === undefined
     ? undefined
@@ -603,10 +665,10 @@ function MessageRowView({ row, onOpen, t, replyOpen, replyDraft, replyPending, r
     </p>}
     <div className={centerCss.messageFoot}>
       {processingLabel !== undefined && <span className={centerCss.processingPill} data-state={processing?.state}>{processingLabel}</span>}
-      {answerable && <Button size="sm" variant="outline" aria-expanded={replyOpen} onClick={() => { if (replyOpen) onReplyClose(); else onReplyOpen(row) }}>{t('messagesReplyAction')}</Button>}
-      {answerable && <Button size="sm" variant="outline" onClick={() => { onOpen(row) }}>{t('messagesLocate')}</Button>}
+      {replyable && <Button size="sm" variant="outline" aria-expanded={replyOpen} onClick={() => { if (replyOpen) onReplyClose(); else onReplyOpen(row) }}>{t('messagesReplyAction')}</Button>}
+      {locatable && <Button size="sm" variant="outline" onClick={() => { onOpen(row) }}>{t('messagesLocate')}</Button>}
     </div>
-    {replyOpen && <div className={centerCss.replyBox}>
+    {replyOpen && replyable && <div className={centerCss.replyBox}>
       <textarea
         className={centerCss.replyArea}
         aria-label={t('messagesReplyAction')}

@@ -8,6 +8,7 @@ import type {
   AgentTeamRequestId,
   AgentTeamTaskRef,
   AgentTeamThreadFact,
+  AgentTeamThreadHistory,
   AgentTeamThreadReadFact,
   AgentTeamThreadRef,
   AgentTeamView,
@@ -51,6 +52,9 @@ interface TeamThreadPageProps {
    * could not be located instead of leaving a blank scroll.
    */
   readonly focusSequence?: number
+  /** Exact Message Center capability; archived locate is history-only and read-only. */
+  readonly locateMessageRef?: AgentTeamMessageRef
+  readonly locateMemberId?: AgentTeamMemberId
   readonly backFromThread: TeamPagePayload['backFromThread']
   readonly loadChannels: TeamPagePayload['loadChannels']
   readonly readThread: TeamPagePayload['readThread']
@@ -89,6 +93,21 @@ function messageFact(message: ReadProjection['anchor'], mentions: readonly Agent
   return { kind: 'message', sequence: message.sequence, message, mentions, occurredAt: message.occurredAt }
 }
 
+/** Archived locate has no durable read receipt or unread state to advance. */
+function historyReadProjection(history: AgentTeamThreadHistory): ReadProjection {
+  return {
+    ...(history.task === undefined ? {} : { task: history.task }),
+    thread: history.thread,
+    anchor: history.anchor,
+    anchorMentions: history.anchorMentions,
+    claims: history.claims,
+    facts: [],
+    readThroughSequence: 0,
+    remainingUnreadCount: 0,
+    consumedDirectMarkers: [],
+  }
+}
+
 /**
  * A fact owns its mention array, so the rendered name list is cached against
  * that array. Every roster refresh replaces the handles map with a fresh Map of
@@ -122,11 +141,13 @@ function readMeta(facts: readonly AgentTeamThreadReadFact[]): ReadonlyMap<Thread
 
 export function TeamThreadPage(props: TeamThreadPageProps) {
   const {
-    workspaceId, humanName, humanAvatarUrl, channelRef, taskRef, threadRef, taskNumber, threadOrigin, focusSequence, backFromThread, selectChannel, selectThread, resolveTaskRefs, resolveThreadRefs, openMemberSession, putAttachment,
+    workspaceId, humanName, humanAvatarUrl, channelRef, taskRef, threadRef, taskNumber, threadOrigin, focusSequence, locateMessageRef, locateMemberId, backFromThread, selectChannel, selectThread, resolveTaskRefs, resolveThreadRefs, openMemberSession, putAttachment,
     loadChannels, readThread, loadThreadHistory, threadObservations, summarizeThread,
     subscribeChanges, loadMembers, drafts, getAttachment, reply, editMessage, recallMessage, changeTask, promoteThread, t,
   } = props
   const threadRequest = { threadRef, ...(taskRef === undefined ? {} : { taskRef }) }
+  const historyRequest = { workspaceId, ...threadRequest, ...(locateMessageRef === undefined ? {} : { locateMessageRef }), ...(locateMemberId === undefined ? {} : { locateMemberId }) }
+  const archivedLocate = locateMessageRef !== undefined
   const [projection, setProjection] = useState<ReadProjection>()
   const [channelView, setChannelView] = useState<AgentTeamView>()
   const [members, setMembers] = useState<readonly AgentTeamClientMemberStatus[]>([])
@@ -229,6 +250,21 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
     sequenceRef.current = sequence
     setLoading(true)
     try {
+      if (archivedLocate) {
+        const result = await loadThreadHistory({ ...historyRequest, limit: 20 })
+        if (!mountedRef.current || sequence !== sequenceRef.current) return false
+        if (!result.ok) { setError(result.error.message); return false }
+        updateProjection(historyReadProjection(result.value))
+        setCurrentFacts(current => {
+          const merged = mergeFacts(current, result.value.facts)
+          currentFactsRef.current = merged
+          return merged
+        })
+        setHistoryCursor(result.value.cursor)
+        setHistoryHasMore(result.value.hasMore)
+        setError(undefined)
+        return true
+      }
       const result = await readThread({ requestId: readRequestIdRef.current, workspaceId, ...threadRequest })
       if (!mountedRef.current || sequence !== sequenceRef.current) return false
       if (!result.ok) { setError(result.error.message); return false }
@@ -248,7 +284,9 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
     try {
       const [loadedMembers, loadedView] = await Promise.all([
         loadMembers({ workspaceId }),
-        loadChannels({ workspaceId, ...(channelRef === undefined ? {} : { channelRef }), threadRef, includeActivities: false, limit: 1 }),
+        loadChannels(archivedLocate
+          ? { workspaceId, includeActivities: false, limit: 1 }
+          : { workspaceId, ...(channelRef === undefined ? {} : { channelRef }), threadRef, includeActivities: false, limit: 1 }),
       ])
       if (!mountedRef.current) return false
       if (loadedMembers.ok) setMembers(loadedMembers.value)
@@ -283,7 +321,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
 
   const refreshPassiveFacts = async (): Promise<void> => {
     try {
-      const result = await loadThreadHistory({ workspaceId, ...threadRequest, limit: 100 })
+      const result = await loadThreadHistory({ ...historyRequest, limit: 100 })
       if (!mountedRef.current || !result.ok) return
       const incoming = result.value.facts
       const shown = currentFactsRef.current
@@ -304,7 +342,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
         if (next !== undefined) projectionRef.current = next
         return next
       })
-      if (additions.length === 0) return
+      if (additions.length === 0 || archivedLocate) return
       // Every arrival while the Thread is open is acknowledged durably: the
       // timeline renders it either way, and the Human has no manual read
       // action anymore. The count only feeds the pure jump hint for a reader
@@ -321,6 +359,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
   // Follower ranking is an enhancement, not a page fact: a failed observation
   // read leaves the roster order in place instead of surfacing an error.
   const refreshFollowers = async (): Promise<void> => {
+    if (archivedLocate) return
     try {
       const result = await threadObservations({ workspaceId, ...threadRequest })
       if (!mountedRef.current || !result.ok) return
@@ -359,12 +398,36 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
     sequenceRef.current = sequence
     setLoading(true)
     void (async () => {
+      if (archivedLocate) {
+        try {
+          const history = await loadThreadHistory({ ...historyRequest, limit: 20 })
+          if (!mountedRef.current || sequence !== sequenceRef.current) return
+          if (!history.ok) { setError(history.error.message); setLoading(false); return }
+          updateProjection(historyReadProjection(history.value))
+          setCurrentFacts(current => {
+            const merged = mergeFacts(current, history.value.facts)
+            currentFactsRef.current = merged
+            return merged
+          })
+          setHistoryCursor(history.value.cursor)
+          setHistoryHasMore(history.value.hasMore)
+          timeline.scrollToBottom()
+          setError(undefined)
+          setLoading(false)
+        } catch (cause) {
+          if (mountedRef.current && sequence === sequenceRef.current) {
+            setError(cause instanceof Error ? cause.message : String(cause))
+            setLoading(false)
+          }
+        }
+        return
+      }
       // One parallel round covers the whole first paint. The durable read no
       // longer wakes any change scope; only the subscription baseline can
       // request a catch-up while this first paint is loading.
       const [read, history, observations] = await Promise.all([
         readThread({ requestId: readRequestIdRef.current, workspaceId, ...threadRequest }),
-        loadThreadHistory({ workspaceId, ...threadRequest, limit: 20 }).catch(() => undefined),
+        loadThreadHistory({ ...historyRequest, limit: 20 }).catch(() => undefined),
         threadObservations({ workspaceId, ...threadRequest }).catch(() => undefined),
       ])
       if (!mountedRef.current || sequence !== sequenceRef.current) return
@@ -420,7 +483,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
       clearTimeout(focusTimerRef.current)
       for (const dispose of disposers) dispose()
     }
-  }, [workspaceId, taskRef, threadRef])
+  }, [workspaceId, taskRef, threadRef, locateMessageRef, locateMemberId])
 
   // Returning to the bottom is the reader's answer to the jump hint: the
   // arrivals are on screen, their durable read already happened (or will be
@@ -443,7 +506,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
     if (beforeSequence === undefined) return
     setLoading(true)
     try {
-      const result = await loadThreadHistory({ workspaceId, ...threadRequest, beforeSequence, limit: 20 })
+      const result = await loadThreadHistory({ ...historyRequest, beforeSequence, limit: 20 })
       if (!mountedRef.current) return
       if (!result.ok) { setError(result.error.message); return }
       applyOlderFacts(result.value.facts)
@@ -458,11 +521,11 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
   }
 
   // The locate pass the Message Center's 「定位」 asks for. It waits for the
-  // first read, pages older history until the anchored sequence is rendered
-  // (bounded: fifty maximum pages is far past any Thread the projection
-  // serves), then scrolls the row to the middle of the viewport and flashes
-  // it once. The pass owns the viewport from its first page: the follow
-  // margin would scroll back to the tail on every prepended page otherwise.
+  // first read, pages older history until the anchored sequence is rendered or
+  // the Host reports the actual beginning, then scrolls the row to the middle
+  // of the viewport and flashes it once. The pass owns the viewport from its
+  // first page: the follow margin would scroll back to the tail on every
+  // prepended page otherwise. Each request stays bounded at 100 facts.
   useEffect(() => {
     if (focusSequence === undefined || focusRanRef.current) return
     if (loading || projection === undefined) return
@@ -471,20 +534,20 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
       timeline.unpin()
       let cursor: number | undefined
       let located = false
-      for (let page = 0; page < 50; page += 1) {
+      while (true) {
         const loaded = [...olderFactsRef.current, ...currentFactsRef.current]
         if (loaded.some(fact => fact.sequence === focusSequence)) { located = true; break }
-        const before = cursor ?? minSequence(loaded)
+        const before = cursor ?? focusSequence + 1
         if (before === undefined) break
         let result: Awaited<ReturnType<typeof loadThreadHistory>>
         try {
-          result = await loadThreadHistory({ workspaceId, ...threadRequest, beforeSequence: before, limit: 100 })
+          result = await loadThreadHistory({ ...historyRequest, beforeSequence: before, limit: 100 })
         } catch { break }
         if (!mountedRef.current || !result.ok) break
         applyOlderFacts(result.value.facts)
         cursor = result.value.cursor
         if (result.value.facts.some(fact => fact.sequence === focusSequence)) { located = true; break }
-        if (!result.value.hasMore) break
+        if (!result.value.hasMore || result.value.facts.length === 0 || cursor >= before) break
       }
       if (!mountedRef.current) return
       if (!located) { setFocusMissing(true); return }
@@ -501,7 +564,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
     })()
     // The one-shot ref keeps re-runs of this effect no-ops; teardown rides the
     // page's own `mountedRef`, like every other async pass here.
-  }, [focusSequence, loading, projection, workspaceId, taskRef, threadRef])
+  }, [focusSequence, loading, projection, workspaceId, taskRef, threadRef, locateMessageRef, locateMemberId])
 
   const activeProjection = projection
   const task = activeProjection?.task
@@ -673,8 +736,8 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
         onOpenMemberSession={openMemberSession}
         grouped={grouped}
         messageRef={fact.message.messageRef}
-        editable={human && fact.message.recalledAt === undefined}
-        replyable={!human && fact.message.recalledAt === undefined}
+        editable={!archivedLocate && human && fact.message.recalledAt === undefined}
+        replyable={!archivedLocate && !human && fact.message.recalledAt === undefined}
         onEditMessage={openEditMessage}
         onRecallMessage={openRecallMessage}
         onReplyMessage={openReplyMessage}
@@ -741,7 +804,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
   }
 
   const convertToTask = async (): Promise<void> => {
-    if (pending || thread === undefined || task !== undefined) return
+    if (archivedLocate || pending || thread === undefined || task !== undefined) return
     setPending(true)
     setMutating('promote')
     setError(undefined)
@@ -781,7 +844,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
   }
 
   const mutateTask = async (action: 'accept' | 'close' | 'reopen'): Promise<void> => {
-    if (pending || task === undefined || thread === undefined) return
+    if (archivedLocate || pending || task === undefined || thread === undefined) return
     setPending(true)
     if (action === 'accept') setMutating('accept')
     setError(undefined)
@@ -833,7 +896,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
     // Read the draft at send time: this page no longer subscribes to it, so a
     // captured render value would be stale after the composer's own edits.
     const { draft, recipients } = drafts.getSnapshot(draftKey)
-    if (pending || thread === undefined || draft.trim() === '') return
+    if (archivedLocate || pending || thread === undefined || draft.trim() === '') return
     // The quoted target travels inside the body, so the Host's own mention
     // scan resolves the answer to the Agent that wrote the quoted Message.
     const replyPrefix = replyTarget === undefined ? '' : t('replyQuotePrefix', { handle: replyTarget.handle, summary: replyTarget.summary })
@@ -919,9 +982,9 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
       full: detail === '' ? t('statusError') : detail,
     }]
   })
-  // The Team list this Thread was entered from owns the Back target: a Tasks
-  // or Message Center origin returns to that list, a Channel origin returns to
-  // its timeline, and a Thread restored without either returns further.
+  // The Team list this Thread was entered from owns the Back target: Tasks or
+  // Message Center returns to that list, a Channel origin returns to its
+  // timeline, and a Thread restored without either returns further.
   const backLabel = threadOrigin === 'tasks' ? t('backToTasks')
     : threadOrigin === 'messages' ? t('backToMessages')
     : channelRef === undefined ? t('backToWorkspace')
@@ -941,12 +1004,12 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
           </div>
           {taskTitle !== undefined && taskTitle !== '' && <p className={threadCss.taskTitle} title={taskTitle}>{taskTitle}</p>}
         </div>
-        {task === undefined && thread !== undefined && <div className={css.headerActions}>
+        {!archivedLocate && task === undefined && thread !== undefined && <div className={css.headerActions}>
           <Button size="sm" variant="primary" disabled={pending} onClick={() => { void convertToTask() }}>{mutating === 'promote' ? t('promotingTask') : t('promoteToTask')}</Button>
         </div>}
         {/* Open tasks act here; an accepted Thread keeps its header reopen. Reopen for a
             closed Thread lives only in the composer-slot closed notice. */}
-        {task !== undefined && thread !== undefined && task.resolution !== 'closed' && <div className={css.headerActions}>
+        {!archivedLocate && task !== undefined && thread !== undefined && task.resolution !== 'closed' && <div className={css.headerActions}>
           {(() => {
             const activeClaims = projection?.claims.filter(claim => claim.taskRef === task.taskRef && claim.state === 'active') ?? []
             const earlyAccept = task.resolution === 'open' && task.status === 'in_progress' && activeClaims.length > 0
@@ -1060,7 +1123,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
             block of the very Thread it explains, so it reads top-down with the
             conversation and its async growth stays inside the scroller that
             keeps a bottom-pinned reader pinned. */}
-        {projection !== undefined && thread !== undefined && <TeamThreadDigest
+        {!archivedLocate && projection !== undefined && thread !== undefined && <TeamThreadDigest
           workspaceId={workspaceId}
           threadRef={threadRef}
           {...(projection.task === undefined ? {} : { taskRef: projection.task.taskRef })}
@@ -1087,7 +1150,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
       </div>
     </section>
 
-    {projection !== undefined && thread !== undefined ? (
+    {projection !== undefined && thread !== undefined && !archivedLocate ? (
       task?.resolution === 'closed'
         ? <div className={threadCss.closedBar} data-team-closed>
             {error !== undefined && <p className={css.error} role="alert">{error}</p>}

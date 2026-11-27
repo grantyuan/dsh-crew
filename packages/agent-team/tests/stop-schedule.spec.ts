@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   StopScheduleMonitor,
-  stopScheduleBoundaryNoticeText,
   stopScheduleResumeNoticeText,
   stopScheduleWrapUpNoticeText,
   crossedStopBoundaries,
   upcomingStopBoundaries,
   STOP_SCHEDULE_NOTICE_AHEAD_MS,
   type StopScheduleBoundary,
+  dueStopBoundaries,
 } from '../src/stop-schedule.ts'
 import type { AgentTeamAgentMember, AgentTeamMemberId, AgentTeamMemberStopSchedule, AgentTeamScheduleRecurrence } from '../src/types.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -139,6 +139,26 @@ describe('crossedStopBoundaries (the already-crossed picture)', () => {
   })
 })
 
+describe('dueStopBoundaries (restart-safe stop and force enforcement)', () => {
+  it('covers the whole wrap-up lead, including the exact T-30 edge', () => {
+    const schedule = scheduleOf(true, window('22:00', '06:00'))
+    const start = Date.parse('2026-11-03T22:00:00+08:00')
+    expect(dueStopBoundaries(schedule, start - STOP_SCHEDULE_NOTICE_AHEAD_MS - 1)).toHaveLength(0)
+    expect(dueStopBoundaries(schedule, start - STOP_SCHEDULE_NOTICE_AHEAD_MS)).toHaveLength(1)
+    expect(dueStopBoundaries(schedule, start - 1)).toHaveLength(1)
+    expect(dueStopBoundaries(schedule, start)[0]?.atMs).toBe(start)
+    expect(dueStopBoundaries(schedule, Date.parse('2026-11-04T06:00:00+08:00'))).toHaveLength(0)
+  })
+
+  it('keeps overnight, workday, inclusive-start, and exclusive-end arithmetic', () => {
+    const schedule = scheduleOf(true, window('22:00', '06:00', { kind: 'workdays' }))
+    expect(dueStopBoundaries(schedule, Date.parse('2026-11-07T03:00:00+08:00'))[0]?.atMs)
+      .toBe(Date.parse('2026-11-06T22:00:00+08:00'))
+    expect(dueStopBoundaries(schedule, Date.parse('2026-11-07T06:00:00+08:00'))).toHaveLength(0)
+    expect(dueStopBoundaries(schedule, Date.parse('2026-11-07T21:30:00+08:00'))).toHaveLength(0)
+  })
+})
+
 function teamAbsoluteMinuteOf(atMs: number): number {
   return Math.floor((atMs + 8 * 60 * 60_000) / 60_000)
 }
@@ -151,22 +171,49 @@ function teamAbsoluteMinuteOf(atMs: number): number {
 function monitorHarness(members: () => readonly AgentTeamAgentMember[]) {
   const notices: Array<{ readonly memberId: AgentTeamMemberId; readonly body: string }> = []
   const logs: string[] = []
+  const stops: Array<{ readonly memberId: AgentTeamMemberId; readonly startMs: number }> = []
+  const forces: Array<{ readonly memberId: AgentTeamMemberId; readonly startMs: number }> = []
+  const escalations: Array<{ readonly memberId: AgentTeamMemberId; readonly startMs: number }> = []
+  const resumes: Array<{ readonly memberId: AgentTeamMemberId; readonly endMs: number }> = []
   const flags = {
     running: true,
-    midTurn: true,
     notifyError: undefined as Error | undefined,
+    forceError: undefined as Error | undefined,
+    forceCommitted: false,
+    onStartStop: undefined as ((subject: AgentTeamAgentMember, boundary: StopScheduleBoundary) => void) | undefined,
+    onForceStop: undefined as ((subject: AgentTeamAgentMember, boundary: StopScheduleBoundary) => void) | undefined,
+    onResume: undefined as ((subject: AgentTeamAgentMember, boundary: StopScheduleBoundary) => void) | undefined,
   }
   const monitor = new StopScheduleMonitor({
     members,
     isRunning: () => flags.running,
-    isMidTurn: () => flags.midTurn,
+    startStop: async (subject, boundary) => {
+      const current = members().find(item => item.memberId === subject.memberId)
+      if (current?.stopState === undefined) {
+        stops.push({ memberId: subject.memberId, startMs: boundary.atMs })
+        flags.onStartStop?.(subject, boundary)
+      }
+    },
+    forceStop: async (subject, boundary) => {
+      if (subject.stopState?.phase === 'stopped' && !flags.forceCommitted) return false
+      forces.push({ memberId: subject.memberId, startMs: boundary.atMs })
+      if (flags.forceError !== undefined) throw flags.forceError
+      flags.forceCommitted = true
+      flags.onForceStop?.(subject, boundary)
+      return true
+    },
+    escalate: async (subject, boundary) => { escalations.push({ memberId: subject.memberId, startMs: boundary.atMs }) },
+    resume: async (subject, boundary) => {
+      resumes.push({ memberId: subject.memberId, endMs: boundary.atMs })
+      flags.onResume?.(subject, boundary)
+    },
     notify: async (memberId, body) => {
       if (flags.notifyError !== undefined) throw flags.notifyError
       notices.push({ memberId: memberId.memberId, body })
     },
     log: message => { logs.push(message) },
   })
-  return { monitor, notices, logs, flags }
+  return { monitor, notices, logs, flags, stops, forces, escalations, resumes }
 }
 
 describe('StopScheduleMonitor passes', () => {
@@ -174,7 +221,6 @@ describe('StopScheduleMonitor passes', () => {
   // resume can still sit inside the latch window while the next start earns
   // its heads-up); every assertion names its kind through the body marker.
   const wrapUps = (notices: readonly { readonly body: string }[]): readonly string[] => notices.map(notice => notice.body).filter(body => body.includes('Stop-run notice'))
-  const boundaryStops = (notices: readonly { readonly body: string }[]): readonly string[] => notices.map(notice => notice.body).filter(body => body.includes('stop running now'))
   const resumes = (notices: readonly { readonly body: string }[]): readonly string[] => notices.map(notice => notice.body).filter(body => body.includes('Stop window ended'))
 
   it('delivers the wrap-up heads-up to a running Member once per boundary', async () => {
@@ -209,24 +255,25 @@ describe('StopScheduleMonitor passes', () => {
     expect(wrapUps(hooks.notices)).toHaveLength(1)
   })
 
-  it('tells a still-working Member to stop once the window has started, and nobody once it has stopped', async () => {
+  it('forces a still-stopping Member at the inclusive window start instead of reminding it', async () => {
+    const start = AT_18_00_TEAM - 60 * 60_000 // 17:00 Team
     const members = (): readonly AgentTeamAgentMember[] => [member({
       memberId: 'member:busy',
-      stopSchedule: scheduleOf(true, window('17:00', '18:00')),
+      stopSchedule: scheduleOf(true, window('17:00', '19:00')),
+      stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'schedule', requestedAt: new Date(start).toISOString() },
     })]
     const hooks = monitorHarness(members)
-    const inside = AT_18_00_TEAM - 30 * 60_000 // 17:30 Team
-    await hooks.monitor.runPass(inside)
-    const stops0 = boundaryStops(hooks.notices)
-    expect(stops0).toHaveLength(1)
-    expect(stops0[0]).toContain('17:00')
-    await hooks.monitor.runPass(inside + 30_000)
-    expect(boundaryStops(hooks.notices)).toHaveLength(1) // latched per boundary
-    // An idle Member inside the window earns no boundary notice.
-    const idle = monitorHarness(members)
-    idle.flags.midTurn = false
-    await idle.monitor.runPass(inside)
-    expect(boundaryStops(idle.notices)).toHaveLength(0)
+    // A Member whose Session is live only now still gets the wrap-up notice,
+    // worded for the little time it has left.
+    await hooks.monitor.runPass(start - 1)
+    expect(hooks.forces).toHaveLength(0)
+    expect(wrapUps(hooks.notices)).toEqual([expect.stringContaining('in 1 minute you must stop running')])
+    // The window start is the deadline itself: the force lands on the first
+    // pass at or after it, and no further notice asks the Member to stop.
+    await hooks.monitor.runPass(start)
+    expect(hooks.forces).toHaveLength(1)
+    expect(hooks.escalations).toHaveLength(1)
+    expect(hooks.notices).toHaveLength(1)
   })
 
   it('delivers the resume notice after the window ends, running or not', async () => {
@@ -236,7 +283,6 @@ describe('StopScheduleMonitor passes', () => {
     })]
     const hooks = monitorHarness(members)
     hooks.flags.running = false
-    hooks.flags.midTurn = false
     await hooks.monitor.runPass(AT_18_00_TEAM)
     const resumes0 = resumes(hooks.notices)
     expect(resumes0).toHaveLength(1)
@@ -260,6 +306,203 @@ describe('StopScheduleMonitor passes', () => {
     expect(resumes(hooks.notices)).toHaveLength(1)
   })
 
+  it('starts durable graceful stop at T-30 even without a live session, then delivers the wrap-up', async () => {
+    const members = (): readonly AgentTeamAgentMember[] => [member({
+      memberId: 'member:lead', stopSchedule: scheduleOf(true, window('22:00', '06:00')),
+    })]
+    const hooks = monitorHarness(members)
+    hooks.flags.running = false
+    await hooks.monitor.runPass(Date.parse('2026-11-03T21:30:00+08:00'))
+    expect(hooks.stops).toHaveLength(1)
+    expect(wrapUps(hooks.notices)).toHaveLength(0)
+    hooks.flags.running = true
+    await hooks.monitor.runPass(Date.parse('2026-11-03T21:31:00+08:00'))
+    expect(wrapUps(hooks.notices)).toHaveLength(1)
+    // The notice names the lead the Member actually has left, not the nominal thirty minutes.
+    expect(wrapUps(hooks.notices)[0]).toContain('in 29 minutes you must stop running')
+  })
+
+  it('forces at the inclusive window start only, escalates unfinished work, and retries a failed force', async () => {
+    const start = AT_18_00_TEAM - 60 * 60_000 // 17:00 Team
+    const members = (): readonly AgentTeamAgentMember[] => [member({
+      memberId: 'member:force', stopSchedule: scheduleOf(true, window('17:00', '19:00')),
+      stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'schedule', requestedAt: new Date(start).toISOString() },
+    })]
+    const hooks = monitorHarness(members)
+    await hooks.monitor.runPass(start - 1)
+    expect(hooks.forces).toHaveLength(0)
+    hooks.flags.forceError = new Error('cancel failed')
+    await hooks.monitor.runPass(start)
+    expect(hooks.forces).toHaveLength(1)
+    expect(hooks.escalations).toHaveLength(0)
+    expect(hooks.logs.some(line => line.includes('cancel failed'))).toBe(true)
+    hooks.flags.forceError = undefined
+    await hooks.monitor.runPass(start + 30_000)
+    expect(hooks.escalations).toHaveLength(1)
+  })
+
+  it('does not escalate a Member that finished gracefully before the window started', async () => {
+    const start = AT_18_00_TEAM - 60 * 60_000 // 17:00 Team
+    const members = (): readonly AgentTeamAgentMember[] => [member({
+      memberId: 'member:graceful', stopSchedule: scheduleOf(true, window('17:00', '19:00')),
+      stopState: { mode: 'graceful', phase: 'stopped', requestedBy: 'schedule', requestedAt: new Date(start - 30 * 60_000).toISOString() },
+    })]
+    const hooks = monitorHarness(members)
+    await hooks.monitor.runPass(start)
+    expect(hooks.forces).toHaveLength(0)
+    expect(hooks.escalations).toHaveLength(0)
+  })
+
+  it('converges from durable requestedAt on a fresh monitor and never auto-continues Human vacation', async () => {
+    let current = member({
+      memberId: 'member:restart', stopSchedule: scheduleOf(true, window('17:00', '19:00')),
+      stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'schedule', requestedAt: new Date(AT_18_00_TEAM - 60 * 60_000).toISOString() },
+    })
+    const hooks = monitorHarness(() => [current])
+    hooks.flags.onStartStop = subject => {
+      current = { ...subject, stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'schedule', requestedAt: new Date(subject.stopState?.requestedAt ?? AT_18_00_TEAM - 90 * 60_000).toISOString() } }
+    }
+    hooks.flags.onForceStop = subject => { current = { ...subject, stopState: { ...subject.stopState!, phase: 'stopped' } } }
+    hooks.flags.onResume = subject => { current = { ...subject, stopState: undefined } }
+    await hooks.monitor.runPass(AT_18_00_TEAM - 30 * 60_000)
+    expect(hooks.escalations).toHaveLength(1)
+    current = { ...current, stopState: { ...current.stopState!, phase: 'stopping' } }
+    const restarted = monitorHarness(() => [current])
+    restarted.flags.onResume = hooks.flags.onResume
+    await restarted.monitor.runPass(AT_18_00_TEAM)
+    expect(restarted.forces.map(force => new Date(force.startMs).toISOString())).toEqual([new Date(AT_18_00_TEAM - 60 * 60_000).toISOString()])
+    expect(restarted.escalations).toHaveLength(1)
+    await restarted.monitor.runPass(Date.parse('2026-11-03T19:00:00+08:00'))
+    expect(restarted.resumes).toHaveLength(1)
+    expect(resumes(restarted.notices)).toHaveLength(1)
+
+    current = { ...current, stopState: { mode: 'immediate', phase: 'stopped', requestedBy: 'human', requestedAt: new Date(AT_18_00_TEAM - 60 * 60_000).toISOString() } }
+    const human = monitorHarness(() => [current])
+    await human.monitor.runPass(Date.parse('2026-11-03T19:00:00+08:00'))
+    expect(human.resumes).toHaveLength(1) // Host converges and leaves Human vacation intact
+    expect(resumes(human.notices)).toHaveLength(0)
+  })
+
+  it('does not resume while an overlapping stop window still covers the instant', async () => {
+    const members = (): readonly AgentTeamAgentMember[] => [member({
+      memberId: 'member:overlap', stopSchedule: scheduleOf(true, window('09:00', '17:30'), window('17:00', '19:00')),
+      stopState: { mode: 'graceful', phase: 'stopped', requestedBy: 'schedule', requestedAt: new Date(AT_18_00_TEAM - 9 * 60 * 60_000).toISOString() },
+    })]
+    const hooks = monitorHarness(members)
+    await hooks.monitor.runPass(AT_18_00_TEAM)
+    expect(hooks.resumes).toHaveLength(0)
+    await hooks.monitor.runPass(Date.parse('2026-11-03T19:00:00+08:00'))
+    expect(hooks.resumes).toHaveLength(1)
+  })
+
+  it('converges schedule-owned stopState after arbitrary downtime once all overlapping coverage has ended', async () => {
+    let current = member({
+      memberId: 'member:long-downtime', stopSchedule: scheduleOf(true, window('09:00', '17:30'), window('17:00', '19:00')),
+      stopState: { mode: 'graceful', phase: 'stopped', requestedBy: 'schedule', requestedAt: new Date(Date.parse('2026-11-03T08:30:00+08:00')).toISOString() },
+    })
+    const hooks = monitorHarness(() => [current])
+    hooks.flags.onResume = subject => { current = { ...subject, stopState: undefined } }
+    await hooks.monitor.runPass(Date.parse('2026-11-10T17:45:00+08:00'))
+    expect(hooks.resumes).toHaveLength(0)
+    expect(current.stopState?.requestedBy).toBe('schedule')
+
+    await hooks.monitor.runPass(Date.parse('2026-11-11T21:00:00+08:00'))
+    expect(hooks.resumes).toEqual([{ memberId: current.memberId, endMs: Date.parse('2026-11-11T19:00:00+08:00') }])
+    expect(current.stopState).toBeUndefined()
+    expect(resumes(hooks.notices)).toHaveLength(1)
+    await hooks.monitor.runPass(Date.parse('2026-11-11T21:30:00+08:00'))
+    expect(hooks.resumes).toHaveLength(1)
+    expect(resumes(hooks.notices)).toHaveLength(1)
+  })
+
+  it('forces and escalates a stopping episode whose whole window elapsed during downtime before resuming', async () => {
+    let current = member({
+      memberId: 'member:missed-force', stopSchedule: scheduleOf(true, window('17:00', '19:00')),
+      stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'schedule', requestedAt: '2026-11-03T08:30:00.000Z' },
+    })
+    const hooks = monitorHarness(() => [current])
+    hooks.flags.onForceStop = subject => { current = { ...subject, stopState: { ...subject.stopState!, phase: 'stopped' } } }
+    hooks.flags.onResume = subject => {
+      expect(hooks.forces).toHaveLength(1)
+      expect(hooks.escalations).toHaveLength(1)
+      current = { ...subject, stopState: undefined }
+    }
+    await hooks.monitor.runPass(Date.parse('2026-11-03T20:00:00+08:00'))
+    expect(hooks.forces).toEqual([{ memberId: current.memberId, startMs: Date.parse('2026-11-03T17:00:00+08:00') }])
+    expect(hooks.escalations).toEqual([{ memberId: current.memberId, startMs: Date.parse('2026-11-03T17:00:00+08:00') }])
+    expect(hooks.resumes).toEqual([{ memberId: current.memberId, endMs: Date.parse('2026-11-03T19:00:00+08:00') }])
+    expect(current.stopState).toBeUndefined()
+  })
+
+  it('forces a Human-owned stopping episode missed during downtime without transferring its ownership', async () => {
+    let current = member({
+      memberId: 'member:missed-human-force', stopSchedule: scheduleOf(true, window('17:00', '19:00')),
+      stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'human', requestedAt: '2026-11-03T08:30:00.000Z' },
+    })
+    const hooks = monitorHarness(() => [current])
+    hooks.flags.onForceStop = subject => { current = { ...subject, stopState: { ...subject.stopState!, phase: 'stopped' } } }
+    await hooks.monitor.runPass(Date.parse('2026-11-03T20:00:00+08:00'))
+    expect(hooks.forces).toHaveLength(1)
+    expect(hooks.escalations).toHaveLength(1)
+    expect(current.stopState).toMatchObject({ phase: 'stopped', requestedBy: 'human' })
+  })
+
+  it('does not resume while the missed force-stop still fails after downtime', async () => {
+    const current = member({
+      memberId: 'member:missed-force-retry', stopSchedule: scheduleOf(true, window('17:00', '19:00')),
+      stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'schedule', requestedAt: '2026-11-03T08:30:00.000Z' },
+    })
+    const hooks = monitorHarness(() => [current])
+    hooks.flags.forceError = new Error('cancel failed')
+    await hooks.monitor.runPass(Date.parse('2026-11-03T20:00:00+08:00'))
+    expect(hooks.forces).toHaveLength(1)
+    expect(hooks.escalations).toHaveLength(0)
+    expect(hooks.resumes).toHaveLength(0)
+    expect(current.stopState?.phase).toBe('stopping')
+  })
+
+  it('does not let a previous-day resume undo a later T-30 schedule stop', async () => {
+    let current = member({
+      memberId: 'member:next-lead', stopSchedule: scheduleOf(true, window('22:00', '06:00'), window('06:30', '07:00')),
+      stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'schedule', requestedAt: new Date(Date.parse('2026-11-03T21:30:00+08:00')).toISOString() },
+    })
+    const hooks = monitorHarness(() => [current])
+    hooks.flags.onForceStop = subject => { current = { ...subject, stopState: { ...subject.stopState!, phase: 'stopped' } } }
+    hooks.flags.onResume = subject => { current = { ...subject, stopState: undefined } }
+    await hooks.monitor.runPass(Date.parse('2026-11-04T06:00:00+08:00'))
+    expect(hooks.resumes).toHaveLength(0)
+    expect(current.stopState?.requestedAt).toBe('2026-11-03T13:30:00.000Z')
+
+    // The second window opens half an hour later: the still-stopping Member is
+    // forced at its start, not at its end.
+    await hooks.monitor.runPass(Date.parse('2026-11-04T06:30:00+08:00'))
+    expect(hooks.forces.map(force => new Date(force.startMs).toISOString())).toEqual(['2026-11-03T22:30:00.000Z'])
+    expect(hooks.escalations).toHaveLength(1)
+
+    await hooks.monitor.runPass(Date.parse('2026-11-04T07:00:00+08:00'))
+    expect(hooks.resumes).toEqual([{ memberId: current.memberId, endMs: Date.parse('2026-11-03T23:00:00.000Z') }])
+    expect(current.stopState).toBeUndefined()
+  })
+
+  it('keeps ordinary stale resumes silent and never clears Human-owned state after long downtime', async () => {
+    const ordinary = member({ memberId: 'member:ordinary-stale', stopSchedule: scheduleOf(true, window('09:00', '18:00')) })
+    const ordinaryHooks = monitorHarness(() => [ordinary])
+    await ordinaryHooks.monitor.runPass(Date.parse('2026-11-11T12:00:00+08:00'))
+    expect(ordinaryHooks.resumes).toHaveLength(0)
+    expect(resumes(ordinaryHooks.notices)).toHaveLength(0)
+
+    let human = member({
+      memberId: 'member:human-stale', stopSchedule: scheduleOf(true, window('09:00', '18:00')),
+      stopState: { mode: 'immediate', phase: 'stopped', requestedBy: 'human', requestedAt: new Date(Date.parse('2026-11-03T08:30:00+08:00')).toISOString() },
+    })
+    const humanHooks = monitorHarness(() => [human])
+    humanHooks.flags.onResume = subject => { human = { ...subject, stopState: undefined } }
+    await humanHooks.monitor.runPass(Date.parse('2026-11-11T12:00:00+08:00'))
+    expect(humanHooks.resumes).toHaveLength(0)
+    expect(human.stopState?.requestedBy).toBe('human')
+    expect(resumes(humanHooks.notices)).toHaveLength(0)
+  })
+
   it('skips suspended, archived, external, and schedule-less Members', async () => {
     const current = [
       member({ memberId: 'member:susp', state: 'suspended', stopSchedule: scheduleOf(true, window('09:00', '18:00')) }),
@@ -274,22 +517,27 @@ describe('StopScheduleMonitor passes', () => {
 })
 
 describe('stop schedule notice texts', () => {
-  it('carries the wrap-up contract: stop time, handover, Manager report, stated interval', () => {
-    const text = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-03T22:00:00+08:00', window: window('22:00', '06:00') })
+  it('carries the wrap-up contract: stop time, the hard deadline, handover, Manager report, stated interval', () => {
+    const text = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-03T22:00:00+08:00', window: window('22:00', '06:00'), leadMinutes: 30 })
     expect(text).toContain('@worker')
     expect(text).toContain('in 30 minutes you must stop running')
+    expect(text).toContain('the Host stops it for you')
     expect(text).toContain('handover document')
     expect(text).toContain('Manager')
     expect(text).toContain('from 22:00 to 06:00')
     expect(text).toContain('(22:00–06:00 Team time) starts at')
-    const workday = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-03T22:00:00+08:00', window: window('22:00', '06:00', { kind: 'workdays' }) })
+    const workday = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-03T22:00:00+08:00', window: window('22:00', '06:00', { kind: 'workdays' }), leadMinutes: 30 })
     expect(workday).toContain('(22:00–06:00 Team time, on workdays)')
   })
 
-  it('names the boundary and the resume instruction', () => {
-    const boundary = stopScheduleBoundaryNoticeText({ memberHandle: 'worker', window: window('22:00', '06:00') })
-    expect(boundary).toContain('stop running now')
-    expect(boundary).toContain('do not start new work')
+  it('states the lead the Member actually has, never less than one minute', () => {
+    const late = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-03T22:00:00+08:00', window: window('22:00', '06:00'), leadMinutes: 7 })
+    expect(late).toContain('in 7 minutes you must stop running')
+    const last = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-03T22:00:00+08:00', window: window('22:00', '06:00'), leadMinutes: 1 })
+    expect(last).toContain('in 1 minute you must stop running')
+  })
+
+  it('names the resume instruction', () => {
     const resume = stopScheduleResumeNoticeText({ memberHandle: 'worker', window: window('22:00', '06:00') })
     expect(resume).toContain('you may start again')
     expect(resume).toContain('ask the Manager')

@@ -200,7 +200,7 @@ describe('Agent Team shipping contract', () => {
     expect([...dshPeerRanges(bundleManifest)]).toEqual(['>=0.2.2-rc.2 <0.2.3'])
     expect(preset).toContain('compaction: true')
     expect(preset).toContain('toolResultPruner: true')
-    expect(preset).toContain('team_inbox, team_thread, team_message, team_set_status, team_claim, team_queue, team_view, team_rate, team_supervise, team_watch, team_job, and no_more_remind')
+    expect(preset).toContain('team_inbox, team_thread, team_message, team_set_status, team_claim, team_queue, team_view, team_rate, team_supervise, team_watch, team_job, team_topic, and no_more_remind')
     expect(preset).toContain('An idle check-in asks the leader to sweep unfinished work')
     expect(preset).toContain('call `no_more_remind` to end the check-ins')
     expect(preset).toContain('If you are the Team Leader: team_watch watches another Member')
@@ -247,7 +247,7 @@ describe('Agent Team shipping contract', () => {
     expect(preset).toContain('the bundled `member-memory-manager` skill')
     const toolSource = await readFile(resolve(root, 'packages/tool-agent-team/src/index.ts'), 'utf8')
     expect([...toolSource.matchAll(/name: '(team_[a-z]+)'/g)].map(match => match[1])).toEqual([
-      'team_inbox', 'team_thread', 'team_message', 'team_claim', 'team_view', 'team_supervise', 'team_watch', 'team_rate', 'team_job', 'team_queue',
+      'team_inbox', 'team_thread', 'team_message', 'team_claim', 'team_view', 'team_supervise', 'team_watch', 'team_rate', 'team_job', 'team_queue', 'team_topic',
     ])
     // Validation errors teach the same two token surfaces as the descriptions,
     // never a single-source story.
@@ -277,7 +277,7 @@ describe('Agent Team shipping contract', () => {
     // peer: profiles set autoInstallPeers: false, so a peer nothing else
     // provides resolves for nobody — the external-layout e2e crashed exactly
     // there before this was fixed (0.1.14 gate, 2026-09-22).
-    expect(manifest.dependencies).toEqual({ '@wowyuarm/dsh-context-continuity': '^0.1.6', yaml: '^2.9.1', zod: '4.6.6' })
+    expect(manifest.dependencies).toEqual({ '@wowyuarm/dsh-context-continuity': '^0.1.6', pg: '^8.23.1', yaml: '^2.9.1', zod: '4.6.6' })
     expect(bundleManifest.dsh.client).toEqual({
       platform: 'web',
       // The Client half classifies a stream end with the Gateway's carrier-error

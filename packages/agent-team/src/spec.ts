@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { AgentTeamMemberCapabilities, AgentTeamMemberModelSchedule, AgentTeamMemberStopSchedule, AgentTeamMemberStopWindow, AgentTeamModelScheduleWindow, AgentTeamModelSelection, AgentTeamScheduleRecurrence } from './types.ts'
 import { isValidCalendarDateText, isValidYearlyDay } from './schedule-recurrence.ts'
+import { agentTeamTopicBodySchema, agentTeamTopicDescriptionSchema, agentTeamTopicNameSchema } from './topics.ts'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
@@ -218,6 +219,12 @@ const memberSchema = z.object({
   // cleared by team/member-free-decided. Ledgers written before the request
   // existed omit the field.
   freeRequest: z.object({ requestedAt: z.string().datetime() }).strict().optional(),
+  stopState: z.object({
+    mode: z.enum(['graceful', 'immediate']),
+    phase: z.enum(['stopping', 'stopped']),
+    requestedBy: z.enum(['human', 'schedule']),
+    requestedAt: z.string().datetime(),
+  }).strict().optional(),
   privateMemoryPath: z.string().min(1),
   state: z.union([z.literal('enabled'), z.literal('suspended'), z.literal('inactive'), z.literal('archived')]),
 }).strict()
@@ -497,6 +504,12 @@ const storedAgentTeamOperationSchema = z.discriminatedUnion('kind', [
     previousOperationId: operationIdSchema.nullable(),
     kind: z.literal('team/member-suspended'),
     data: z.object({ member: memberSchema }).strict(),
+  }).strict(),
+  z.object({
+    ...operationBase,
+    previousOperationId: operationIdSchema.nullable(),
+    kind: z.literal('team/member-stop-changed'),
+    data: z.object({ member: memberSchema, ...releaseSnapshotFields }).strict(),
   }).strict(),
   z.object({
     ...operationBase,
@@ -884,6 +897,43 @@ const storedAgentTeamOperationSchema = z.discriminatedUnion('kind', [
       memberId: memberIdSchema,
       reason: z.string().min(1).optional(),
     }).strict().transform(omitUndefined),
+  }).strict(),
+  z.object({
+    ...operationBase,
+    previousOperationId: operationIdSchema.nullable(),
+    kind: z.literal('team/topic-subscribed'),
+    data: z.object({
+      memberId: memberIdSchema,
+      topic: agentTeamTopicNameSchema,
+      description: agentTeamTopicDescriptionSchema,
+    }).strict(),
+  }).strict(),
+  z.object({
+    ...operationBase,
+    previousOperationId: operationIdSchema.nullable(),
+    kind: z.literal('team/topic-unsubscribed'),
+    data: z.object({ memberId: memberIdSchema, topic: agentTeamTopicNameSchema }).strict(),
+  }).strict(),
+  z.object({
+    ...operationBase,
+    previousOperationId: operationIdSchema.nullable(),
+    kind: z.literal('team/topic-published'),
+    data: z.object({
+      sourceWorkspaceId: workspaceIdSchema,
+      publisherMemberId: memberIdSchema,
+      topic: agentTeamTopicNameSchema,
+      body: agentTeamTopicBodySchema,
+      recipientMemberIds: z.array(memberIdSchema),
+    }).strict(),
+  }).strict(),
+  z.object({
+    ...operationBase,
+    previousOperationId: operationIdSchema.nullable(),
+    kind: z.literal('team/topic-events-acknowledged'),
+    data: z.object({
+      memberId: memberIdSchema,
+      throughSequence: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    }).strict(),
   }).strict(),
 ])
 

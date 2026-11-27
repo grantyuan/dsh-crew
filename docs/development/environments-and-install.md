@@ -30,6 +30,8 @@ This applies to any fresh environment: a new clone **or a `git worktree`**. A wo
 
 | Variable | Required for | Notes |
 | --- | --- | --- |
+| `AGENT_TEAM_DISCUSSION_READ_MODEL` | Dormant smart-tsdb configuration | Unset, empty, `ledger`, or `sqlite` keeps ledger routing; `smart-tsdb` is accepted but activation is paused; other values are rejected |
+| `AGENT_TEAM_SMART_TSDB_URL` | Dormant smart-tsdb configuration | Ignored while support is paused; no connection or credential validation occurs |
 | `CHROME_PATH` | `test:browser` (optional) | Defaults to `/usr/bin/google-chrome`; set only when the sandbox Chrome lives elsewhere |
 | `DSH_CONTEXT_CONTINUITY_DIR` | isolated-checkout runs only | Points the engine resolution at another `dsh-context-continuity` checkout; unset for everyday work — the sibling checkout is preferred, then the installed package |
 | `DSH_HARNESS_DIR` | certification escapes only | Points at a tag-suffixed sibling checkout; unset for everyday work — the default name is the contract |
@@ -42,6 +44,17 @@ This applies to any fresh environment: a new clone **or a `git worktree`**. A wo
 **The checkout pointer is centralized and fails fast. ** `scripts/harness-dir.mjs` is the single source of truth every consumer (Vitest, `sync-paths`, `build-client`, `generate-typert`, the browser/preview runners) resolves through: `DSH_HARNESS_DIR` wins when set, then the `.generated-harness` marker that `sync-paths` writes (so tests follow the same checkout the facades were generated against — a forgotten env var after a cert-run generation cannot split them), then the default sibling name.
 
 A resolved checkout that does not exist aborts immediately with the sibling Harness checkouts that do exist and pointers to the fix, instead of surfacing as the far-away symptoms above.
+
+### Optional smart-tsdb discussion reads
+
+**Runtime support is paused.** The SQLite operation ledger remains the only active discussion read path. Even if both dormant variables are set, the Host does not create a read model, validate the URL, open a PostgreSQL pool, or contact smart-tsdb:
+
+```sh
+export AGENT_TEAM_DISCUSSION_READ_MODEL=smart-tsdb
+export AGENT_TEAM_SMART_TSDB_URL='postgresql://user:password@host:5432/team'
+```
+
+Unset, empty, `ledger`, and `sqlite` also select ledger routing. An unsupported mode is still a configuration error. Removing the variables or restarting is unnecessary while support remains paused. Do not delete the SQLite ledger or existing smart-tsdb tables; the dormant projection is derived data. Dormant schema, fencing, coalescing, and pool behavior are described in [storage and delivery](storage-and-delivery.md#optional-smart-tsdb-discussion-read-model).
 
 **The engine pointer resolves a checkout or the installed package. ** `scripts/continuity-dir.mjs` is the single source of truth for `@wowyuarm/dsh-context-continuity`: `DSH_CONTEXT_CONTINUITY_DIR` wins when set, then the sibling `dsh-context-continuity` checkout (development against an engine working tree — `link-harness-packages.mjs` links it into `node_modules` and `generate-typert.mjs` provisions it into its analysis package), then the package the root `dependencies` entry installed under `node_modules/@wowyuarm/dsh-context-continuity` (a clean checkout or CI — nothing to link there).
 

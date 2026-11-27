@@ -5,6 +5,8 @@ import type {
   AgentTeamArchiveChannelResult,
   AgentTeamArchiveMemberRequest,
   AgentTeamArchiveMemberResult,
+  AgentTeamChangeMemberStopStateRequest,
+  AgentTeamChangeMemberStopStateResult,
   AgentTeamChannelRef,
   AgentTeamClientMemberStatus,
   AgentTeamClearMemberContextRequest,
@@ -71,6 +73,12 @@ import type {
   AgentTeamThreadObservationsRequest,
   AgentTeamThreadReadRequest,
   AgentTeamThreadReadResult,
+  AgentTeamTopicBroadcastsRequest,
+  AgentTeamTopicBroadcastsResult,
+  AgentTeamTopicListRequest,
+  AgentTeamTopicListResult,
+  AgentTeamTopicRevokeSubscriptionRequest,
+  AgentTeamTopicUnsubscribeResult,
   AgentTeamPromoteThreadRequest,
   AgentTeamPromoteThreadResult,
   AgentTeamTaskRequest,
@@ -171,6 +179,7 @@ export type TeamSidebarProps = PropsRuntime<'sidebar.workspaces'>
     updateMember: (request: AgentTeamUpdateMemberRequest) => Promise<RemoteResult<AgentTeamMemberResult>>
     /** Fresh Host read behind the Prompt dialog: the stored profile plus the echo inputs its durable edit re-commits. */
     loadPromptView: (request: AgentTeamMemberPromptViewRequest) => Promise<RemoteResult<AgentTeamMemberPromptView>>
+    changeMemberStopState: (request: AgentTeamChangeMemberStopStateRequest) => Promise<RemoteResult<AgentTeamChangeMemberStopStateResult>>
     recoverMember: (request: AgentTeamRecoverMemberRequest) => Promise<RemoteResult<AgentTeamRecoverMemberResult>>
     /**
      * Host clear-context remote: the visible "reset" row action renews the
@@ -256,6 +265,11 @@ export type TeamPagePayload = PropsRuntime<'rightbar'> & PropsLocale<'team'> & T
   loadTasks: (request: AgentTeamTasksRequest) => Promise<RemoteResult<AgentTeamTasks>>
   /** Human-only Message Center read: discussions or addressed Messages; the page merges one call per visible Workspace. */
   loadMessageCenter: (request: AgentTeamMessageCenterRequest) => Promise<RemoteResult<AgentTeamMessageCenter>>
+  /** Global public Topic directory and broadcast archive; neither is Workspace-scoped. */
+  topics: (request: AgentTeamTopicListRequest) => Promise<RemoteResult<AgentTeamTopicListResult>>
+  topicBroadcasts: (request: AgentTeamTopicBroadcastsRequest) => Promise<RemoteResult<AgentTeamTopicBroadcastsResult>>
+  /** Human-only revocation of one Member's future Topic subscription. */
+  revokeTopicSubscription: (request: AgentTeamTopicRevokeSubscriptionRequest) => Promise<RemoteResult<AgentTeamTopicUnsubscribeResult>>
   /** Human-only Thread Attention observations; the Thread composer ranks the returned followers first. */
   threadObservations: (request: AgentTeamThreadObservationsRequest) => Promise<RemoteResult<AgentTeamThreadObservations>>
   /** Human one-shot plain-language Thread digest: propose-only, commits nothing. */

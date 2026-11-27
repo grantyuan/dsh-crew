@@ -1,5 +1,5 @@
 import { RemoteStream, RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
-import type { AgentTeamChangesRequest } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamChangesRequest, AgentTeamMemberFreeDecideRequest, AgentTeamMemberStopState, AgentTeamMessageCenterRequest, AgentTeamThreadHistoryRequest, AgentTeamTopicBroadcastsRequest, AgentTeamTopicListRequest, AgentTeamTopicRevokeSubscriptionRequest, AgentTeamViewRequest } from '@grantyuan/dsh-crew/types'
 import { vi } from 'vitest'
 import { useState, useSyncExternalStore } from 'react'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -62,9 +62,28 @@ interface SeededMessage {
   readonly mentions?: readonly string[]
 }
 
-export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: string; initialChannels?: boolean; remainingUnreadCounts?: readonly number[]; seededMessages?: readonly SeededMessage[]; seedTaskRef?: string; seedThreadRef?: string; seedTaskStatus?: AgentTeamTask['status']; seedFollowers?: readonly string[]; humanProfile?: HumanProfileSeed; humanProfileFailure?: string; environment?: EnvironmentSeed; environmentFailure?: string }) {
+export async function runtimeWithTeam(options?: {
+  mode?: 'team'
+  workspaceId?: string
+  messageMemberId?: string
+  initialChannels?: boolean
+  remainingUnreadCounts?: readonly number[]
+  seededMessages?: readonly SeededMessage[]
+  seedTaskRef?: string
+  seedThreadRef?: string
+  seedTaskStatus?: AgentTeamTask['status']
+  seedFollowers?: readonly string[]
+  humanProfile?: HumanProfileSeed
+  humanProfileFailure?: string
+  environment?: EnvironmentSeed
+  environmentFailure?: string
+}) {
   if (options?.mode !== undefined) {
-    localStorage.setItem('dsh.agent-team.navigation', JSON.stringify({ mode: options.mode, ...(options.workspaceId === undefined ? {} : { workspaceId: options.workspaceId }) }))
+    localStorage.setItem('dsh.agent-team.navigation', JSON.stringify({
+      mode: options.mode,
+      ...(options.workspaceId === undefined ? {} : { workspaceId: options.workspaceId }),
+      ...(options.messageMemberId === undefined ? {} : { messages: true, messageMemberId: options.messageMemberId }),
+    }))
   }
   const runtime = await SlotTestRuntime.create()
   const locale = new LocaleRuntime(runtime.ctx)
@@ -152,8 +171,9 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
       upsertTab(`${kind}:${params?.memberId ?? ''}`, kind, `sidebar://page/${kind}`, params)
       return
     }
-    if (kind === 'team-tasks' || kind === 'team-message-center') {
-      upsertTab(kind, kind, `sidebar://page/${kind}`, options?.params)
+    if (kind === 'team-tasks' || kind === 'team-message-center' || kind === 'team-topics') {
+      const params = options?.params as { memberId?: string } | undefined
+      upsertTab(params?.memberId === undefined ? kind : `${kind}:${params.memberId}`, kind, `sidebar://page/${kind}`, params)
       return
     }
     throw new Error(`bench openTab: unexpected kind "${kind}"`)
@@ -218,12 +238,13 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
     resolveDraftAttachments: () => [],
     releaseDraftAttachment: () => {},
   } as never)
-  const status = (memberId: string, workspaceId: string, handle: string, presence: 'available' | 'working' | 'error' | 'unavailable', diagnostic?: AgentTeamMemberDiagnostic, memberOverrides?: { workStatus?: 'working' | 'busy' | 'idle' | 'waiting' | 'free'; freeRequest?: { requestedAt: string } }) => ({
+  const status = (memberId: string, workspaceId: string, handle: string, presence: 'available' | 'working' | 'error' | 'unavailable', diagnostic?: AgentTeamMemberDiagnostic, memberOverrides?: { workStatus?: 'working' | 'busy' | 'idle' | 'waiting' | 'free'; freeRequest?: { requestedAt: string }; stopState?: AgentTeamMemberStopState | undefined }) => ({
     member: {
       memberId, workspaceId, handle, description: `${handle} description`,
       presetId: 'team-member', state: 'enabled', sessionId: `session:${memberId}`,
       ...(memberOverrides?.workStatus === undefined ? {} : { workStatus: memberOverrides.workStatus }),
       ...(memberOverrides?.freeRequest === undefined ? {} : { freeRequest: memberOverrides.freeRequest }),
+      ...(memberOverrides?.stopState === undefined ? {} : { stopState: memberOverrides.stopState }),
     },
     workspaceIds: [workspaceId],
     availability: presence === 'unavailable' ? 'unavailable' : 'active',
@@ -281,7 +302,7 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
   }))
   let viewClaims: Array<Record<string, unknown>> = []
   let viewActivities: Array<Record<string, unknown>> = []
-  const viewChannels = vi.fn(async (request: { threadRef?: string; topLevelOnly?: boolean }) => ({ ok: true, value: {
+  const viewChannels = vi.fn(async (request: AgentTeamViewRequest) => ({ ok: true, value: {
     humanMemberId: 'member:human', channels, members: memberships,
     tasks: viewItems.flatMap(item => item.task === undefined ? [] : [item.task]), threads: viewItems.length === 0 ? [] : [viewItems[0]!.thread],
     taskNumbers: viewItems.flatMap(item => item.task === undefined || item.taskNumber === undefined ? [] : [{ taskRef: (item.task as { taskRef: string }).taskRef, taskNumber: item.taskNumber }]),
@@ -313,6 +334,16 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
       : entry)
     const status = memberRows.find(entry => entry.member.memberId === request.memberId)
     return { ok: true as const, value: { receipt: {}, ...(status === undefined ? {} : { status }) } }
+  })
+  const changeMemberStopState = vi.fn(async (request: { requestId: string; memberId: string; action: 'stop' | 'stop-now' | 'continue' }) => {
+    memberRows = memberRows.map(entry => {
+      if (entry.member.memberId !== request.memberId) return entry
+      const previousStopState = entry.member.stopState
+      const { stopState: _stopState, ...continuedMember } = entry.member
+      const member = request.action === 'continue' ? continuedMember : { ...entry.member, stopState: { mode: previousStopState?.mode ?? (request.action === 'stop-now' ? 'immediate' as const : 'graceful' as const), phase: request.action === 'stop' ? 'stopping' as const : 'stopped' as const, requestedBy: previousStopState?.requestedBy ?? 'human' as const, requestedAt: previousStopState?.requestedAt ?? new Date().toISOString() } }
+      return { ...entry, member, availability: 'active', presence: request.action === 'continue' ? 'available' : 'unavailable' }
+    })
+    return { ok: true as const, value: { receipt: {}, member: memberRows.find(entry => entry.member.memberId === request.memberId)?.member, releasedClaims: [] } }
   })
   const recoverMember = vi.fn(async (request: { requestId: string; memberId: string }) => ({
     ok: true as const,
@@ -491,7 +522,7 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
       readThroughSequence: (top.thread as { revision: number }).revision, remainingUnreadCount, consumedDirectMarkers: [],
     } }
   })
-  const loadThreadHistory = vi.fn(async ({ taskRef, threadRef }: { taskRef?: string; threadRef?: string }) => {
+  const loadThreadHistory = vi.fn(async ({ taskRef, threadRef }: AgentTeamThreadHistoryRequest) => {
     const top = viewItems.find(item => (threadRef !== undefined && (item.thread as { threadRef: string }).threadRef === threadRef)
       || (taskRef !== undefined && (item.task as { taskRef?: string } | undefined)?.taskRef === taskRef)) ?? viewItems[0]
     if (top === undefined) return { ok: false as const, error: { message: 'thread missing' } }
@@ -558,14 +589,15 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
   let messageCenterTopics: Array<{ readonly workspaceId: string; readonly row: Record<string, unknown> }> = []
   let messageCenterMessages: Array<{ readonly workspaceId: string; readonly row: Record<string, unknown> }> = []
   let messageCenterFailure: string | undefined
-  const messageCenter = vi.fn(async ({ workspaceId, view }: { workspaceId: string; view: 'topics' | 'messages' }) => {
+  const messageCenter = vi.fn(async (request: AgentTeamMessageCenterRequest) => {
+    const { workspaceId, view } = request
     if (messageCenterFailure !== undefined) return { ok: false as const, error: { message: messageCenterFailure } }
     if (view === 'topics') {
       const topics = messageCenterTopics.filter(entry => entry.workspaceId === workspaceId).map(entry => entry.row)
       return { ok: true as const, value: { view: 'topics' as const, humanMemberId: 'member:human', topics, hasMore: false } }
     }
     const messages = messageCenterMessages.filter(entry => entry.workspaceId === workspaceId).map(entry => entry.row)
-    return { ok: true as const, value: { view: 'messages' as const, humanMemberId: 'member:human', messages, hasMore: false } }
+    return { ok: true as const, value: { view: 'messages' as const, humanMemberId: 'member:human', ...(request.memberId === undefined ? {} : { memberId: request.memberId }), messages, hasMore: false } }
   })
   /** Seed the discussion rows every Message Center topics read answers with. */
   const seedMessageCenterTopics = (rows: ReadonlyArray<{ readonly workspaceId: string } & Record<string, unknown>>): void => {
@@ -654,7 +686,7 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
   // would (granted → free, denied → idle, mark cleared) but never wakes the
   // change stream — specs fire `seedMemberRows` themselves, which is what
   // proves the row never flips on the click.
-  const memberFreeDecide = vi.fn(async (request: { requestId: string; workspaceId: string; memberId: string; decision: 'granted' | 'denied' }) => {
+  const memberFreeDecide = vi.fn(async (request: AgentTeamMemberFreeDecideRequest) => {
     memberRows = memberRows.map(entry => {
       if (entry.member.memberId !== request.memberId) return entry
       // The pending mark is dropped, not set to undefined: an optional that
@@ -802,9 +834,16 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
   // the mounted features reach (remote.<name> injects included) and attaches
   // the change-stream and generated-remote-mount faces the shipped double
   // refuses by contract.
+  const topics = vi.fn(async (_request: AgentTeamTopicListRequest) => ({ ok: true as const, value: { items: [] } }))
+  const topicBroadcasts = vi.fn(async (_request: AgentTeamTopicBroadcastsRequest) => ({ ok: true as const, value: { items: [], hasMore: false } }))
+  const revokeTopicSubscription = vi.fn(async (_request: AgentTeamTopicRevokeSubscriptionRequest) => ({ ok: true as const, value: { active: false } }))
+  const wakeTopics = (): void => {
+    changeVersion += 1
+    for (const waiter of changeWaiters) if (waiter.request.scope?.kind === 'topics') waiter.wake()
+  }
   runtime.remote.provideNamespaces({
     session: { modelCatalog },
-    agentTeam: { members, joinWorkspace, leaveWorkspace, addMember, view: viewChannels, inbox, messageCenter, tasks, memberTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, readThread, threadHistory: loadThreadHistory, threadObservations, summarizeThread, putAttachment, getAttachment, createChannel, updateChannel, archiveChannel, updateMember, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, changes, environment, humanProfile, setHumanProfile, putHumanAvatar, getHumanAvatar, removeHumanAvatar },
+    agentTeam: { members, joinWorkspace, leaveWorkspace, addMember, view: viewChannels, inbox, messageCenter, tasks, memberTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, readThread, threadHistory: loadThreadHistory, threadObservations, summarizeThread, putAttachment, getAttachment, createChannel, updateChannel, archiveChannel, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, changes, environment, humanProfile, setHumanProfile, putHumanAvatar, getHumanAvatar, removeHumanAvatar, topics, topicBroadcasts, revokeTopicSubscription },
   })
   Object.assign(runtime.remote, {
     $stream: <T,>(options: ConstructorParameters<typeof RemoteStream<T>>[1]) => new RemoteStream(connection, options),
@@ -818,8 +857,8 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
   mainReference = runtime.sessions.retain('ordinary-session' as never, { source: 'mainView' })
   await runtime.workspaces.update((draft) => {
     draft.items = [
-      { workspaceId: 'w1' as WorkspaceId, title: 'Alpha', path: '/work/alpha', sessionIds: [], createdAt: '', updatedAt: '' },
-      { workspaceId: 'w2' as WorkspaceId, title: 'Beta', path: '/work/beta', sessionIds: [], createdAt: '', updatedAt: '' },
+      { workspaceId: 'w1' as WorkspaceId, title: 'Alpha', path: '/work/alpha', sessionIds: ['session:alpha-1', 'session:alpha-2'], createdAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-02-03T04:05:06.000Z' },
+      { workspaceId: 'w2' as WorkspaceId, title: 'Beta', path: '/work/beta', sessionIds: [], createdAt: '2026-03-04T05:06:07.000Z', updatedAt: '2026-03-05T06:07:08.000Z' },
     ] as never
   })
   await runtime.root.declare({
@@ -876,5 +915,5 @@ export async function runtimeWithTeam(options?: { mode?: 'team'; workspaceId?: s
   const disposeSettings = runtime.slots.register({ name: 'sidebar.settings', priority: 0 }, BaselineSettings as never)
   const team = await runtime.mount({ inject: [...inject], apply })
   const view = runtime.renderRoot()
-  return { runtime, team, view, sidebarTabTypes: tabTypes, openResource, openTab, teamTabs: () => tabStore.getSnapshot().tabs, failSidebarOpens: (active: boolean) => { throwOpens.active = active }, disposeWorkspace, disposeSettings, openRightbar, closeRightbar, sidebarColumn: { isExpanded, toggleExpanded }, members, humanProfile, setHumanProfile, getHumanAvatar, putHumanAvatar, removeHumanAvatar, seedHumanProfile, failHumanProfile, failHumanProfileWrite, environment, seedEnvironment, failEnvironment, joinWorkspace, leaveWorkspace, addMember, status, viewChannels, createChannel, updateChannel, archiveChannel, putAttachment, getAttachment, updateMember, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, modelCatalog, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, publishAgentReply, publishPresence, seedChannel, publishChannelUpdate, failChanges, recoverChanges, readThread, loadThreadHistory, threadObservations, changes, inbox, seedInbox, messageCenter, seedMessageCenterTopics, seedMessageCenterMessages, failMessageCenter, tasks, seedTasks, memberTasks, seedMemberTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, seedMemberRows, openSession, summarizeThread, seedDigest, failDigest }
+  return { runtime, team, view, sidebarTabTypes: tabTypes, openResource, openTab, teamTabs: () => tabStore.getSnapshot().tabs, failSidebarOpens: (active: boolean) => { throwOpens.active = active }, disposeWorkspace, disposeSettings, openRightbar, closeRightbar, sidebarColumn: { isExpanded, toggleExpanded }, members, humanProfile, setHumanProfile, getHumanAvatar, putHumanAvatar, removeHumanAvatar, seedHumanProfile, failHumanProfile, failHumanProfileWrite, environment, seedEnvironment, failEnvironment, joinWorkspace, leaveWorkspace, addMember, status, viewChannels, createChannel, updateChannel, archiveChannel, putAttachment, getAttachment, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, modelCatalog, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, publishAgentReply, publishPresence, seedChannel, publishChannelUpdate, failChanges, recoverChanges, readThread, loadThreadHistory, threadObservations, changes, inbox, seedInbox, messageCenter, seedMessageCenterTopics, seedMessageCenterMessages, failMessageCenter, tasks, seedTasks, memberTasks, seedMemberTasks, topics, topicBroadcasts, revokeTopicSubscription, wakeTopics, queueAssign, queueAmend, queueReassign, memberFreeDecide, seedMemberRows, openSession, summarizeThread, seedDigest, failDigest }
 }

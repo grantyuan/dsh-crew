@@ -20,7 +20,7 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import AgentPresetPlugin from '@deepseek-ai/dsh-agent-preset'
 import AgentPresetRegistry, { type AgentPreset, type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
-import LlmRuntime, { ToolCallId, createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { ToolCallId, createUserMessage, LlmAdapter, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -40,14 +40,25 @@ import { RECOVERY_DELAY_MS } from '../src/recovery.ts'
 import { RELEVANCE_JUDGE_SYSTEM_PREFIX } from '../src/context-relevance.ts'
 import { CONTINUATION_NUDGE_MARKER, CONTINUATION_QUIET_MS, CONTINUATION_REARM_MS, continuationNudgeText } from '../src/continuation-watcher.ts'
 import { LIAISON_COOLDOWN_MS, LIAISON_REPORT_GRACE_MS } from '../src/completion-liaison.ts'
-import type { AgentTeamChannelRef, AgentTeamClaimRef, AgentTeamMemberId, AgentTeamOperation, AgentTeamOperationId, AgentTeamRequestId } from '../src/types.ts'
-import { AgentTeamLedger } from '../src/ledger.ts'
+import type { AgentTeamChannelRef, AgentTeamClaimRef, AgentTeamMemberId, AgentTeamOperation, AgentTeamOperationId, AgentTeamRequestId, AgentTeamThreadRef, AgentTeamAgentMember } from '../src/types.ts'
+import type { StopScheduleBoundary } from '../src/stop-schedule.ts'
+import { AgentTeamLedger, agentTeamHumanActor } from '../src/ledger.ts'
 import { carriedSystemPromptFromEvents } from '../src/member-prompt-carry.ts'
 import { MemoryStorageBackend } from './helpers/memory-backend.ts'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'runtime-context': { kind: 'runtime-context' } & ContextFormed
+  }
+}
 
 const cleanups: Array<() => Promise<void>> = []
 const originalDshHome = process.env.DSH_HOME
 const requestId = (value: string): AgentTeamRequestId => value as AgentTeamRequestId
+/** The real Host ledger, exposed only to install deterministic commit-failure seams in tests. */
+function hostLedger(ctx: Context): AgentTeamLedger {
+  return (ctx.agentTeam as unknown as { ledger: AgentTeamLedger }).ledger
+}
 /** A cold ledger over the same table: sequential-replay validation must accept the stored records. */
 function replayLedger(facility: DomainFacility): AgentTeamLedger {
   return new AgentTeamLedger(facility.get('agent_team')!.table('operations') as unknown as KvTable<AgentTeamOperationId, AgentTeamOperation>)
@@ -418,6 +429,809 @@ async function realHarness(
 }
 
 describe('Agent Team Member lifecycle', () => {
+  it.each(['stop-now', 'stop'] as const)('continues the same Session when a Human prompts a %s Member directly', async action => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId(`prompt-${action}-add`), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const sessionId = added.status.member.sessionId
+    const agent = ctx.agents.get(sessionId)!
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId(`prompt-${action}-stop`), workspaceId, memberId, action })
+    await vi.waitFor(() => expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)?.member.stopState?.phase).toBe('stopped'))
+
+    adapter.enqueue(textResponse('Resumed from the Human message.'))
+    const message = createUserMessage({ content: [{ type: 'text', text: 'Please continue.' }], source: { kind: 'user', rpcId: 'direct-human-recovery' as never } })
+    agent.followup(message)
+    await vi.waitFor(() => expect(JSON.stringify(adapter.workRequests.at(-1)?.messages)).toContain('Please continue.'))
+    await agent.whenIdle()
+
+    expect(ctx.agents.get(sessionId)).toBe(agent)
+    expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)).toMatchObject({
+      availability: 'active', member: { sessionId, stopState: undefined },
+    })
+    expect(JSON.stringify(adapter.workRequests.at(-1)?.messages)).toContain('Please continue.')
+  })
+
+  it('does not wake a stopped Member for a producer notice injected directly into its Session', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('notice-block-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const agent = ctx.agents.get(added.status.member.sessionId)!
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId('notice-block-stop'), workspaceId, memberId, action: 'stop-now' })
+
+    const notice = createUserMessage({ content: [{ type: 'text', text: 'Automatic wake.' }],
+      source: { kind: AGENT_TEAM_PLUGIN_ID, form: 'notice', summary: 'Automatic wake' } })
+    agent.followup(notice)
+    await agent.whenIdle()
+
+    expect(adapter.workRequests).toHaveLength(0)
+    expect(agent.inbox.nextTurn.map(message => message.id)).toContain(notice.id)
+    expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)?.member.stopState?.phase).toBe('stopped')
+  })
+
+  it('finalizes an idle Human menu Stop without starting a model turn', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('idle-stop-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const agent = ctx.agents.get(added.status.member.sessionId)!
+    expect(agent.status).toBe('idle')
+
+    const stopped = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('idle-menu-stop'), workspaceId, memberId, action: 'stop' })
+
+    expect(stopped.member.stopState?.phase).toBe('stopped')
+    expect(agent.status).toBe('idle')
+    expect(adapter.requests).toHaveLength(0)
+    expect(agent.inbox.nextTurn).toHaveLength(0)
+  })
+
+  it('does not cancel a newer stop episode when an old Stop Now request is replayed', async () => {
+    const adapter = new GatedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('replay-stop-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const agent = ctx.agents.get(added.status.member.sessionId)!
+    const oldStop = { requestId: requestId('replay-old-stop'), workspaceId, memberId, action: 'stop-now' as const }
+    await ctx.agentTeam.changeMemberStopState(oldStop)
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId('replay-continue'), workspaceId, memberId, action: 'continue' })
+
+    adapter.enqueue(textResponse('Working in the newer episode.'))
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Start newer work.' }], source: { kind: 'user' } }))
+    await adapter.started.promise
+    const newer = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('replay-new-stop'), workspaceId, memberId, action: 'stop' })
+    const cancel = vi.spyOn(agent, 'cancel')
+    try {
+      await ctx.agentTeam.changeMemberStopState(oldStop)
+
+      expect(cancel).not.toHaveBeenCalled()
+      expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)?.member.stopState?.requestedAt)
+        .toBe(newer.member.stopState?.requestedAt)
+      expect(agent.status).toBe('running')
+    } finally {
+      adapter.release.resolve()
+    }
+    await agent.whenIdle()
+    await vi.waitFor(() => expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)?.member.stopState?.phase).toBe('stopped'))
+  })
+
+  it('lets a direct Human continuation win over a racing graceful-stop finalization', async () => {
+    const adapter = new GatedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('finalize-race-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const agent = ctx.agents.get(added.status.member.sessionId)!
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Begin work.' }], source: { kind: 'user' } }))
+    await adapter.started.promise
+    const stopping = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('finalize-race-stop'), workspaceId, memberId, action: 'stop' })
+    const requestedAt = stopping.member.stopState!.requestedAt
+
+    const ledger = hostLedger(ctx)
+    const changeStop = ledger.changeMemberStopState.bind(ledger)
+    const finalizationStarted = Promise.withResolvers<void>()
+    const releaseFinalization = Promise.withResolvers<void>()
+    vi.spyOn(ledger, 'changeMemberStopState').mockImplementation(async request => {
+      if (request.action === 'stop-now' && request.requestId.startsWith('member-turn-stop:')) {
+        finalizationStarted.resolve()
+        await releaseFinalization.promise
+      }
+      return changeStop(request)
+    })
+    const host = ctx.agentTeam as unknown as {
+      finalizeGracefulStop(memberId: AgentTeamMemberId, expectedRequestedAt?: string): Promise<void>
+    }
+    const finalization = host.finalizeGracefulStop(memberId, requestedAt)
+    await finalizationStarted.promise
+    try {
+      adapter.enqueue(textResponse('The Human continuation won.'))
+      agent.steer(createUserMessage({ content: [{ type: 'text', text: 'Continue directly.' }], source: { kind: 'user' } }))
+      adapter.release.resolve()
+      await vi.waitFor(() => expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)?.member.stopState).toBeUndefined())
+    } finally {
+      adapter.release.resolve()
+      releaseFinalization.resolve()
+    }
+    await finalization
+    await agent.whenIdle()
+
+    expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)?.member.stopState).toBeUndefined()
+    expect(JSON.stringify(adapter.requests.at(-1)?.messages)).toContain('Continue directly.')
+  })
+
+  it('admits only the graceful-stop notice from a mixed peer and system batch and parks the removed input', async () => {
+    const adapter = new GatedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('mixed-stop-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const agent = ctx.agents.get(added.status.member.sessionId)!
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Begin work.' }], source: { kind: 'user' } }))
+    await adapter.started.promise
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId('mixed-stop-request'), workspaceId, memberId, action: 'stop' })
+
+    const peer = createUserMessage({ content: [{ type: 'text', text: 'PEER-SECRET: do not expose while stopping.' }],
+      source: { kind: AGENT_TEAM_PLUGIN_ID, form: 'notice', summary: 'Peer work arrived' } })
+    const system = createUserMessage({ content: [{ type: 'text', text: 'SYSTEM-SECRET: do not expose while stopping.' }],
+      source: { kind: 'runtime-context', form: 'snapshot', sections: [{ name: 'Peer system context', text: 'SYSTEM-SECRET: do not expose while stopping.' }] } })
+    agent.steer(peer)
+    agent.inject(system)
+    adapter.enqueue(textResponse('Winding down.'))
+    adapter.release.resolve()
+
+    await vi.waitFor(() => expect(adapter.requests.length).toBeGreaterThanOrEqual(2))
+    const windingDownRequest = JSON.stringify(adapter.requests[1]!.messages)
+    expect(windingDownRequest).toContain('Graceful stop requested')
+    expect(windingDownRequest).not.toContain('PEER-SECRET')
+    expect(windingDownRequest).not.toContain('SYSTEM-SECRET')
+    await agent.whenIdle()
+    await vi.waitFor(() => expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)?.member.stopState?.phase).toBe('stopped'))
+    expect(agent.inbox.nextTurn.map(message => message.id)).toEqual(expect.arrayContaining([peer.id, system.id]))
+  })
+
+  it.each(['send', 'reply'] as const)('keeps a stopped recipient stopped until a Human %s is durable and can finish continuation on retry', async method => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId(`durable-${method}-channel`), workspaceId, name: 'engineering', description: 'Engineering work' })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId(`durable-${method}-add`), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const memberId = added.status.member.memberId
+    const agent = ctx.agents.get(added.status.member.sessionId)!
+    let initialThread: { readonly threadRef: AgentTeamThreadRef; readonly revision: number } | undefined
+    if (method === 'reply') {
+      adapter.enqueue(textResponse('Initial instruction consumed.'))
+      const initial = await ctx.agentTeam.sendMessage({ asTask: false, requestId: requestId('durable-reply-initial'), workspaceId,
+        channelRef: channel.channel.channelRef, body: 'Initial instruction', recipients: [memberId] })
+      if (initial.kind !== 'committed') throw new Error('expected the initial reply Thread to commit')
+      initialThread = initial.thread
+      await agent.whenIdle()
+    }
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId(`durable-${method}-stop`), workspaceId, memberId, action: 'stop-now' })
+
+    const ledger = hostLedger(ctx)
+    const sendRequest = { asTask: false, requestId: requestId(`durable-${method}-request`), workspaceId,
+      channelRef: channel.channel.channelRef, body: 'Durable Human work', recipients: [memberId] }
+    const invoke = () => {
+      if (method === 'send') return ctx.agentTeam.sendMessage(sendRequest)
+      if (initialThread === undefined) throw new Error('expected the initial reply Thread')
+      return ctx.agentTeam.reply({ requestId: sendRequest.requestId, workspaceId, threadRef: initialThread.threadRef,
+        baseRevision: initialThread.revision, body: sendRequest.body, recipients: [memberId] })
+    }
+    const commitSpy = vi.spyOn(ledger, method === 'send' ? 'sendMessage' : 'reply').mockRejectedValueOnce(new Error('message commit failed'))
+    const beforeFailure = ledger.position()
+    await expect(invoke()).rejects.toThrow('message commit failed')
+    expect(ledger.position()).toBe(beforeFailure)
+    expect(ledger.getMember(memberId)?.stopState?.phase).toBe('stopped')
+    commitSpy.mockRestore()
+
+    const changeStop = ledger.changeMemberStopState.bind(ledger)
+    let failContinuation = true
+    vi.spyOn(ledger, 'changeMemberStopState').mockImplementation(async changeRequest => {
+      if (changeRequest.action === 'continue' && failContinuation) {
+        failContinuation = false
+        throw new Error('continuation failed after message commit')
+      }
+      return changeStop(changeRequest)
+    })
+    await expect(invoke()).rejects.toThrow('continuation failed after message commit')
+    expect(ledger.position()).toBeGreaterThan(beforeFailure)
+    expect(ctx.agentTeam.view({ workspaceId }).items.some(item => item.message.body === 'Durable Human work')).toBe(true)
+    expect(ledger.getMember(memberId)?.stopState?.phase).toBe('stopped')
+
+    adapter.enqueue(textResponse('Durable work consumed.'))
+    const retried = await invoke()
+    expect(retried.kind).toBe('committed')
+    expect(ledger.getMember(memberId)?.stopState).toBeUndefined()
+    await agent.whenIdle()
+    expect(JSON.stringify(adapter.workRequests.at(-1)?.messages)).toContain('Durable Human work')
+  })
+
+  it('retries scheduled force cancellation after the durable stop commit', async () => {
+    const adapter = new GatedAdapter(1, { abruptRelease: true })
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('force-cancel-retry-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const agent = ctx.agents.get(added.status.member.sessionId)!
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Begin work.' }], source: { kind: 'user' } }))
+    await adapter.started.promise
+    const stopping = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('force-cancel-retry-stop'), workspaceId, memberId, action: 'stop' })
+    const requestedAt = stopping.member.stopState!.requestedAt
+    const boundary: StopScheduleBoundary = {
+      atMs: Date.parse(requestedAt) + 30 * 60_000,
+      absoluteMinute: Math.floor((Date.parse(requestedAt) + 30 * 60_000) / 60_000),
+      kind: 'stop',
+      window: { start: '00:00', end: '01:00' },
+    }
+    const host = ctx.agentTeam as unknown as {
+      forceScheduledStop(member: AgentTeamAgentMember, boundary: StopScheduleBoundary): Promise<boolean>
+    }
+    const hostEffects = ctx.agentTeam as unknown as {
+      recovery: { stopTracking(memberId: string): void }
+      emitCommitted(receipt: unknown, replay?: boolean): void
+    }
+    const stopTracking = vi.spyOn(hostEffects.recovery, 'stopTracking')
+    const emitCommitted = vi.spyOn(hostEffects, 'emitCommitted')
+    const cancel = vi.spyOn(agent, 'cancel').mockImplementationOnce(() => { throw new Error('cancel failed') })
+    try {
+      await expect(host.forceScheduledStop(added.status.member, boundary)).rejects.toThrow('cancel failed')
+      expect(ctx.agentTeam.members().find(status => status.member.memberId === memberId)?.member.stopState?.phase).toBe('stopped')
+      expect(agent.status).toBe('running')
+      expect(stopTracking).toHaveBeenCalledWith(memberId)
+      expect(emitCommitted).toHaveBeenCalled()
+
+      expect(await host.forceScheduledStop(added.status.member, boundary)).toBe(true)
+      expect(cancel).toHaveBeenCalledTimes(2)
+      adapter.release.resolve()
+      await vi.waitFor(() => expect(agent.status).toBe('idle'))
+    } finally {
+      adapter.release.resolve()
+      cancel.mockRestore()
+      stopTracking.mockRestore()
+      emitCommitted.mockRestore()
+    }
+    await waitForIdle(ctx, agent)
+  })
+
+  it('finalizes an internal graceful stop when no live Session remains and releases its Claims', async () => {
+    const { ctx, workspaceId } = await realHarness()
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('sessionless-stop-channel'), workspaceId, name: 'internal', description: 'Internal work' })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('sessionless-stop-add'), workspaceId,
+      handle: 'builder', description: 'Internal worker', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const memberId = added.status.member.memberId
+    const ledger = hostLedger(ctx)
+    const actor = { kind: 'member' as const, memberId, handle: 'builder' }
+    const started = await ledger.sendMessage({ requestId: requestId('sessionless-stop-task'), workspaceId,
+      channelRef: channel.channel.channelRef, body: 'Internal work to hand over', asTask: true,
+      recipients: [memberId], actor: agentTeamHumanActor() })
+    if (started.value.kind !== 'committed') throw new Error('expected internal Task to commit')
+    await ledger.readThread({ requestId: requestId('sessionless-stop-read'), workspaceId,
+      threadRef: started.value.thread.threadRef, actor })
+    await ledger.changeClaim({ requestId: requestId('sessionless-stop-claim'), workspaceId,
+      taskRef: started.value.task!.taskRef, baseRevision: started.value.thread.revision,
+      action: 'claim', direction: 'implements', actor })
+
+    const handles = (ctx.agentTeam as unknown as { handles: Map<AgentTeamMemberId, unknown> }).handles
+    handles.delete(memberId)
+
+    const stopped = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('sessionless-stop-request'),
+      workspaceId, memberId, action: 'stop' })
+    expect(stopped.member.stopState?.phase).toBe('stopped')
+    expect(stopped.member.sessionId).toBe(added.status.member.sessionId)
+    expect(stopped.releasedClaims).toHaveLength(1)
+    expect(ledger.activeClaimsForMember(memberId)).toHaveLength(0)
+  })
+
+  it('finalizes a scheduled graceful stop when an internal Member has no live Session', async () => {
+    const { ctx, workspaceId } = await realHarness()
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('sessionless-schedule-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const handles = (ctx.agentTeam as unknown as { handles: Map<AgentTeamMemberId, unknown> }).handles
+    handles.delete(memberId)
+    const host = ctx.agentTeam as unknown as {
+      startScheduledStop(member: typeof added.status.member, boundary: StopScheduleBoundary): Promise<void>
+    }
+    const atMs = Date.now()
+    await host.startScheduledStop(added.status.member, {
+      atMs, absoluteMinute: Math.floor(atMs / 60_000), kind: 'stop', window: { start: '00:00', end: '01:00' },
+    })
+
+    const stopped = ctx.agentTeam.members().find(row => row.member.memberId === memberId)!.member
+    expect(stopped.stopState).toMatchObject({ phase: 'stopped', requestedBy: 'schedule' })
+    expect(stopped.sessionId).toBe(added.status.member.sessionId)
+  })
+
+  it('completes an external graceful stop atomically and releases its Claims', async () => {
+    const { ctx, workspaceId } = await realHarness()
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('external-stop-channel'), workspaceId, name: 'external', description: 'External work' })
+    const added = await ctx.agentTeam.addExternalMember({ requestId: requestId('external-stop-add'), workspaceId,
+      handle: 'remote', description: 'External worker', channelRefs: [channel.channel.channelRef] })
+    const memberId = added.status.member.memberId
+    const ledger = hostLedger(ctx)
+    const actor = { kind: 'member' as const, memberId, handle: 'remote' }
+    const started = await ledger.sendMessage({ requestId: requestId('external-stop-task'), workspaceId,
+      channelRef: channel.channel.channelRef, body: 'External work to hand over', asTask: true,
+      recipients: [memberId], actor: agentTeamHumanActor() })
+    if (started.value.kind !== 'committed') throw new Error('expected external Task to commit')
+    await ledger.readThread({ requestId: requestId('external-stop-read'), workspaceId,
+      threadRef: started.value.thread.threadRef, actor })
+    await ledger.changeClaim({ requestId: requestId('external-stop-claim'), workspaceId,
+      taskRef: started.value.task!.taskRef, baseRevision: started.value.thread.revision,
+      action: 'claim', direction: 'implements', actor })
+
+    const stopping = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('external-stop-request'),
+      workspaceId, memberId, action: 'stop' })
+    expect(stopping.member.stopState?.phase).toBe('stopping')
+    expect(ledger.activeClaimsForMember(memberId)).toHaveLength(1)
+    const presence = ctx.agentTeam.presenceForMember(memberId, workspaceId)
+    expect(presence.stopState).toEqual(stopping.member.stopState)
+    expect(presence.stopNotice).toContain('Graceful stop requested')
+
+    const expectedRequestedAt = presence.stopState!.requestedAt
+    const stopped = await ctx.agentTeam.completeExternalMemberStop(memberId, { workspaceId, expectedRequestedAt })
+    expect(stopped.member.stopState?.phase).toBe('stopped')
+    expect(stopped.member.sessionId).toBe(added.status.member.sessionId)
+    expect(stopped.releasedClaims).toHaveLength(1)
+    expect(ledger.activeClaimsForMember(memberId)).toHaveLength(0)
+    const repeated = await ctx.agentTeam.completeExternalMemberStop(memberId, { workspaceId, expectedRequestedAt })
+    expect(repeated.receipt.operationId).toBe(stopped.receipt.operationId)
+    expect(ctx.agentTeam.presenceForMember(memberId, workspaceId).stopState?.phase).toBe('stopped')
+  })
+
+  it('does not let a stale external completion overwrite a newer stop episode', async () => {
+    const { ctx, workspaceId } = await realHarness()
+    const added = await ctx.agentTeam.addExternalMember({ requestId: requestId('external-stale-add'),
+      workspaceId, handle: 'remote-stale', description: '', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const first = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('external-stale-stop'),
+      workspaceId, memberId, action: 'stop' })
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId('external-stale-continue'),
+      workspaceId, memberId, action: 'continue' })
+    const newer = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('external-stale-new-stop'),
+      workspaceId, memberId, action: 'stop-now' })
+
+    await expect(ctx.agentTeam.completeExternalMemberStop(memberId, {
+      workspaceId, expectedRequestedAt: first.member.stopState!.requestedAt,
+    })).rejects.toThrow('different stop episode')
+    expect(ctx.agentTeam.presenceForMember(memberId, workspaceId).stopState)
+      .toEqual(newer.member.stopState)
+  })
+
+  it('does not let a Human delivery continuation overwrite a newer concurrent stop', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('concurrent-delivery-channel'), workspaceId, name: 'engineering', description: 'Engineering work' })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('concurrent-delivery-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const memberId = added.status.member.memberId
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId('concurrent-delivery-stop'), workspaceId, memberId, action: 'stop-now' })
+    const ledger = hostLedger(ctx)
+    const changeStop = ledger.changeMemberStopState.bind(ledger)
+    let newer: Awaited<ReturnType<typeof changeStop>> | undefined
+    const continuation = vi.spyOn(ledger, 'changeMemberStopState').mockImplementationOnce(async changeRequest => {
+      if (changeRequest.action !== 'continue') return changeStop(changeRequest)
+      await changeStop({
+        requestId: requestId('concurrent-delivery-intermediate-continue'), workspaceId, memberId,
+        action: 'continue', actor: agentTeamHumanActor(),
+      })
+      newer = await changeStop({
+        requestId: requestId('concurrent-delivery-newer-stop'), workspaceId, memberId,
+        action: 'stop-now', actor: agentTeamHumanActor(),
+      })
+      return changeStop(changeRequest)
+    })
+    const delivered = await ctx.agentTeam.sendMessage({
+      asTask: false, requestId: requestId('concurrent-delivery-message'), workspaceId,
+      channelRef: channel.channel.channelRef, body: 'Recover the stopped Member.', recipients: [memberId],
+    })
+    continuation.mockRestore()
+
+    expect(delivered.kind).toBe('committed')
+    expect(ctx.agentTeam.members().find(status => status.member.memberId === memberId)?.member.stopState)
+      .toEqual(newer?.value.member.stopState)
+  })
+
+  it('does not let a stale Human Message retry clear a newer stop episode', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('stale-delivery-channel'), workspaceId, name: 'engineering', description: 'Engineering work' })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('stale-delivery-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const memberId = added.status.member.memberId
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId('stale-delivery-stop'), workspaceId, memberId, action: 'stop-now' })
+    const request = { asTask: false, requestId: requestId('stale-delivery-message'), workspaceId,
+      channelRef: channel.channel.channelRef, body: 'Recover the stopped Member.', recipients: [memberId] }
+    const ledger = hostLedger(ctx)
+    const changeStop = ledger.changeMemberStopState.bind(ledger)
+    const continuation = vi.spyOn(ledger, 'changeMemberStopState').mockImplementationOnce(async changeRequest => {
+      if (changeRequest.action === 'continue') throw new Error('continuation failed')
+      return changeStop(changeRequest)
+    })
+    await expect(ctx.agentTeam.sendMessage(request)).rejects.toThrow('continuation failed')
+    continuation.mockRestore()
+
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId('stale-delivery-continue'), workspaceId, memberId, action: 'continue' })
+    const newer = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('stale-delivery-new-stop'), workspaceId, memberId, action: 'stop-now' })
+    const retried = await ctx.agentTeam.sendMessage(request)
+
+    expect(retried.kind).toBe('committed')
+    expect(ctx.agentTeam.members().find(status => status.member.memberId === memberId)?.member.stopState?.requestedAt)
+      .toBe(newer.member.stopState?.requestedAt)
+  })
+
+  it('does not let a stale Human Message retry clear a newer stop episode from the same millisecond', async () => {
+    const clock = vi.spyOn(Date.prototype, 'toISOString').mockReturnValue('2026-11-26T02:00:00.000Z')
+    try {
+      const adapter = new ScriptedAdapter()
+      const { ctx, workspaceId } = await realHarness(adapter)
+      const channel = await ctx.agentTeam.createChannel({ requestId: requestId('same-ms-channel'), workspaceId, name: 'engineering', description: 'Engineering work' })
+      const added = await ctx.agentTeam.addMember({ requestId: requestId('same-ms-add'), workspaceId,
+        handle: 'builder', description: '', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+      const memberId = added.status.member.memberId
+      await ctx.agentTeam.changeMemberStopState({ requestId: requestId('same-ms-stop'), workspaceId, memberId, action: 'stop-now' })
+      const request = { asTask: false, requestId: requestId('same-ms-message'), workspaceId,
+        channelRef: channel.channel.channelRef, body: 'Recover the stopped Member.', recipients: [memberId] }
+      const ledger = hostLedger(ctx)
+      const changeStop = ledger.changeMemberStopState.bind(ledger)
+      const continuation = vi.spyOn(ledger, 'changeMemberStopState').mockImplementationOnce(async changeRequest => {
+        if (changeRequest.action === 'continue') throw new Error('continuation failed')
+        return changeStop(changeRequest)
+      })
+      await expect(ctx.agentTeam.sendMessage(request)).rejects.toThrow('continuation failed')
+      continuation.mockRestore()
+
+      await ctx.agentTeam.changeMemberStopState({ requestId: requestId('same-ms-continue'), workspaceId, memberId, action: 'continue' })
+      const newer = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('same-ms-new-stop'), workspaceId, memberId, action: 'stop-now' })
+      await ctx.agentTeam.sendMessage(request)
+
+      expect(ctx.agentTeam.members().find(status => status.member.memberId === memberId)?.member.stopState)
+        .toEqual(newer.member.stopState)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('retries a Human delivery committed while its graceful stop episode was stopping', async () => {
+    const adapter = new GatedAdapter(1)
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('finalized-delivery-channel'), workspaceId, name: 'engineering', description: 'Engineering work' })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('finalized-delivery-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const memberId = added.status.member.memberId
+    const agent = ctx.agents.get(added.status.member.sessionId)!
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Begin work.' }], source: { kind: 'user' } }))
+    await adapter.started.promise
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId('finalized-delivery-stop'), workspaceId, memberId, action: 'stop' })
+    const request = { asTask: false, requestId: requestId('finalized-delivery-message'), workspaceId,
+      channelRef: channel.channel.channelRef, body: 'Recover after this episode finishes.', recipients: [memberId] }
+    const ledger = hostLedger(ctx)
+    const changeStop = ledger.changeMemberStopState.bind(ledger)
+    const continuation = vi.spyOn(ledger, 'changeMemberStopState').mockImplementationOnce(async changeRequest => {
+      if (changeRequest.action === 'continue') throw new Error('continuation failed')
+      return changeStop(changeRequest)
+    })
+    try {
+      await expect(ctx.agentTeam.sendMessage(request)).rejects.toThrow('continuation failed')
+    } finally {
+      continuation.mockRestore()
+      adapter.release.resolve()
+    }
+    await vi.waitFor(() => expect(ledger.getMember(memberId)?.stopState?.phase).toBe('stopped'))
+
+    const retried = await ctx.agentTeam.sendMessage(request)
+
+    expect(retried.kind).toBe('committed')
+    expect(ledger.getMember(memberId)?.stopState).toBeUndefined()
+    await waitForIdle(ctx, agent)
+    expect(JSON.stringify(adapter.workRequests.at(-1)?.messages)).toContain('Recover after this episode finishes.')
+  })
+
+  it('forces a Human-owned graceful stop at the scheduled deadline without taking ownership', async () => {
+    const adapter = new GatedAdapter(1, { abruptRelease: true })
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('human-schedule-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const agent = ctx.agents.get(added.status.member.sessionId)!
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Begin work.' }], source: { kind: 'user' } }))
+    await adapter.started.promise
+    const stopping = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('human-schedule-stop'), workspaceId, memberId, action: 'stop' })
+    const requestedAt = stopping.member.stopState!.requestedAt
+    const boundary: StopScheduleBoundary = {
+      atMs: Date.parse(requestedAt) + 30 * 60_000,
+      absoluteMinute: Math.floor((Date.parse(requestedAt) + 30 * 60_000) / 60_000),
+      kind: 'stop',
+      window: { start: '00:00', end: '01:00' },
+    }
+    const host = ctx.agentTeam as unknown as {
+      forceScheduledStop(member: AgentTeamAgentMember, boundary: StopScheduleBoundary): Promise<boolean>
+    }
+    try {
+      expect(await host.forceScheduledStop(added.status.member, boundary)).toBe(true)
+      expect(ctx.agentTeam.members().find(status => status.member.memberId === memberId)?.member.stopState)
+        .toMatchObject({ mode: 'graceful', phase: 'stopped', requestedBy: 'human', requestedAt })
+      adapter.release.resolve()
+      await waitForIdle(ctx, agent)
+      expect(ctx.agents.get(added.status.member.sessionId)).toBe(agent)
+    } finally {
+      adapter.release.resolve()
+    }
+  })
+
+  it.each(['stop', 'stop-now'] as const)('resumes a %s Member from a Human message in a joined Workspace', async action => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId, project, root, workspaces } = await realHarness(adapter)
+    const otherId = WorkspaceId('workspace:joined')
+    workspaces.set(otherId, { id: otherId, path: join(root, 'other-project'), attachSession: async () => {} })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId(`joined-${action}-add`), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const sessionId = added.status.member.sessionId
+    const agent = ctx.agents.get(sessionId)!
+    await ctx.agentTeam.joinWorkspace({ requestId: requestId(`joined-${action}-join`), workspaceId: otherId, memberId })
+    await vi.waitFor(() => expect(adapter.workRequests.length).toBeGreaterThan(0))
+    await agent.whenIdle()
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId(`joined-${action}-channel`), workspaceId: otherId, name: 'engineering', description: 'Engineering work' })
+    await ctx.agentTeam.joinChannel({ requestId: requestId(`joined-${action}-channel-join`), workspaceId: otherId, channelRef: channel.channel.channelRef, memberId })
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId(`joined-${action}-stop`), workspaceId, memberId, action })
+
+    adapter.enqueue(textResponse('Resumed from the joined Workspace.'))
+    const sent = await ctx.agentTeam.sendMessage({ asTask: false, keepContext: true, requestId: requestId(`joined-${action}-message`), workspaceId: otherId,
+      channelRef: channel.channel.channelRef, body: 'Continue from the joined Workspace.', recipients: [memberId] })
+    expect(sent.kind).toBe('committed')
+    await agent.whenIdle()
+
+    expect(ctx.agentTeam.members().find(status => status.member.memberId === memberId)).toMatchObject({
+      availability: 'active', member: { sessionId, workspaceId, stopState: undefined },
+    })
+    expect(ctx.agents.get(sessionId)).toBe(agent)
+    expect(agent.session.header.cwd).toBe(project)
+    expect(JSON.stringify(adapter.workRequests.at(-1)?.messages)).toContain('Continue from the joined Workspace.')
+  })
+
+  it('reports released joined-Workspace work without a default-Workspace Channel', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId, root, workspaces } = await realHarness(adapter)
+    const otherId = WorkspaceId('workspace:joined')
+    workspaces.set(otherId, { id: otherId, path: join(root, 'other-project'), attachSession: async () => {} })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('joined-escalation-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const agent = ctx.agents.get(added.status.member.sessionId)!
+    await ctx.agentTeam.joinWorkspace({ requestId: requestId('joined-escalation-join'), workspaceId: otherId, memberId })
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('joined-escalation-channel'), workspaceId: otherId, name: 'engineering', description: 'Engineering work' })
+    await ctx.agentTeam.joinChannel({ requestId: requestId('joined-escalation-channel-join'), workspaceId: otherId, channelRef: channel.channel.channelRef, memberId })
+    const manager = await ctx.agentTeam.addMember({ requestId: requestId('joined-escalation-manager'), workspaceId: otherId,
+      handle: 'manager', description: 'Reassigns work', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    await ctx.agentTeam.updateMember({ requestId: requestId('joined-escalation-leader'), memberId: manager.status.member.memberId,
+      handle: manager.status.member.handle, description: manager.status.member.description, leader: true })
+    adapter.enqueue(textResponse('Initial joined work consumed.'))
+    const started = await ctx.agentTeam.sendMessage({ asTask: true, keepContext: true, requestId: requestId('joined-escalation-task'), workspaceId: otherId,
+      channelRef: channel.channel.channelRef, body: 'Ship the joined Workspace feature.', recipients: [memberId] })
+    if (started.kind !== 'committed') throw new Error('expected committed joined Workspace Task')
+    await agent.whenIdle()
+    await ctx.agentTeam.readThreadForAgent(agent, { requestId: requestId('joined-escalation-read'), workspaceId: otherId, taskRef: started.task!.taskRef })
+    const claimed = await ctx.agentTeam.changeClaimForAgent(agent, { requestId: requestId('joined-escalation-claim'), workspaceId: otherId,
+      taskRef: started.task!.taskRef, action: 'claim', direction: 'implements the joined Workspace feature', baseRevision: started.thread.revision })
+    if (claimed.kind !== 'committed') throw new Error('expected committed joined Workspace Claim')
+    const stopped = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('joined-escalation-stop'), workspaceId, memberId, action: 'stop-now' })
+    const host = ctx.agentTeam as unknown as {
+      escalateScheduledStop(member: AgentTeamAgentMember, receipt: typeof stopped.receipt): Promise<void>
+    }
+    await host.escalateScheduledStop(added.status.member, stopped.receipt)
+    await host.escalateScheduledStop(added.status.member, stopped.receipt)
+
+    const reports = ctx.agentTeam.view({ workspaceId: otherId }).items
+      .map(item => item.message.body).filter(body => body.includes('Stop deadline reached'))
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toContain('Member builder did not finish')
+    expect(reports[0]).toContain(started.task!.taskRef)
+    expect(reports[0]).toContain('@manager')
+    expect(reports[0]).toContain('@human')
+    expect(reports[0]).toContain('Unfinished Tasks needing reassignment')
+  })
+
+  it('scopes scheduled escalation task details to their Workspace', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId, root, workspaces } = await realHarness(adapter)
+    const otherId = WorkspaceId('workspace:escalation-scope')
+    workspaces.set(otherId, { id: otherId, path: join(root, 'other-project'), attachSession: async () => {} })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('escalation-scope-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    await ctx.agentTeam.joinWorkspace({ requestId: requestId('escalation-scope-join'), workspaceId: otherId, memberId })
+    const alphaChannel = await ctx.agentTeam.createChannel({ requestId: requestId('escalation-scope-alpha-channel'), workspaceId, name: 'alpha', description: '' })
+    const betaChannel = await ctx.agentTeam.createChannel({ requestId: requestId('escalation-scope-beta-channel'), workspaceId: otherId, name: 'beta', description: '' })
+    await ctx.agentTeam.joinChannel({ requestId: requestId('escalation-scope-alpha-join'), workspaceId, channelRef: alphaChannel.channel.channelRef, memberId })
+    await ctx.agentTeam.joinChannel({ requestId: requestId('escalation-scope-beta-join'), workspaceId: otherId, channelRef: betaChannel.channel.channelRef, memberId })
+    const manager = await ctx.agentTeam.addMember({ requestId: requestId('escalation-scope-manager'), workspaceId: otherId,
+      handle: 'manager', description: 'Reassigns work', presetId: 'team-member', channelRefs: [betaChannel.channel.channelRef] })
+    await ctx.agentTeam.updateMember({ requestId: requestId('escalation-scope-leader'), memberId: manager.status.member.memberId,
+      handle: manager.status.member.handle, description: manager.status.member.description, leader: true })
+    const ledger = hostLedger(ctx)
+    const actor = { kind: 'member' as const, memberId, handle: 'builder' }
+    const alphaTask = await ledger.sendMessage({ asTask: true, requestId: requestId('escalation-scope-alpha-task'), workspaceId,
+      channelRef: alphaChannel.channel.channelRef, body: 'Alpha-only work', recipients: [memberId], actor: agentTeamHumanActor() })
+    const betaTask = await ledger.sendMessage({ asTask: true, requestId: requestId('escalation-scope-beta-task'), workspaceId: otherId,
+      channelRef: betaChannel.channel.channelRef, body: 'Beta-only work', recipients: [memberId], actor: agentTeamHumanActor() })
+    if (alphaTask.value.kind !== 'committed' || betaTask.value.kind !== 'committed') throw new Error('expected both Tasks to commit')
+    for (const [taskWorkspace, task] of [[workspaceId, alphaTask.value], [otherId, betaTask.value]] as const) {
+      await ledger.readThread({ requestId: requestId(`escalation-scope-read-${taskWorkspace}`), workspaceId: taskWorkspace,
+        threadRef: task.thread.threadRef, actor })
+      const claimed = await ledger.changeClaim({ requestId: requestId(`escalation-scope-claim-${taskWorkspace}`), workspaceId: taskWorkspace,
+        taskRef: task.task!.taskRef, baseRevision: task.thread.revision, action: 'claim', direction: 'implements', actor })
+      if (claimed.value.kind !== 'committed') throw new Error('expected Claim to commit')
+    }
+    const stopped = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('escalation-scope-stop'), workspaceId, memberId, action: 'stop-now' })
+    const host = ctx.agentTeam as unknown as {
+      escalateScheduledStop(member: AgentTeamAgentMember, receipt: typeof stopped.receipt): Promise<void>
+    }
+    await host.escalateScheduledStop(added.status.member, stopped.receipt)
+
+    const alphaReports = ctx.agentTeam.view({ workspaceId }).items.map(item => item.message.body).filter(body => body.includes('Stop deadline reached'))
+    const betaReports = ctx.agentTeam.view({ workspaceId: otherId }).items.map(item => item.message.body).filter(body => body.includes('Stop deadline reached'))
+    expect(alphaReports).toHaveLength(1)
+    expect(betaReports).toHaveLength(1)
+    expect(alphaReports[0]).toContain(alphaTask.value.task!.taskRef)
+    expect(alphaReports[0]).not.toContain(betaTask.value.task!.taskRef)
+    expect(betaReports[0]).toContain(betaTask.value.task!.taskRef)
+    expect(betaReports[0]).not.toContain(alphaTask.value.task!.taskRef)
+  })
+
+  it('continues other Workspace escalations when a Leader has no reporting Channel', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId, root, workspaces } = await realHarness(adapter)
+    const blockedId = WorkspaceId('workspace:escalation-blocked')
+    const readyId = WorkspaceId('workspace:escalation-ready')
+    workspaces.set(blockedId, { id: blockedId, path: join(root, 'blocked-project'), attachSession: async () => {} })
+    workspaces.set(readyId, { id: readyId, path: join(root, 'ready-project'), attachSession: async () => {} })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('escalation-channel-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    for (const target of [blockedId, readyId]) {
+      await ctx.agentTeam.joinWorkspace({ requestId: requestId(`escalation-channel-join-${target}`), workspaceId: target, memberId })
+    }
+    const blockedChannel = await ctx.agentTeam.createChannel({ requestId: requestId('escalation-blocked-channel'), workspaceId: blockedId, name: 'blocked', description: '' })
+    const readyChannel = await ctx.agentTeam.createChannel({ requestId: requestId('escalation-ready-channel'), workspaceId: readyId, name: 'ready', description: '' })
+    await ctx.agentTeam.joinChannel({ requestId: requestId('escalation-blocked-builder'), workspaceId: blockedId, channelRef: blockedChannel.channel.channelRef, memberId })
+    await ctx.agentTeam.joinChannel({ requestId: requestId('escalation-ready-builder'), workspaceId: readyId, channelRef: readyChannel.channel.channelRef, memberId })
+    const blockedManager = await ctx.agentTeam.addMember({ requestId: requestId('escalation-blocked-manager'), workspaceId: blockedId,
+      handle: 'blocked-manager', description: '', presetId: 'team-member', channelRefs: [] })
+    const readyManager = await ctx.agentTeam.addMember({ requestId: requestId('escalation-ready-manager'), workspaceId: readyId,
+      handle: 'ready-manager', description: '', presetId: 'team-member', channelRefs: [readyChannel.channel.channelRef] })
+    for (const manager of [blockedManager, readyManager]) {
+      await ctx.agentTeam.updateMember({ requestId: requestId(`escalation-channel-leader-${manager.status.member.handle}`), memberId: manager.status.member.memberId,
+        handle: manager.status.member.handle, description: manager.status.member.description, leader: true })
+    }
+    const ledger = hostLedger(ctx)
+    const actor = { kind: 'member' as const, memberId, handle: 'builder' }
+    for (const [target, channel] of [[blockedId, blockedChannel], [readyId, readyChannel]] as const) {
+      const sent = await ledger.sendMessage({ asTask: true, requestId: requestId(`escalation-channel-task-${target}`), workspaceId: target,
+        channelRef: channel.channel.channelRef, body: `Work in ${target}`, recipients: [memberId], actor: agentTeamHumanActor() })
+      if (sent.value.kind !== 'committed') throw new Error('expected Task to commit')
+      await ledger.readThread({ requestId: requestId(`escalation-channel-read-${target}`), workspaceId: target,
+        threadRef: sent.value.thread.threadRef, actor })
+      const claimed = await ledger.changeClaim({ requestId: requestId(`escalation-channel-claim-${target}`), workspaceId: target,
+        taskRef: sent.value.task!.taskRef, baseRevision: sent.value.thread.revision, action: 'claim', direction: 'implements', actor })
+      if (claimed.value.kind !== 'committed') throw new Error('expected Claim to commit')
+    }
+    const stopped = await ctx.agentTeam.changeMemberStopState({ requestId: requestId('escalation-channel-stop'), workspaceId, memberId, action: 'stop-now' })
+    const host = ctx.agentTeam as unknown as {
+      escalateScheduledStop(member: AgentTeamAgentMember, receipt: typeof stopped.receipt): Promise<void>
+    }
+    const reports = (target: WorkspaceId) => ctx.agentTeam.view({ workspaceId: target }).items
+      .map(item => item.message.body).filter(body => body.includes('Stop deadline reached'))
+
+    await expect(host.escalateScheduledStop(added.status.member, stopped.receipt)).rejects.toThrow(/no Channel/)
+    expect(reports(readyId)).toHaveLength(1)
+    expect(reports(blockedId)).toHaveLength(0)
+
+    await ctx.agentTeam.joinChannel({ requestId: requestId('escalation-blocked-manager-join'), workspaceId: blockedId,
+      channelRef: blockedChannel.channel.channelRef, memberId: blockedManager.status.member.memberId })
+    await host.escalateScheduledStop(added.status.member, stopped.receipt)
+    expect(reports(readyId)).toHaveLength(1)
+    expect(reports(blockedId)).toHaveLength(1)
+    expect(reports(blockedId)[0]).toContain('@blocked-manager')
+  })
+
+  it('enforces a stop schedule end to end: graceful stop at T-30, force with escalation at the window start, continue after the window', async () => {
+    // Call 1 is the builder's Task turn; it parks at the gate so the Member is
+    // still mid-turn when its window starts — the case the schedule must stop.
+    const adapter = new GatedAdapter(1, { abruptRelease: true })
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('schedule-enforce-channel'), workspaceId, name: 'engineering', description: 'Engineering work' })
+    const builder = await ctx.agentTeam.addMember({ requestId: requestId('schedule-enforce-builder'), workspaceId, handle: 'builder', description: 'Builds changes', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const writer = await ctx.agentTeam.addMember({ requestId: requestId('schedule-enforce-writer'), workspaceId, handle: 'writer', description: 'Writes docs', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const builderAgent = ctx.agents.get(builder.status.member.sessionId)!
+    const writerAgent = ctx.agents.get(writer.status.member.sessionId)!
+    const builderId = builder.status.member.memberId
+    const writerId = writer.status.member.memberId
+    // The window opens on the next whole minute at least half an hour ahead, so
+    // every pass below runs on a clock the test chooses while the durable
+    // request times stay behind the window start on the real clock.
+    const startMs = Math.ceil(Date.now() / 60_000) * 60_000 + 30 * 60_000
+    const teamClock = (atMs: number): string => new Date(atMs + 8 * 3600_000).toISOString().slice(11, 16)
+    const stopSchedule = { enabled: true, windows: [{ start: teamClock(startMs), end: teamClock(startMs + 60 * 60_000) }] }
+    for (const added of [builder, writer]) {
+      await ctx.agentTeam.updateMember({ requestId: requestId(`schedule-enforce-schedule-${added.status.member.handle}`), memberId: added.status.member.memberId,
+        handle: added.status.member.handle, description: added.status.member.description, stopSchedule })
+    }
+    const runPass = (now: number): Promise<void> =>
+      (ctx.agentTeam as unknown as { stopScheduleMonitor: { runPass(now?: number): Promise<void> } }).stopScheduleMonitor.runPass(now)
+    const stopStateOf = (memberId: AgentTeamMemberId) => ctx.agentTeam.members().find(status => status.member.memberId === memberId)?.member.stopState
+    const bodiesContaining = (text: string): readonly string[] => ctx.agentTeam.view({ workspaceId }).items
+      .map(item => item.message.body).filter(body => body.includes(text))
+
+    // The Task's own first line calls the builder by name: the escalation
+    // quotes it without re-addressing the Member it reports on.
+    const started = await ctx.agentTeam.sendMessage({ asTask: true, requestId: requestId('schedule-enforce-task'), workspaceId,
+      channelRef: channel.channel.channelRef, body: '@builder Ship the export path', recipients: [builderId] })
+    if (started.kind !== 'committed') throw new Error(`expected committed start, received ${started.kind}`)
+    await adapter.started.promise
+    await ctx.agentTeam.readThreadForAgent(builderAgent, { requestId: requestId('schedule-enforce-read'), workspaceId, taskRef: started.task!.taskRef })
+    const claimed = await ctx.agentTeam.changeClaimForAgent(builderAgent, { requestId: requestId('schedule-enforce-claim'), workspaceId,
+      taskRef: started.task!.taskRef, action: 'claim', direction: 'implements the export path', baseRevision: started.thread.revision })
+    if (claimed.kind !== 'committed') throw new Error(`expected committed claim, received ${claimed.kind}`)
+
+    // The writer is idle, so its wrap-up turn is one scripted close.
+    adapter.enqueue(textResponse('Handover written.'))
+    try {
+      // T-30: both Members move into schedule-owned graceful stop. The writer
+      // wraps up and is on vacation before the window opens.
+      await runPass(startMs - 30 * 60_000 + 1_000)
+      expect(stopStateOf(builderId)).toMatchObject({ phase: 'stopping', mode: 'graceful', requestedBy: 'schedule' })
+      expect(builderAgent.status).toBe('running')
+      await vi.waitFor(() => { expect(stopStateOf(writerId)).toMatchObject({ phase: 'stopped', requestedBy: 'schedule' }) })
+      await writerAgent.whenIdle()
+      expect(JSON.stringify(writerAgent.session.ownEvents())).toContain('Stop-run notice')
+      expect(bodiesContaining('Stop deadline reached')).toHaveLength(0)
+
+      // The window starts while the builder is still winding down: it is
+      // stopped now, not half an hour later, and the Human hears about it.
+      await runPass(startMs + 1_000)
+      await vi.waitFor(() => { expect(stopStateOf(builderId)).toMatchObject({ phase: 'stopped', mode: 'graceful', requestedBy: 'schedule' }) })
+      adapter.release.resolve()
+      await builderAgent.whenIdle()
+      const ledger = hostLedger(ctx)
+      expect((await ledger.listClaims(agentTeamHumanActor(), { workspaceId, taskRef: started.task!.taskRef })).claims)
+        .toMatchObject([{ owner: builderId, state: 'released' }])
+      expect(ledger.tasksForWorkspace({ workspaceId }).tasks.find(task => task.taskRef === started.task!.taskRef)?.status).toBe('todo')
+      // The report names the stopped Member and quotes its Task without
+      // addressing either: a stopped Member refuses every non-Human delivery,
+      // so an `@` here would have the whole report refused.
+      const escalations = bodiesContaining('Stop deadline reached')
+      expect(escalations).toHaveLength(1)
+      expect(escalations[0]).toContain('Member builder did not finish')
+      expect(escalations[0]).toContain('＠builder')
+      expect(escalations[0]).not.toMatch(/(?<!＠)@builder/)
+      expect(escalations[0]).toContain('Unfinished Tasks needing reassignment')
+      expect(escalations[0]).toContain(started.task!.taskRef)
+      // The writer finished in time: it was neither forced nor reported.
+      expect(escalations[0]).not.toContain('writer')
+
+      // After the window both schedule-owned stops continue, each with its resume notice.
+      adapter.enqueue(textResponse('Back from the stop window.'))
+      adapter.enqueue(textResponse('Back from the stop window.'))
+      await runPass(startMs + 60 * 60_000 + 1_000)
+      await vi.waitFor(() => {
+        expect(stopStateOf(builderId)).toBeUndefined()
+        expect(stopStateOf(writerId)).toBeUndefined()
+      })
+      expect(bodiesContaining('Stop window ended')).toHaveLength(2)
+      await vi.waitFor(() => {
+        expect(builderAgent.status).toBe('idle')
+        expect(writerAgent.status).toBe('idle')
+      })
+    } finally {
+      adapter.release.resolve()
+    }
+  })
+
   it('works in a joined Workspace through the existing live Session and withdraws without disposing it', async () => {
     const adapter = new ScriptedAdapter()
     const { ctx, workspaceId, project, root, workspaces, archived } = await realHarness(adapter)
@@ -989,7 +1803,7 @@ describe('Agent Team Member lifecycle', () => {
       body: 'Agent-created task with a screenshot', attachments: [shotPath] })
     expect(shotMessage).toMatchObject({ kind: 'committed' })
     const shotThreadRef = (shotMessage as { threadRef: string }).threadRef
-    const shotHistory = ctx.agentTeam.threadHistory({ workspaceId, threadRef: shotThreadRef as never })
+    const shotHistory = await ctx.agentTeam.threadHistory({ workspaceId, threadRef: shotThreadRef as never })
     const shotFact = shotHistory.facts.find(fact => fact.kind === 'message' && fact.message.attachments !== undefined)
     expect(shotFact).toBeDefined()
     expect(shotHistory.facts.some(fact => fact.kind === 'message' && new RegExp(`\\[attachment\\] .*attachments${sep === '/' ? '\\/' : '\\\\'}v1${sep === '/' ? '\\/' : '\\\\'}`).test(fact.message?.body ?? ''))).toBe(true)
@@ -997,7 +1811,7 @@ describe('Agent Team Member lifecycle', () => {
       { action: 'start', channelRef: channel.channel.channelRef, body: 'Never committed', attachments: ['relative/shot.png'] })
     expect(rejected.isError).toBe(true)
     expect(rejected.error?.message ?? rejected.value).toMatch(/must be absolute/)
-    expect(ctx.agentTeam.threadHistory({ workspaceId, threadRef: shotThreadRef as never }).facts.some(fact => fact.kind === 'message' && fact.message?.body === 'Never committed')).toBe(false)
+    expect((await ctx.agentTeam.threadHistory({ workspaceId, threadRef: shotThreadRef as never })).facts.some(fact => fact.kind === 'message' && fact.message?.body === 'Never committed')).toBe(false)
 
     const agentStarted = await call('team_message', { action: 'start', channelRef: channel.channel.channelRef,
       body: 'Agent-created task for @human' })
@@ -1699,6 +2513,7 @@ describe('Agent Team Member lifecycle', () => {
       adapter.enqueue(textResponse('Acknowledged.'))
       await ctx.agentTeam.recoverMember({ requestId: requestId('manual-recovery'), workspaceId, memberId: builder.status.member.memberId })
       await agent.whenIdle()
+      await vi.advanceTimersByTimeAsync(0)
       await vi.advanceTimersByTimeAsync(RECOVERY_DELAY_MS)
 
       // requests: [0] the manual recovery instruction, [1] the liaison Task
@@ -1775,7 +2590,7 @@ describe('Agent Team Member lifecycle', () => {
   })
 
   it('validates the final Team tool marker during unpublished setup', async () => {
-    expect(AGENT_TEAM_TOOL_NAMES).toEqual(['team_inbox', 'team_thread', 'team_message', 'team_set_status', 'team_agree_agent_free', 'team_claim', 'team_queue', 'team_view', 'team_rate', 'team_supervise', 'team_watch', 'team_job', 'no_more_remind', 'context_rollover', 'context_checkpoint', 'context_timeline', 'context_interrupt'])
+    expect(AGENT_TEAM_TOOL_NAMES).toEqual(['team_inbox', 'team_thread', 'team_message', 'team_set_status', 'team_agree_agent_free', 'team_claim', 'team_queue', 'team_view', 'team_rate', 'team_supervise', 'team_watch', 'team_job', 'team_topic', 'no_more_remind', 'context_rollover', 'context_checkpoint', 'context_timeline', 'context_interrupt'])
     const definition = markAgentTeamPreset({ name: 'team_message' })
     expect(Reflect.get(definition, Symbol.for('@grantyuan/dsh-crew.preset'))).toBe(true)
   })
@@ -4865,6 +5680,78 @@ describe('Member supervision reset', () => {
     expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
   })
 
+  it('keeps the reset announcement when the retiring generation becomes idle during renewal', async () => {
+    const { ctx, workspaceId } = await realHarness()
+    const { added, memberId, agent } = await setupClaimedMember(ctx, workspaceId, 'supervise-reset-idle-race')
+    const host = ctx.agentTeam as unknown as {
+      renewMemberContextNow(memberId: AgentTeamMemberId, requestId: AgentTeamRequestId, resetBy: string): Promise<unknown>
+      escalateSupervisedMember(memberId: AgentTeamMemberId, trigger: 'abnormal-stop', restartAttempts: number): Promise<void>
+    }
+    const renew = host.renewMemberContextNow.bind(host)
+    vi.spyOn(host, 'renewMemberContextNow').mockImplementation(async (...args) => {
+      ctx.emit('agent/status', { agent, status: 'idle' })
+      return renew(...args)
+    })
+
+    await host.escalateSupervisedMember(memberId, 'abnormal-stop', 3)
+
+    expect(ctx.agentTeam.members().find(status => status.member.memberId === memberId)!.member.sessionId)
+      .not.toBe(added.status.member.sessionId)
+    expect(resetNotices(ctx, workspaceId)).toHaveLength(1)
+  })
+
+  it('keeps the reset announcement when a status read observes the retiring generation as healthy', async () => {
+    const { ctx, workspaceId } = await realHarness()
+    const { added, memberId, agent } = await setupClaimedMember(ctx, workspaceId, 'supervise-reset-status-race')
+    const host = ctx.agentTeam as unknown as {
+      renewMemberContextNow(memberId: AgentTeamMemberId, requestId: AgentTeamRequestId, resetBy: string): Promise<unknown>
+      escalateSupervisedMember(memberId: AgentTeamMemberId, trigger: 'abnormal-stop', restartAttempts: number): Promise<void>
+    }
+    const renew = host.renewMemberContextNow.bind(host)
+    let observedState: string | undefined
+    vi.spyOn(host, 'renewMemberContextNow').mockImplementation(async (...args) => {
+      observedState = ctx.agentTeam.supervisionStatusForAgent(agent, { workspaceId, memberId }).state
+      return renew(...args)
+    })
+
+    await host.escalateSupervisedMember(memberId, 'abnormal-stop', 3)
+
+    expect(observedState).toBe('healthy')
+    expect(ctx.agentTeam.members().find(status => status.member.memberId === memberId)!.member.sessionId)
+      .not.toBe(added.status.member.sessionId)
+    expect(resetNotices(ctx, workspaceId)).toHaveLength(1)
+  })
+
+  it('keeps a resetting escalation when a periodic pass observes a healthy retiring generation', async () => {
+    const { ctx, workspaceId } = await realHarness()
+    const { added, memberId, agent } = await setupClaimedMember(ctx, workspaceId, 'supervise-reset-pass-race')
+    const host = ctx.agentTeam as unknown as {
+      renewMemberContextNow(memberId: AgentTeamMemberId, requestId: AgentTeamRequestId, resetBy: string): Promise<unknown>
+      escalateSupervisedMember(memberId: AgentTeamMemberId, trigger: 'abnormal-stop', restartAttempts: number): Promise<void>
+    }
+    const renew = host.renewMemberContextNow.bind(host)
+    const renewalStarted = Promise.withResolvers<void>()
+    const releaseRenewal = Promise.withResolvers<void>()
+    vi.spyOn(host, 'renewMemberContextNow').mockImplementation(async (...args) => {
+      renewalStarted.resolve()
+      await releaseRenewal.promise
+      return renew(...args)
+    })
+    const escalation = host.escalateSupervisedMember(memberId, 'abnormal-stop', 3)
+    try {
+      await renewalStarted.promise
+      ctx.emit('agent/status', { agent, status: 'idle' })
+      await ctx.agentTeam.runSupervisionPass()
+    } finally {
+      releaseRenewal.resolve()
+    }
+    await escalation
+
+    expect(ctx.agentTeam.members().find(status => status.member.memberId === memberId)!.member.sessionId)
+      .not.toBe(added.status.member.sessionId)
+    expect(resetNotices(ctx, workspaceId)).toHaveLength(1)
+  })
+
   it('resets a Member that fails three turns in a row instead of nudging it on', async () => {
     const { ctx, workspaceId } = await realHarness()
     const { added, memberId, agent, taskRef } = await setupClaimedMember(ctx, workspaceId, 'supervise-oversize')
@@ -4957,10 +5844,9 @@ describe('Member supervision reset', () => {
       expect(status!.member.sessionId).not.toBe(firstSessionId)
     })
     const secondSessionId = ctx.agentTeam.members().find(status => status.member.memberId === memberId)!.member.sessionId
-    const secondAgent = ctx.agents.get(secondSessionId)
-    expect(secondAgent).toBeDefined()
+    const secondAgent = await waitFor(() => ctx.agents.get(secondSessionId))
 
-    ctx.emit('agent/error', { agent: secondAgent!, turn: 1, step: 1, error: new Error('HTTP 500 backend exploded') })
+    ctx.emit('agent/error', { agent: secondAgent, turn: 1, step: 1, error: new Error('HTTP 500 backend exploded') })
     await ctx.agentTeam.runSupervisionPass()
     // Latched: further errors open no new escalation and move no Session.
     for (let failure = 0; failure < 3; failure += 1) {
@@ -4978,9 +5864,9 @@ describe('Member supervision reset', () => {
     for (let failure = 0; failure < 3; failure += 1) {
       ctx.emit('agent/error', { agent: secondAgent!, turn: 4, step: 1, error: new Error('HTTP 500 backend exploded') })
     }
-    await vi.waitFor(() => {
+    await waitFor(() => {
       const status = ctx.agentTeam.members().find(status => status.member.memberId === memberId)
-      expect(status!.member.sessionId).not.toBe(secondSessionId)
+      return status !== undefined && status.member.sessionId !== secondSessionId ? status : undefined
     })
     expect(ctx.agentTeam.members().map(status => status.member.handle)).toEqual(['builder'])
     expect(archivedMemberOperations(ctx)).toEqual([])
@@ -5003,10 +5889,10 @@ describe('Member supervision reset', () => {
       expect(status!.member.sessionId).not.toBe(firstSessionId)
     })
     const secondSessionId = ctx.agentTeam.members().find(status => status.member.memberId === memberId)!.member.sessionId
-    const secondAgent = ctx.agents.get(secondSessionId)
-    expect(secondAgent).toBeDefined()
-    ctx.emit('agent/error', { agent: secondAgent!, turn: 1, step: 1, error: new Error('HTTP 500 backend exploded') })
+    const secondAgent = await waitFor(() => ctx.agents.get(secondSessionId))
+    ctx.emit('agent/error', { agent: secondAgent, turn: 1, step: 1, error: new Error('HTTP 500 backend exploded') })
     await ctx.agentTeam.runSupervisionPass()
+    await waitForIdle(ctx, secondAgent)
 
     // The Human acts: one manual clear-context renews the Member again (same
     // identity, fresh Session) and ends the exhausted latch.
@@ -5549,7 +6435,8 @@ describe('Agent Team member context control (ticket 01)', () => {
 
     // The judgement was for THIS delivery only: the post-renewal delivery of
     // the same dispatch must not start a second call, let alone a renewal loop.
-    await waitForIdle(ctx, ctx.agents.get(session1)!)
+    const renewedAgent = await waitFor(() => ctx.agents.get(session1))
+    await waitForIdle(ctx, renewedAgent)
     expect(adapter.judgements).toHaveLength(1)
     expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
   })

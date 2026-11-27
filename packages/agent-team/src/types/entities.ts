@@ -12,6 +12,15 @@ export type AgentTeamRequestId = Branded<'AgentTeamRequestId'>
 /** Stable identifier of one uploaded composer attachment (cache, not archive). */
 export type AgentTeamAttachmentId = Branded<'AgentTeamAttachmentId'>
 
+/** Stable identifier of one immutable Team Topic. */
+export type AgentTeamTopicName = Branded<'AgentTeamTopicName'>
+
+/** Stable identifier of one Topic broadcast; its publishing operation id. */
+export type AgentTeamTopicBroadcastId = Branded<'AgentTeamTopicBroadcastId'>
+
+/** Last ledger sequence one Member has durably consumed from the Topic Bus. */
+export type AgentTeamTopicCursor = number & Branded<'AgentTeamTopicCursor'>
+
 /** Stable identifier of one Team member. */
 export type AgentTeamMemberId = Branded<'AgentTeamMemberId'>
 
@@ -136,6 +145,41 @@ export interface AgentTeamMemberActor {
 
 export type AgentTeamActor = AgentTeamHumanActor | AgentTeamAssistantActor | AgentTeamMemberActor
 
+/** One Member's global, self-declared interest in a public Topic. */
+export interface AgentTeamTopicSubscription {
+  readonly memberId: AgentTeamMemberId
+  readonly handle: string
+  readonly topic: AgentTeamTopicName
+  readonly description: string
+  readonly subscribedAt: string
+  readonly updatedAt: string
+}
+
+/** One immutable broadcast and the recipient snapshot frozen by its commit. */
+export interface AgentTeamTopicBroadcast {
+  readonly broadcastId: AgentTeamTopicBroadcastId
+  readonly sequence: number
+  readonly occurredAt: string
+  readonly sourceWorkspaceId: WorkspaceId
+  readonly publisherMemberId: AgentTeamMemberId
+  readonly topic: AgentTeamTopicName
+  readonly body: string
+  readonly recipientMemberIds: readonly AgentTeamMemberId[]
+}
+
+/** Public Topic directory row; no private Session or Workspace content is included. */
+export interface AgentTeamTopicSummary {
+  readonly topic: AgentTeamTopicName
+  readonly subscriptions: readonly AgentTeamTopicSubscription[]
+  readonly latestBroadcast?: AgentTeamTopicBroadcast
+}
+
+/** One durable broadcast waiting in a Member's Topic delivery stream. */
+export interface AgentTeamTopicEvent {
+  readonly broadcast: AgentTeamTopicBroadcast
+  readonly cursor: AgentTeamTopicCursor
+}
+
 /** Provider route plus provider-owned model id one Member can be pinned to. */
 export interface AgentTeamModelSelection {
   readonly provider: string
@@ -228,13 +272,13 @@ export interface AgentTeamMemberStopWindow {
  * run inside the windows on the days they are effective — half an hour before
  * each window the Team Assistant tells a running Member to wrap its work up
  * (handover document, progress-and-wrap-up report to the Manager before
- * finishing, stating the stop interval), a Member still working once the
- * window starts is told to stop, and after the window ends the Assistant
- * tells it to start and ask the Manager how to carry on. Notifications only:
- * the Host never kills a turn mid-flight, because the orderly wrap-up the
- * notice asks for IS the contract. Hours no window covers carry no stop
- * expectation. Windows are evaluated independently — overlapping windows
- * share one stop meaning, and a resume notice fires once per window end.
+ * finishing, stating the stop interval). If the Member has not stopped when
+ * the window starts, the Host immediately cancels its turn, makes it
+ * unavailable, releases its Claims, and asks the Manager to reassign unfinished
+ * work. Schedule-created vacation continues after the window ends; Human-owned
+ * stop episodes are never schedule-auto-continued. Hours no window covers carry
+ * no stop expectation. Windows are evaluated independently — overlapping
+ * windows share one stop meaning, and a resume notice fires once per window end.
  */
 export interface AgentTeamMemberStopSchedule {
   readonly enabled: boolean
@@ -301,6 +345,14 @@ export const AGENT_TEAM_SELF_STATUSES = ['busy', 'idle', 'waiting', 'free'] as c
 
 /** The default declared state whenever a Member record omits the field. */
 export const AGENT_TEAM_DEFAULT_WORK_STATUS: AgentTeamMemberWorkStatus = 'idle'
+
+/** A durable vacation state that preserves the Member's live Session and context. */
+export interface AgentTeamMemberStopState {
+  readonly mode: 'graceful' | 'immediate'
+  readonly phase: 'stopping' | 'stopped'
+  readonly requestedBy: 'human' | 'schedule'
+  readonly requestedAt: string
+}
 
 /** Durable identity and lifecycle intent of one team-managed Agent. */
 export interface AgentTeamAgentMember {
@@ -414,6 +466,8 @@ export interface AgentTeamAgentMember {
    * is decided. Members written before the request existed omit the field.
    */
   readonly freeRequest?: { readonly requestedAt: string } | undefined
+  /** Present while the Member is taking a vacation or winding down its current turn. */
+  readonly stopState?: AgentTeamMemberStopState | undefined
   /**
    * Durable lifecycle state. `enabled`/`suspended` are the reversible working
    * pair; `archived` hides the Member from every surface while keeping its

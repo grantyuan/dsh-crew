@@ -24,6 +24,8 @@
 
 | 变量 | 何时需要 | 说明 |
 | --- | --- | --- |
+| `AGENT_TEAM_DISCUSSION_READ_MODEL` | 休眠的 smart-tsdb 配置 | 未设、空值、`ledger` 或 `sqlite` 保持 ledger 路由；`smart-tsdb` 可解析但激活已暂停；其他值会被拒绝 |
+| `AGENT_TEAM_SMART_TSDB_URL` | 休眠的 smart-tsdb 配置 | 暂停期间忽略，不连接也不校验凭据 |
 | `CHROME_PATH` | `test:browser`（可选） | 默认 `/usr/bin/google-chrome`；仅当沙箱 Chrome 不在默认位置时设置 |
 | `DSH_CONTEXT_CONTINUITY_DIR` | 仅隔离 checkout 场景 | 把引擎解析指向另一个 `dsh-context-continuity` checkout；日常保持未设——先找相邻目录，再退回 registry 装好的那份 |
 | `DSH_HARNESS_DIR` | 仅认证场景 | 指向带 tag 后缀的相邻 checkout；日常保持未设——默认名即契约 |
@@ -34,6 +36,17 @@
 **工作树上方不得有遗留 `node_modules`。** TypeScript `typeRoots` 与 Node 模块解析都会沿祖先目录上爬，home 目录下一次误跑 `npm install` 留下的 `node_modules\@types` 会把它的类型静默注入每次编译——实测表现为 harness 构建报出 lockfile 解释不了的 React 19 类型错误（实际锁的是 18）。全新 checkout typecheck 报出 lockfile 无法解释的类型错误时，先逐级检查祖先目录有无遗留 `node_modules`，再查代码。
 
 **checkout 指针集中化且 fail-fast。** `scripts/harness-dir.mjs` 是所有消费方（Vitest、`sync-paths`、`build-client`、`generate-typert`、浏览器/预览 runner）共同解析的单一事实源：`DSH_HARNESS_DIR` 设定时优先；其次读 `sync-paths` 写下的 `.generated-harness` 标记（测试自动跟随 facade 生成时的同一 checkout——认证轮生成后忘了带 env 也不会让两者劈叉）；最后落到默认相邻名。解析出的目录不存在时立即中止，列出相邻真实存在的 Harness checkout 与修复指引，而不是等到跑测才炸出上面那些远端症状。
+
+### 可选 smart-tsdb 讨论读取
+
+**运行时支持已暂停。** SQLite operation ledger 是唯一活跃讨论读取路径。即使同时设置两个休眠变量，Host 也不会创建读模型、校验 URL、打开 PostgreSQL pool 或连接 smart-tsdb：
+
+```sh
+export AGENT_TEAM_DISCUSSION_READ_MODEL=smart-tsdb
+export AGENT_TEAM_SMART_TSDB_URL='postgresql://user:password@host:5432/team'
+```
+
+未设、空值、`ledger` 与 `sqlite` 同样选择 ledger 路由；不支持的 mode 仍是配置错误。暂停期间无需移除变量或重启。不要删除 SQLite ledger 或已有 smart-tsdb 表；休眠 projection 只是派生数据。休眠 schema、fencing、coalescing 与 pool 行为见[存储与交付](storage-and-delivery.zh.md#可选-smart-tsdb-讨论读模型)。
 
 **引擎指针：checkout 或已安装的包。** `scripts/continuity-dir.mjs` 是 `@wowyuarm/dsh-context-continuity` 的唯一解析源：`DSH_CONTEXT_CONTINUITY_DIR` 优先，其次是相邻的 `dsh-context-continuity` checkout（对着引擎工作树开发——`link-harness-packages.mjs` 会把它链接进 `node_modules`，`generate-typert.mjs` 会把它预置进分析包），最后是根 `dependencies` 装到 `node_modules/@wowyuarm/dsh-context-continuity` 的那份（干净 checkout/CI，无需链接）。解析不到任何包布局时立即 fail-fast，并列出尝试过的候选与修法。
 

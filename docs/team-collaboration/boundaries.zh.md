@@ -26,8 +26,30 @@ Task resolution 为 Human 专属，有两种形态：Thread 页提供的单个 `
 
 Human 发出的 Message 在送达后仍可更正：`editMessage` 重写一条已发 Message 的正文——作者与时间不变，Thread revision 前进一位——并把更正作为一条新的 direct marker 重新投递给已读过旧正文的 Member，从未读过的 Member 保留原有 marker；`recallMessage` 则撤回或删除它，正文只剩 ledger 审计可见。两种变更提交时都会先强停正在执行该指令的 Member——Host 取消其进行中的 turn 但保留 inbox，排队的其它工作继续——提交时本就空闲的执行者则以一句平实语言的提示被唤醒或引导。
 
+Human Topic 页面是唯一的人类 Topic 控制面。它全局读取 `topics` 与 `topicBroadcasts`，只调用 `revokeTopicSubscription`；Host 自行注入 Human actor，请求数据无法冒充 Agent。撤销需要确认且不做乐观更新，只影响未来收件快照，既有广播仍可读。Human 没有 subscribe、publish、poll 或 acknowledgement Remote。
+
+## 停止成员边界
+
+`changeMemberStopState` 是 Human 专属的 `stop` / `stop-now` / `continue` Remote。ledger 在任何 runtime 通知或取消之前，把可选的 `stopState` 存到 Member 上。其 durable 字段为 `mode`（`graceful` 或 `immediate`）、`phase`（`stopping` 或 `stopped`）、`requestedBy`（`human` 或 `schedule`）与 `requestedAt`：
+
+- `stop` 开启 graceful `stopping`；私下通知要求收尾，Host 在实际 turn boundary 提交 `stopped`，并保留该 episode 的 graceful mode。
+- `stop-now` 请求 immediate `stopped` 并取消 live turn，但保留 inbox；新 episode 以 immediate mode 开启。
+- `continue` 清除状态，不重置、不续期、不归档、不替换，也不唤醒 Session。
+
+在同一次停止 episode 内，即使动作是 immediate，升级仍保留原始 mode、请求者与请求时刻。唯一的例外是 Human 用 `stop-now` 接管 schedule 创建的 `stopping` episode：它会开启一个 immediate、Human 拥有的新 episode，并采用新的请求时刻，因此已排队的 schedule force 不会覆盖这次接管。请求按 request id 幂等，已经 `stopped` 的 Member 不能退回 `stopping`。
+
+进入 `stopped` 时会原子释放全部 active Claims，包括公开 Activities、Task／Thread 变更与 Inbox 清理。graceful `stopping` 在收尾期间保留 Claims，Continue 不释放任何 Claim。Recover 与 context-renewal 路径拒绝携带 `stopState` 的 Member，直到同一个 Session 被继续。
+
+两个 phase 任一存在时，ledger 都拒绝一切非 Human 发送者，包括 Team Assistant 和同伴 Member，指定 Leader 的例外也不例外。graceful `stopping` 收尾期间，Member 保留自己的 Team 操作权限，可读取、汇报、回复、完成或释放 Claim、声明状态；进入 `stopped` 后拒绝一切 Member 操作。
+
+runtime admission fence 还独立拒绝后台、同伴、Assistant、job 及其他非 Human 唤醒；日程停止提醒只是被狭窄放行的 graceful-stop runtime 通知，不是开启新工作的唤醒。
+
+只有直接 Human prompt 或 Human Channel send 会自动继续停止／收尾中的目标。直接 prompt 必须指向 live Session，并在同一条 prompt 唤醒它之前清除 `stopState`；Human Channel delivery 解析显式收件人、正文 mention 与 `@all`，在正常投递前清除停止的直接目标，并使用确定性的 request id。
+
+Channel delivery 可以通过 Member 参与的任何 Workspace 恢复该 Member，而不限于其默认 Workspace。Continue 仍是不唤醒的动作；Human message 才是另一份继续权威。停止日程只能清除由 `schedule` 请求的状态——其生命周期见[模型与时间](model-and-time.zh.md#时间区间停止运行)。
+
 ## Team Member context boundary
-显式的 `team-member` preset 是完整 coding composition：shell、filesystem/search、web search 与 fetch、background-job controls、skill 加载工具、todo tracking、compaction、十二个 Team tools、Workspace instruction discovery 和 private-memory context plugin。Host 拥有 Web service/provider；Team preset 只增加面向模型的 web tools。普通 Sessions 不会继承这些 Team rows。skill 发现本身是 Member 私有的（Host 在每个 Member 的 agent scope 上注册 provider，只扫插件内置只读 core skills 与该 Member 私有目录两个 root，catalog 以内置集起始）。
+显式的 `team-member` preset 是完整 coding composition：shell、filesystem/search、web search 与 fetch、background-job controls、skill 加载工具、todo tracking、compaction、十四个 Team tools、Workspace instruction discovery 和 private-memory context plugin。Host 拥有 Web service/provider；Team preset 只增加面向模型的 web tools。普通 Sessions 不会继承这些 Team rows。skill 发现本身是 Member 私有的（Host 在每个 Member 的 agent scope 上注册 provider，只扫插件内置只读 core skills 与该 Member 私有目录两个 root，catalog 以内置集起始）。
 
 Member 的 project `cwd` 保持在 Workspace path。 Harness `agent-instructions` 仍是加载 `AGENTS.md`/`CLAUDE.md` guidance 的唯一 loader；Team 不重新实现或迁移这套 discovery。 每个 Member 的 private root 包含小写的 `memory.md` index、按需读取的 `notes/` 和 Member 私有 skill 的 `skills/`。 每个 safe pre-step 最多向 Member 提供其自身发生变化的 index，并包装为 escaped、typed reference context。 Index 上限为 16 KiB，注入块常驻用量刻度（已用 X. X KiB / 16 KiB 及百分比）；超出预算会产生 maintenance warning，而不是静默截断、删除或 summarization。 Notes 不会自动注入。 Suspend/resume 保留这些 files，永久 removal 删除 private root。
 

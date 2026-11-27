@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { Context, Service, type Volatile } from '@deepseek-ai/cordis'
-import { installModelSelection, type Agent, type AgentHandle } from '@deepseek-ai/dsh-agent'
+import { installModelSelection, type Agent, type AgentHandle, type PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
@@ -39,7 +39,7 @@ import { CONTEXT_CONTINUITY_PROJECTION_KEY, readContextTimeline, type ContextPro
 import { createTeamContextManagement, TEAM_CONTEXT_CODEC } from './context-continuity-host.ts'
 import { AGENT_TEAM_PLUGIN_ID, isAgentTeamSource } from './context-source.ts'
 import { boundaryByRef, carriedInputOf, checkpointByRef, checkpointRefFor, createTeamContextProjectionConfig, createTeamContextProjectionDefinition, foldTeamContextProjection, retainedTopicsThrough, TeamContextProjectionHost } from './context-projection.ts'
-import { AGENT_TEAM_HUMAN_HANDLE, AGENT_TEAM_HUMAN_MEMBER_ID, AGENT_TEAM_ASSISTANT_HANDLE, AGENT_TEAM_ASSISTANT_MEMBER_ID, AGENT_TEAM_RECALLED_BODY_TOMBSTONE, AgentTeamLedger, AgentTeamDeliveryBlockedError, agentTeamAssistantActor, agentTeamHumanActor, agentTeamWorkStatusOf, type AgentTeamAuthorizedAssistantReplyRequest, type AgentTeamDurableMemberResult } from './ledger.ts'
+import { AGENT_TEAM_HUMAN_HANDLE, AGENT_TEAM_HUMAN_MEMBER_ID, AGENT_TEAM_ASSISTANT_HANDLE, AGENT_TEAM_ASSISTANT_MEMBER_ID, AGENT_TEAM_RECALLED_BODY_TOMBSTONE, AgentTeamLedger, AgentTeamDeliveryBlockedError, agentTeamAssistantActor, agentTeamHumanActor, agentTeamWorkStatusOf, type AgentTeamAuthorizedAssistantReplyRequest, type AgentTeamAuthorizedChangeMemberStopStateRequest, type AgentTeamDurableMemberResult } from './ledger.ts'
 import { LedgerFence, ledgerFenceFor } from './ledger-fence.ts'
 import { AGENT_TEAM_TOOL_NAMES, BUNDLED_SKILLS_DIRECTORY, deepCopyCapabilities, deepCopyPrompt, isProtectedPromptSection, memberMemoryDirectoryName, memberMemoryDirectoryPath, MemberRuntime, promptSectionByteLength, sectionToolMapping } from './member-runtime.ts'
 import { carriedSystemPromptFromEvents, carriedSystemPromptFromSeed, carriedSystemPromptOfSession } from './member-prompt-carry.ts'
@@ -63,7 +63,8 @@ import { queueAssignmentNotice, queueAdvanceNotice, queueReassignedNotice } from
 import { freeRequestNotice, freeDecisionNotice } from './free-request.ts'
 import { clearRouteStreak, modelFailoverNoticeText, noteRouteFailure, routeKeyOf, settlePromotion, supervisionExhaustedNoticeText, type RouteFailureState } from './model-failover.ts'
 import { ModelScheduleMonitor, modelScheduleSwitchNoticeText, sameScheduleRoute, type ModelScheduleBoundary } from './model-schedule.ts'
-import { StopScheduleMonitor } from './stop-schedule.ts'
+import { StopScheduleMonitor, type StopScheduleBoundary } from './stop-schedule.ts'
+import { TeamDiscussionReadModel } from './discussion-read-model.ts'
 import { CapabilityAssessor, capabilityAssessmentText, type CapabilityAssessmentTarget } from './capability-assessment.ts'
 import { BackgroundJobRegistry, backgroundJobNoticeText, type BackgroundJob, type BackgroundJobStartInput } from './background-jobs.ts'
 import { StoredSessionReadError, StoredSessionReader, sessionFailureOf } from './stored-session-reader.ts'
@@ -83,6 +84,8 @@ import type {
   AgentTeamExternalContextEntry,
   AgentTeamExternalContextRequest,
   AgentTeamExternalContextResult,
+  AgentTeamExternalPresence,
+  AgentTeamExternalStopCompleteRequest,
   AgentTeamHeartbeatRequest,
   AgentTeamAgentMember,
   AgentTeamAgentMemberStatus,
@@ -91,6 +94,8 @@ import type {
   AgentTeamArchiveMemberRequest,
   AgentTeamArchiveMemberResult,
   AgentTeamChangeScope,
+  AgentTeamChangeMemberStopStateRequest,
+  AgentTeamChangeMemberStopStateResult,
   AgentTeamChannelRef,
   AgentTeamChangesRequest,
   AgentTeamChangesResult,
@@ -244,6 +249,21 @@ import type {
   AgentTeamStoredThreadFact,
   AgentTeamThreadReadRequest,
   AgentTeamThreadReadResult,
+  AgentTeamTopicAckRequest,
+  AgentTeamTopicAckResult,
+  AgentTeamTopicBroadcastsRequest,
+  AgentTeamTopicBroadcastsResult,
+  AgentTeamTopicRevokeSubscriptionRequest,
+  AgentTeamTopicListRequest,
+  AgentTeamTopicListResult,
+  AgentTeamTopicPollRequest,
+  AgentTeamTopicPollResult,
+  AgentTeamTopicPublishRequest,
+  AgentTeamTopicPublishResult,
+  AgentTeamTopicSubscribeRequest,
+  AgentTeamTopicSubscribeResult,
+  AgentTeamTopicUnsubscribeRequest,
+  AgentTeamTopicUnsubscribeResult,
   AgentTeamContextAdvice,
   AgentTeamMemberDiagnostic,
   AgentTeamThreadObservations,
@@ -267,6 +287,7 @@ export const AGENT_TEAM_PRESET_MARKER = Symbol.for('@grantyuan/dsh-crew.preset')
 
 
 const INBOX_NOTICE_SUMMARY = 'Team Inbox has unread work.'
+const TOPIC_NOTICE_SUMMARY = 'Team Topic broadcast available.'
 const RECOVERY_NOTICE_SUMMARY = 'Recovery: continue your interrupted work.'
 const RESET_NOTICE_SUMMARY = 'Context reset: your Session was renewed.'
 /**
@@ -455,6 +476,7 @@ function sameChangeScope(left: AgentTeamChangeScope, right: AgentTeamChangeScope
   if (left.kind === 'channel' && right.kind === 'channel') return left.channelRef === right.channelRef
   if (left.kind === 'thread' && right.kind === 'thread') return left.threadRef === right.threadRef
   if (left.kind === 'presence' && right.kind === 'presence') return left.workspaceId === right.workspaceId
+  if (left.kind === 'topics' && right.kind === 'topics') return true
   return false
 }
 
@@ -660,6 +682,7 @@ export default class AgentTeam extends TypertRemoteService {
 
   private domain?: Domain<typeof agentTeamDomainSpec>
   private ledger?: AgentTeamLedger
+  private discussionReadModel: TeamDiscussionReadModel | undefined
   private externalApi: AgentTeamExternalApi | undefined = undefined
   private externalApiPort: number | undefined = undefined
   private externalApiToken: string | undefined = undefined
@@ -726,7 +749,7 @@ export default class AgentTeam extends TypertRemoteService {
    * entry is dropped as soon as the Member reads healthy again — or, when the
    * reset did not heal it, closed into the {@link supervisionExhausted} latch.
    */
-  private readonly supervisionEscalation = new Map<AgentTeamMemberId, { trigger: SupervisionTrigger; restartAttempts: number; reset: boolean }>()
+  private readonly supervisionEscalation = new Map<AgentTeamMemberId, { trigger: SupervisionTrigger; restartAttempts: number; reset: boolean; resetting: boolean }>()
   /**
    * Members whose escalation reset did not heal them, latched for the Human:
    * the process-local end of the automatic chain. Supervision spends no
@@ -747,6 +770,7 @@ export default class AgentTeam extends TypertRemoteService {
   private readonly routeFailures = new Map<AgentTeamMemberId, RouteFailureState>()
   private readonly pressurePolicy: PressurePolicyCoordinator
   private readonly notifiedInbox = new Map<AgentTeamMemberId, string>()
+  private readonly lastTopicNoticeSequence = new Map<AgentTeamMemberId, number>()
   private attachmentGcTimer?: ReturnType<typeof setInterval> | undefined
   /**
    * New-release check behind the settings footnote. Memory-only and
@@ -779,7 +803,7 @@ export default class AgentTeam extends TypertRemoteService {
       // finalized the faulting turn and the continue opens the next one.
       setImmediate(() => {
         const agent = this.handles.get(memberId)?.agent
-        if (agent === undefined) return
+        if (agent === undefined || this.requireLedger().getMember(memberId)?.stopState !== undefined) return
         // Directive rather than a bare "continue": the live lane showed a
         // model that answers a one-word nudge with another tool-less text
         // round, spending the budget on narration. The reminder names both
@@ -824,7 +848,7 @@ export default class AgentTeam extends TypertRemoteService {
       const ledger = this.ledger
       if (ledger === undefined) return []
       return ledger.listMembers()
-        .filter(member => member.state === 'enabled')
+        .filter(member => member.state === 'enabled' && member.stopState === undefined)
         // An external Member always reads stopped (it owns no session), so
         // admitting it to the watch list would open a coercion chain that can
         // never heal — and end in the Host resetting a virtual member that has
@@ -858,14 +882,14 @@ export default class AgentTeam extends TypertRemoteService {
       const ledger = this.ledger
       if (ledger === undefined) return []
       return ledger.listMembers()
-        .filter(member => member.state === 'enabled')
+        .filter(member => member.state === 'enabled' && member.stopState === undefined)
         .map(member => member.memberId)
     },
     membersInWorkspace: workspaceId => {
       const ledger = this.ledger
       if (ledger === undefined) return []
       return ledger.listMembers()
-        .filter(member => member.state === 'enabled' && ledger.workspacesOf(member.memberId).includes(workspaceId))
+        .filter(member => member.state === 'enabled' && member.stopState === undefined && ledger.workspacesOf(member.memberId).includes(workspaceId))
         .map(member => member.memberId)
     },
     positionInWorkspace: workspaceId => this.ledger?.positionInWorkspace(workspaceId) ?? -1,
@@ -888,7 +912,7 @@ export default class AgentTeam extends TypertRemoteService {
       const ledger = this.ledger
       if (ledger === undefined) return undefined
       const leader = ledger.listMembers().find(member =>
-        member.state === 'enabled' && member.leader === true && ledger.workspacesOf(member.memberId).includes(workspaceId))
+        member.state === 'enabled' && member.stopState === undefined && member.leader === true && ledger.workspacesOf(member.memberId).includes(workspaceId))
       return leader === undefined ? undefined : { memberId: leader.memberId, handle: leader.handle }
     },
     ledgerPosition: () => this.ledger?.position() ?? -1,
@@ -917,7 +941,7 @@ export default class AgentTeam extends TypertRemoteService {
       const ledger = this.ledger
       if (ledger === undefined) return undefined
       const leader = ledger.listMembers().find(member =>
-        member.state === 'enabled' && member.leader === true && ledger.workspacesOf(member.memberId).includes(workspaceId))
+        member.state === 'enabled' && member.stopState === undefined && member.leader === true && ledger.workspacesOf(member.memberId).includes(workspaceId))
       return leader === undefined ? undefined : { memberId: leader.memberId, handle: leader.handle }
     },
     reportedToLeaderSince: (memberId, leaderId, sinceSequence) => this.ledger?.memberReportedToSince(memberId, leaderId, sinceSequence) ?? true,
@@ -948,7 +972,7 @@ export default class AgentTeam extends TypertRemoteService {
       const ledger = this.ledger
       if (ledger === undefined) return undefined
       const leader = ledger.listMembers().find(member =>
-        member.state === 'enabled' && member.leader === true && ledger.workspacesOf(member.memberId).includes(workspaceId))
+        member.state === 'enabled' && member.stopState === undefined && member.leader === true && ledger.workspacesOf(member.memberId).includes(workspaceId))
       return leader === undefined ? undefined : { memberId: leader.memberId, handle: leader.handle }
     },
     handleOf: memberId => this.ledger?.getMember(memberId)?.handle,
@@ -982,27 +1006,30 @@ export default class AgentTeam extends TypertRemoteService {
    * a duplicated switch.
    */
   private readonly modelScheduleMonitor = new ModelScheduleMonitor({
-    members: () => this.ledger?.listMembers() ?? [],
+    members: () => (this.ledger?.listMembers() ?? []).filter(member => member.stopState === undefined),
     applySwitch: async (member, desired) => this.applyScheduledSwitch(member, desired),
     remind: async (member, boundary) => { await this.announceModelScheduleSwitch(member, boundary) },
     log: message => { this.ctx.logger.warn(`agent-team: ${message}`) },
   })
   /**
-   * Time-interval stop-run scheduling: delivers the wrap-up heads-up half an
-   * hour before each stop window to a Member whose Session is live, tells a
-   * still-working Member to stop once the window has started, and tells the
-   * Member it may start again after the window ends — notifications only,
-   * because the orderly wrap-up the notice asks for is the contract. The
-   * once-per-boundary latch is process-local; the notices themselves are the
-   * durable trace.
+   * Time-interval stop-run scheduling: at T-30 commit graceful stop and ask
+   * for wrap-up; at turn/end a finished episode completes and releases its
+   * Claims; from the inclusive window start on force an unfinished Member
+   * down and escalate reassignment; after the exclusive window end continue
+   * only schedule-created vacation. Lifecycle convergence reads durable
+   * stopState/request ids, never a process-local latch.
    */
   private readonly stopScheduleMonitor = new StopScheduleMonitor({
     members: () => this.ledger?.listMembers() ?? [],
     isRunning: member => this.handles.has(member.memberId),
-    isMidTurn: member => {
-      const active = this.handles.get(member.memberId)
-      return active !== undefined && this.runningAgents.has(active.agent.id)
+    startStop: async (member, boundary) => { await this.startScheduledStop(member, boundary) },
+    forceStop: async (member, boundary) => this.forceScheduledStop(member, boundary),
+    escalate: async (member, boundary) => {
+      // Re-resolve the recorded force receipt so a failed escalation retries
+      // without another cancellation or lifecycle fact, including after restart.
+      await this.escalateScheduledStopRetry(member, boundary)
     },
+    resume: async (member, boundary) => { await this.resumeScheduledStop(member, boundary) },
     notify: async (member, body) => { await this.announceStopSchedule(member, body) },
     formatWhen: atMs => formatTeamTimestamp(new Date(atMs).toISOString()),
     log: message => { this.ctx.logger.warn(`agent-team: ${message}`) },
@@ -1381,10 +1408,14 @@ export default class AgentTeam extends TypertRemoteService {
           const settled = settlePromotion(clearRouteStreak(this.routeFailures.get(member.memberId), this.currentModelSelectionOf(member.memberId)))
           if (settled === undefined) this.routeFailures.delete(member.memberId)
           else this.routeFailures.set(member.memberId, settled)
-          // A clean turn is the Member turning healthy again: a
-          // supervision-exhausted latch ends here, and the next pass watches
-          // the Member with a fresh bring-up budget.
-          this.supervisionExhausted.delete(member.memberId)
+          // A clean turn after the reset step heals the open chain. An idle
+          // event from the retiring generation during renewal must not erase
+          // the episode before its durable Channel announcement is posted.
+          const escalation = this.supervisionEscalation.get(member.memberId)
+          if (escalation === undefined || escalation.reset) {
+            this.supervisionEscalation.delete(member.memberId)
+            this.supervisionExhausted.delete(member.memberId)
+          }
         }
         this.emitMemberPresenceChanged(member)
       }
@@ -1410,17 +1441,27 @@ export default class AgentTeam extends TypertRemoteService {
         // guard observes the round inside its append publish, so its delivery
         // defers to the next tick (an inbox mutation here would re-enter the
         // append) and then steers a still-open turn or opens the next one.
-        this.responseGuard.onAssistantMessage(memberId, classifyAssistantResponse(event.data.message.content), event.data.interrupted === true)
-        // The completion liaison reads the same round's prose for the one
-        // contract it owns: a reply opening with 拒绝继续 declines an awaited
-        // Task push. Aborted prefixes are not the Member's decision.
-        if (event.data.interrupted !== true) this.completionLiaison.onAssistantText(memberId, assistantPlainText(event.data.message.content))
+        if (this.requireLedger().getMember(memberId)?.stopState === undefined) {
+          this.responseGuard.onAssistantMessage(memberId, classifyAssistantResponse(event.data.message.content), event.data.interrupted === true)
+          // The completion liaison reads the same round's prose for the one
+          // contract it owns: a reply opening with 拒绝继续 declines an awaited
+          // Task push. Aborted prefixes are not the Member's decision.
+          if (event.data.interrupted !== true) this.completionLiaison.onAssistantText(memberId, assistantPlainText(event.data.message.content))
+        }
       }
       // The stop lane of the guard: a turn that ended is the moment the user
       // sees. A clean completion (the marker) arms the fresh-start policy for
       // the next dispatch; a stop that left work unfinished gets a bounded
       // continue reminder even when the in-loop budget already stood down.
       if (event.type === 'turn/end') {
+        const stopping = this.requireLedger().getMember(memberId)?.stopState
+        if (stopping !== undefined) {
+          if (stopping.phase === 'stopping') void this.finalizeGracefulStop(memberId, stopping.requestedAt).catch(error => {
+            this.ctx.logger.warn(`agent-team: graceful-stop finalization for '${this.memberLabel(memberId)}' failed: ${error instanceof Error ? error.message : String(error)}`)
+          })
+          this.contextManagement.onSessionEvent(memberId, handle.agent, event)
+          return
+        }
         const reasonKind = event.data.reason?.kind ?? 'unknown'
         const stopOutcome = this.responseGuard.onTurnStop(memberId, reasonKind)
         // A stop the provider forced at the output-token cap leaves the Member
@@ -1526,6 +1567,8 @@ export default class AgentTeam extends TypertRemoteService {
       this.memberActivity.clear()
       this.supervisionEscalation.clear()
       this.supervisionExhausted.clear()
+      await this.discussionReadModel?.stop().catch(() => undefined)
+      this.discussionReadModel = undefined
       await this.fence?.release()
       await domain.close()
     }, 'agentTeam.dispose')
@@ -1587,6 +1630,23 @@ export default class AgentTeam extends TypertRemoteService {
     // The gateway rides the same restore gate: it serves only after the roster
     // is settled, and its listener closes with the Host.
     await this.reconcileExternalApi()
+    await this.setupDiscussionReadModel(ledger)
+    this.recoverTopicWakes()
+  }
+
+  private async setupDiscussionReadModel(ledger: AgentTeamLedger): Promise<void> {
+    try {
+      const model = TeamDiscussionReadModel.fromEnvironment(ledger)
+      if (model === undefined) return
+      this.discussionReadModel = model
+      const health = await model.start()
+      if (health.state === 'healthy') this.ctx.logger.info('agent-team: smart-tsdb discussion read model is active')
+      else this.ctx.logger.warn(`agent-team: smart-tsdb discussion read model is degraded (${health.fallbackReason ?? 'unknown'}); SQLite remains authoritative`)
+    } catch (error) {
+      await this.discussionReadModel?.stop().catch(() => undefined)
+      this.discussionReadModel = undefined
+      this.ctx.logger.warn(`agent-team: smart-tsdb discussion read model configuration failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**
@@ -1645,6 +1705,14 @@ export default class AgentTeam extends TypertRemoteService {
   private externalCore(): AgentTeamExternalCore {
     const host = this
     return {
+      workspacesForExternalClient: () => host.ctx.workspaceRegistry.list().map(workspace => ({
+        workspaceId: workspace.id,
+        path: workspace.path,
+        title: workspace.title,
+        sessionIds: [...workspace.sessionIds],
+        createdAt: workspace.createdAt,
+        updatedAt: workspace.updatedAt,
+      })),
       addExternalMember: request => host.addExternalMember(request),
       inboxForMember: (memberId, request) => host.inboxForMember(memberId, request),
       viewForMember: (memberId, request) => host.viewForMember(memberId, request),
@@ -1653,7 +1721,15 @@ export default class AgentTeam extends TypertRemoteService {
       sendMessageForMember: (memberId, request) => host.sendMessageForMember(memberId, request),
       replyForMember: (memberId, request) => host.replyForMember(memberId, request),
       heartbeatForMember: (memberId, request) => host.heartbeatForMember(memberId, request),
+      presenceForMember: (memberId, workspaceId) => host.presenceForMember(memberId, workspaceId),
+      completeExternalMemberStop: (memberId, request) => host.completeExternalMemberStop(memberId, request),
       dmsForMember: (memberId, request) => host.dmsForMember(memberId, request),
+      topicsForMember: (memberId, request) => host.topicsForMember(memberId, request),
+      subscribeTopicForMember: (memberId, request) => host.subscribeTopicForMember(memberId, request),
+      unsubscribeTopicForMember: (memberId, request) => host.unsubscribeTopicForMember(memberId, request),
+      publishTopicForMember: (memberId, request) => host.publishTopicForMember(memberId, request),
+      pollTopicEventsForMember: (memberId, request) => host.pollTopicEventsForMember(memberId, request),
+      ackTopicEventsForMember: (memberId, request) => host.ackTopicEventsForMember(memberId, request),
       jobMessageForJob: (jobId, token, body) => host.jobMessageForJob(jobId, token, body),
       dmForMember: async (memberId, request) => {
         try {
@@ -2385,6 +2461,267 @@ export default class AgentTeam extends TypertRemoteService {
     })
   }
 
+  /** Human stop lifecycle: preserve the exact Session while changing durable vacation state. */
+  @Remote('changeMemberStopState')
+  async changeMemberStopState(request: AgentTeamChangeMemberStopStateRequest): Promise<AgentTeamChangeMemberStopStateResult> {
+    const actor = this.humanCall(request.workspaceId)
+    return this.enqueueLifecycle(async () => {
+      this.requireAccepting()
+      const handle = this.handles.get(request.memberId)
+      const idle = handle?.agent.status === 'idle'
+      const result = await this.applyMemberStopState({ ...request, actor }, {
+        cancel: request.action === 'stop-now',
+        notice: request.action === 'stop' && !idle,
+      })
+      if (request.action === 'stop' && idle && result.member.stopState?.phase === 'stopping') {
+        return await this.finalizeGracefulEpisode(result.member) ?? result
+      }
+      return result
+    })
+  }
+
+  /**
+   * The one Host execution path for Human and schedule stop transitions.
+   * Cancellation follows the durable immediate-stop commit, while graceful
+   * stop only asks the live Session to wind down. Continue never renews or
+   * resets the Session and never wakes it by itself.
+   */
+  private async applyMemberStopState(
+    request: AgentTeamAuthorizedChangeMemberStopStateRequest,
+    effects: { readonly cancel: boolean; readonly notice: boolean },
+  ): Promise<AgentTeamChangeMemberStopStateResult> {
+    const ledger = this.requireLedger()
+    const result = await ledger.changeMemberStopState(request)
+    const current = ledger.getMember(request.memberId)!
+    const stoppedEpisode = result.value.member.stopState
+    const sameStoppedEpisode = stoppedEpisode !== undefined
+      && current.sessionId === result.value.member.sessionId
+      && current.stopState?.requestedAt === stoppedEpisode.requestedAt
+      && current.stopState.phase === 'stopped'
+    try {
+      if (effects.cancel && sameStoppedEpisode) {
+        const handle = this.handles.get(request.memberId)
+        if (handle !== undefined) handle.agent.cancel({ kind: 'user' }, { keepInbox: true })
+      }
+    } finally {
+      if (result.committed || sameStoppedEpisode) {
+        this.recovery.stopTracking(request.memberId)
+        this.responseGuard.forgetMember(request.memberId)
+        this.truncationEscalation.forgetMember(request.memberId)
+        this.supervisionEscalation.delete(request.memberId)
+        this.supervisionExhausted.delete(request.memberId)
+        this.clearMemberNotificationState(request.memberId)
+        this.emitCommitted(result.value.receipt, request.action !== 'continue')
+      }
+    }
+    if (result.committed && effects.notice && current.stopState?.phase === 'stopping') {
+      this.deliverMemberStopNotice(current, this.gracefulStopNoticeText(current))
+    }
+    if (result.committed && request.action === 'stop' && current.external !== true
+      && !this.handles.has(request.memberId) && current.stopState?.phase === 'stopping') {
+      return await this.finalizeGracefulEpisode(current) ?? result.value
+    }
+    return result.value
+  }
+
+  private gracefulStopNoticeText(member: AgentTeamAgentMember): string {
+    return [
+      `@${member.handle} Graceful stop requested. Finish or safely park the current atomic action, write the handover into your private memory, report progress and unfinished work to the Manager, then end this turn.`,
+      'Your Session and context stay live. Do not start new work while stopped; the Human or the stop schedule will continue this same Session later.',
+    ].join('\n')
+  }
+
+  /** Private runtime delivery for a stop request; durable nonhuman delivery to a stopping Member stays fenced. */
+  private deliverMemberStopNotice(member: AgentTeamAgentMember, body: string, strict = false): void {
+    const stored = this.requireLedger().getMember(member.memberId)
+    if (stored?.stopState?.phase !== 'stopping') return
+    const handle = this.handles.get(member.memberId)
+    if (handle === undefined) {
+      if (strict) throw new Error(`Member '${stored.handle}' has no live Session for the stop notice`)
+      return
+    }
+    const notice = createUserMessage({
+      content: [{ type: 'text', text: body }],
+      source: { kind: AGENT_TEAM_PLUGIN_ID, form: 'notice', summary: 'Graceful Member stop requested' },
+    })
+    try {
+      if (handle.agent.status === 'idle' || handle.agent.inbox.nextTurn.some(message => message.source.kind === 'user')) handle.agent.followup(notice)
+      else handle.agent.steer(notice)
+    } catch (error) {
+      if (strict) throw error
+      this.ctx.logger.warn(`agent-team: graceful-stop notice for '${stored.handle}' was not delivered: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** Finalize one captured graceful-stop episode; a newer episode or Human continuation wins. */
+  private async finalizeGracefulEpisode(member: AgentTeamAgentMember): Promise<AgentTeamChangeMemberStopStateResult | undefined> {
+    const expectedRequestedAt = member.stopState?.requestedAt
+    if (expectedRequestedAt === undefined) return undefined
+    const ledger = this.requireLedger()
+    const current = ledger.getMember(member.memberId)
+    if (current?.sessionId !== member.sessionId || current.stopState?.requestedAt !== expectedRequestedAt || current.stopState.phase !== 'stopping') return undefined
+    try {
+      // The episode keeps its requester: a schedule-created stop that finishes
+      // in time must stay schedule-owned, or the window end could not continue it.
+      const result = await this.applyMemberStopState({
+        requestId: `member-turn-stop:${member.sessionId}:${expectedRequestedAt}` as AgentTeamRequestId,
+        workspaceId: member.workspaceId, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor(),
+        ...(member.stopState?.requestedBy === 'schedule' ? { requestedBy: 'schedule' as const } : {}),
+        expectedRequestedAt,
+      }, { cancel: false, notice: false })
+      return result
+    } catch (error) {
+      const after = ledger.getMember(member.memberId)
+      if (after?.sessionId === member.sessionId && after.stopState?.requestedAt === expectedRequestedAt && after.stopState.phase === 'stopping') throw error
+      this.ctx.logger.warn(`agent-team: graceful-stop finalization for '${member.handle}' lost a race to continue or a newer stop episode: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+
+  /** Finalize at the actual turn boundary without re-entering the lifecycle queue. */
+  private finalizeGracefulStop(memberId: AgentTeamMemberId, expectedRequestedAt?: string): Promise<void> {
+    return this.enqueueLifecycle(async () => {
+      this.requireAccepting()
+      const member = this.requireLedger().getMember(memberId)
+      if (member?.stopState?.phase !== 'stopping') return
+      if (expectedRequestedAt !== undefined && member.stopState.requestedAt !== expectedRequestedAt) return
+      await this.finalizeGracefulEpisode(member)
+    })
+  }
+
+  private scheduleStopRequestId(memberId: AgentTeamMemberId, boundary: StopScheduleBoundary, action: string): AgentTeamRequestId {
+    return `stop-schedule:${action}:${memberId}:${boundary.atMs}` as AgentTeamRequestId
+  }
+
+  private scheduleForceRequestId(memberId: AgentTeamMemberId, boundary: StopScheduleBoundary, requestedAt: string): AgentTeamRequestId {
+    return `stop-schedule:force:${memberId}:${boundary.atMs}:${requestedAt}` as AgentTeamRequestId
+  }
+
+  private async startScheduledStop(member: AgentTeamAgentMember, boundary: StopScheduleBoundary): Promise<void> {
+    const current = this.requireLedger().getMember(member.memberId)
+    if (current === undefined || current.state !== 'enabled' || current.stopState?.requestedBy === 'human' || current.stopState?.phase === 'stopped') return
+    await this.applyMemberStopState({
+      requestId: this.scheduleStopRequestId(member.memberId, boundary, 'stop'),
+      workspaceId: member.workspaceId, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor(), requestedBy: 'schedule',
+    }, { cancel: false, notice: false })
+  }
+
+  /** Force any unfinished episode; a pre-existing force commit still owes its idempotent escalation after restart. */
+  private async forceScheduledStop(member: AgentTeamAgentMember, boundary: StopScheduleBoundary): Promise<boolean> {
+    const ledger = this.requireLedger()
+    let current = ledger.getMember(member.memberId)
+    if (current?.stopState === undefined) {
+      await this.startScheduledStop(member, boundary)
+      current = ledger.getMember(member.memberId)
+    }
+    if (current?.stopState === undefined) return false
+    const requestedAt = current.stopState.requestedAt
+    const forceRequestId = this.scheduleForceRequestId(member.memberId, boundary, requestedAt)
+    let forceReceipt: AgentTeamChangeMemberStopStateResult['receipt']
+    if (current.stopState.phase === 'stopping') {
+      const forced = await this.applyMemberStopState({
+        requestId: forceRequestId, workspaceId: member.workspaceId, memberId: member.memberId,
+        action: 'stop-now', actor: agentTeamHumanActor(), requestedBy: current.stopState.requestedBy,
+        expectedRequestedAt: requestedAt,
+      }, { cancel: true, notice: false })
+      forceReceipt = forced.receipt
+    } else {
+      if (!ledger.hasCommitted(forceRequestId)) return false
+      const recorded = await this.applyMemberStopState({
+        requestId: forceRequestId, workspaceId: member.workspaceId, memberId: member.memberId,
+        action: 'stop-now', actor: agentTeamHumanActor(), requestedBy: current.stopState.requestedBy,
+        expectedRequestedAt: requestedAt,
+      }, { cancel: true, notice: false })
+      forceReceipt = recorded.receipt
+    }
+    const stopped = ledger.getMember(member.memberId)
+    return stopped?.stopState?.requestedAt === requestedAt && forceReceipt !== undefined
+  }
+
+  /** Re-resolve the durable force receipt so an escalation failed before a restart can still converge. */
+  private async escalateScheduledStopRetry(member: AgentTeamAgentMember, boundary: StopScheduleBoundary): Promise<void> {
+    const ledger = this.requireLedger()
+    const current = ledger.getMember(member.memberId)
+    if (current?.stopState === undefined) return
+    const requestedAt = current.stopState.requestedAt
+    const forceRequestId = this.scheduleForceRequestId(member.memberId, boundary, requestedAt)
+    if (!ledger.hasCommitted(forceRequestId)) return
+    const recorded = await this.applyMemberStopState({
+      requestId: forceRequestId, workspaceId: member.workspaceId, memberId: member.memberId,
+      action: 'stop-now', actor: agentTeamHumanActor(), requestedBy: current.stopState.requestedBy,
+      expectedRequestedAt: requestedAt,
+    }, { cancel: true, notice: false })
+    await this.escalateScheduledStop(current, recorded.receipt)
+  }
+
+  private async resumeScheduledStop(member: AgentTeamAgentMember, boundary: StopScheduleBoundary): Promise<void> {
+    const current = this.requireLedger().getMember(member.memberId)
+    if (current?.stopState?.requestedBy !== 'schedule') return
+    await this.applyMemberStopState({
+      requestId: `stop-schedule:continue:${member.memberId}:${current.stopState.requestedAt}` as AgentTeamRequestId,
+      workspaceId: member.workspaceId, memberId: member.memberId, action: 'continue', actor: agentTeamHumanActor(), requestedBy: 'schedule',
+    }, { cancel: false, notice: false })
+  }
+
+  /** Tell the available Manager/designated Leader and Human exactly what needs reassignment. */
+  private async escalateScheduledStop(member: AgentTeamAgentMember, receipt: AgentTeamChangeMemberStopStateResult['receipt']): Promise<void> {
+    const ledger = this.requireLedger()
+    const escalationId = `stop-schedule:escalation:${receipt.operationId}` as AgentTeamRequestId
+    const force = ledger.getOperation(receipt.operationId)
+    const released = force?.kind === 'team/member-stop-changed' ? force.data.claims : []
+    const workspaces = ledger.workspacesOf(member.memberId)
+    const tasksByWorkspace = new Map<WorkspaceId, { readonly taskRef: string; readonly subject: string; readonly status: string }[]>()
+    for (const workspaceId of workspaces) {
+      const queue = ledger.memberTasksForWorkspace({ workspaceId }).queues.find(item => item.memberId === member.memberId)
+      const tasks = ledger.tasksForWorkspace({ workspaceId }).tasks
+        .filter(task => task.status !== 'done' && task.status !== 'closed')
+        .filter(task => queue?.entries.some(entry => entry.task.taskRef === task.taskRef) === true
+          || released.some(claim => claim.taskRef === task.taskRef))
+        .map(task => ({ taskRef: task.taskRef, subject: task.subject, status: task.status }))
+      tasksByWorkspace.set(workspaceId, tasks)
+    }
+    const deliveries = workspaces.flatMap(workspaceId => {
+      const designated = this.designatedLeaderOf(workspaceId)
+      const leader = designated === undefined || designated.memberId === member.memberId ? undefined : designated
+      const channelRef = leader === undefined
+        ? ledger.channelsForMember(member.memberId, workspaceId)[0] ?? ledger.channelsInWorkspace(workspaceId)[0]?.channelRef
+        : ledger.channelsForMember(leader.memberId, workspaceId)[0]
+      if (channelRef === undefined) return []
+      const recipients = leader === undefined ? [AGENT_TEAM_HUMAN_MEMBER_ID] : [leader.memberId, AGENT_TEAM_HUMAN_MEMBER_ID]
+      const taskLines = (tasksByWorkspace.get(workspaceId) ?? [])
+        .map(task => `- [${workspaceId}] ${task.taskRef} [${task.status}] ${sanitizeQuotedText(task.subject)}`).join('\n')
+      return [{ workspaceId, leader, channelRef, recipients, taskLines }]
+    })
+    if (deliveries.length === 0) throw new Error(`Member '${member.handle}' has no Channel for the stop escalation`)
+    const deliveredWorkspaces = new Set(deliveries.map(delivery => delivery.workspaceId))
+    const failures = workspaces
+      .filter(workspaceId => !deliveredWorkspaces.has(workspaceId) && (tasksByWorkspace.get(workspaceId)?.length ?? 0) > 0)
+      .map(workspaceId => `Member '${member.handle}' has no Channel for the stop escalation in Workspace '${workspaceId}'`)
+    for (const { workspaceId, leader, channelRef, recipients, taskLines } of deliveries) {
+      const requestId = `${escalationId}:${workspaceId}` as AgentTeamRequestId
+      if (ledger.hasCommitted(requestId)) continue
+      try {
+        await this.sendMessageAs(agentTeamAssistantActor(), {
+          requestId,
+          workspaceId,
+          channelRef,
+          recipients,
+          asTask: false,
+          body: [
+            // The stopped Member is named without `@`: the report is about it, not
+            // to it, and a body mention would make it a recipient and be refused.
+            `@${this.humanHandle()}${leader === undefined ? '' : ` @${leader.handle}`} Stop deadline reached: Member ${member.handle} did not finish winding down and was force-stopped. Their live Session is preserved and active Claims were released.`,
+            taskLines === '' ? 'No unfinished assigned Tasks remain.' : `Unfinished Tasks needing reassignment:\n${taskLines}`,
+            'Manager/designated Leader: please reassign or explicitly defer every listed Task now. Human: please review the reassignment.',
+          ].join('\n'),
+        })
+      } catch (error) {
+        failures.push(`Stop escalation in Workspace '${workspaceId}' failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    if (failures.length > 0) throw new Error(failures.join('; '))
+  }
+
   /**
    * Operator nudge for a Member that stopped making progress: complete an
    * interrupted context transition, steer a continuation prompt into its live
@@ -2399,6 +2736,7 @@ export default class AgentTeam extends TypertRemoteService {
     const member = this.requireLedger().getMember(request.memberId)
     if (member === undefined || !this.requireLedger().participatesIn(request.memberId, request.workspaceId)) throw new Error(`unknown Member '${request.memberId}' in workspace '${request.workspaceId}'`)
     if (member.external === true) throw new Error(`Agent Member '${member.handle}' is an external member: it owns no session in this Host, so there is nothing to recover`)
+    if (member.stopState !== undefined) throw new Error(`Agent Member '${member.handle}' is stopped; continue the same Session before recovering it`)
     this.recovery.stopTracking(request.memberId)
     // A Human taking over the Member's runtime ends a supervision-exhausted
     // latch: the next pass watches the Member with a fresh bring-up budget.
@@ -2473,8 +2811,9 @@ export default class AgentTeam extends TypertRemoteService {
       const active = this.handles.get(request.memberId)
       if (active === undefined) throw new Error(`Agent Member '${stored.handle}' has no active session to clear`)
       if (this.runningAgents.has(active.agent.id)) throw new Error(`Agent Member '${stored.handle}' is still running; wait for the current turn to end before starting from a new context`)
-      // A Human reset is a manual intervention on the Member's runtime: it ends
-      // a supervision-exhausted latch alongside the renewal.
+      // A Human reset supersedes any automatic coercion episode as well as its
+      // exhausted latch; the fresh generation starts a new supervision streak.
+      this.supervisionEscalation.delete(request.memberId)
       this.supervisionExhausted.delete(request.memberId)
       const renewed = await this.renewMemberContextNow(request.memberId, request.requestId, 'human')
       return Object.freeze({ receipt: renewed.receipt, status: this.memberStatus(renewed.member) })
@@ -2497,6 +2836,7 @@ export default class AgentTeam extends TypertRemoteService {
     const ledger = this.requireLedger()
     const stored = ledger.getMember(memberId)
     if (stored === undefined || stored.state !== 'enabled') throw new Error(`Agent Member '${this.memberLabel(memberId)}' is not enabled; only enabled Members can start from a new context`)
+    if (stored.stopState !== undefined) throw new Error(`Agent Member '${stored.handle}' is stopped; continue the same Session before renewing its context`)
     const active = this.handles.get(memberId)
     if (active === undefined) throw new Error(`Agent Member '${stored.handle}' has no active session to clear`)
     const previousSessionId = stored.sessionId
@@ -2697,7 +3037,7 @@ export default class AgentTeam extends TypertRemoteService {
     if (ledger === undefined) return false
     const workspaces = ledger.workspacesOf(memberId)
     return ledger.listMembers().some(member =>
-      member.state === 'enabled' && member.leader === true && workspaces.some(workspaceId => ledger.workspacesOf(member.memberId).includes(workspaceId)))
+      member.state === 'enabled' && member.stopState === undefined && member.leader === true && workspaces.some(workspaceId => ledger.workspacesOf(member.memberId).includes(workspaceId)))
   }
 
   /**
@@ -3443,14 +3783,15 @@ export default class AgentTeam extends TypertRemoteService {
       if (reactivated === undefined) {
         throw new Error(`Agent Member '${stored.handle}' failed to activate its next context: ${this.memberFailures.get(memberId)?.activation ?? 'unknown error'}`)
       }
-      // The handoff is the first model-facing context of the new generation.
-      // It rides the step-priority inbox lane (steer) so a later rederived
-      // Inbox notice queues behind it instead of preempting it; carried input
-      // follows as its own turn, and the Inbox is rederived from ledger facts.
-      reactivated.agent.steer(this.contextManagement.handoffMessageFor(plan))
-      for (const message of carriedInput) reactivated.agent.followup(message)
-      const notifications = this.requireLedger().notificationFacts(rolled.member.memberId)
-      if (notifications.length > 0) this.notifyMember(reactivated.agent, carriedInput.length > 0)
+      // A stop committed while the transition was in flight preserves the new
+      // Session but suppresses every automatic handoff/carried-input wake.
+      if (rolled.member.stopState === undefined) {
+        reactivated.agent.steer(this.contextManagement.handoffMessageFor(plan))
+        for (const message of carriedInput) reactivated.agent.followup(message)
+        const notifications = this.requireLedger().notificationFacts(rolled.member.memberId)
+        if (notifications.length > 0) this.notifyMember(reactivated.agent, carriedInput.length > 0)
+        this.recoverTopicWake(rolled.member.memberId, reactivated.agent)
+      }
     })
   }
 
@@ -3488,6 +3829,7 @@ export default class AgentTeam extends TypertRemoteService {
    * snapshot whenever there is anything new to read.
    */
   private steerResume(member: AgentTeamAgentMember, text: string): void {
+    if (this.requireLedger().getMember(member.memberId)?.stopState !== undefined) throw new Error(`member '${member.handle}' is stopped`)
     const handle = this.handles.get(member.memberId)
     if (handle === undefined) throw new Error(`member '${member.handle}' has no active session`)
     const notifications = this.requireLedger().notificationFacts(member.memberId)
@@ -3566,9 +3908,10 @@ export default class AgentTeam extends TypertRemoteService {
    * is a wedge, and the policy must act on it rather than wait forever. Anything
    * the roster reports as unreachable or erroring is the abnormal stop it acts
    * on. A Member that is live and simply idle with open Claims is waiting by
-   * design. Reading healthy again drops any escalation progress and ends a
-   * supervision-exhausted latch: the chain only ever advances while the Member
-   * stays abnormal.
+   * design. A supervision pass that reads healthy again drops any escalation
+   * progress and ends a supervision-exhausted latch: the chain only ever
+   * advances while the Member stays abnormal. Status and watch reads are pure;
+   * only the periodic pass applies that healthy transition.
    */
   private supervisionStateOf(memberId: AgentTeamMemberId): MemberSupervisionState {
     const ledger = this.requireLedger()
@@ -3585,8 +3928,6 @@ export default class AgentTeam extends TypertRemoteService {
     }
     const status = this.memberStatus(member)
     if (status.availability !== 'active' || status.presence === 'error') return 'stopped'
-    this.supervisionEscalation.delete(memberId)
-    this.supervisionExhausted.delete(memberId)
     return 'healthy'
   }
 
@@ -3600,7 +3941,7 @@ export default class AgentTeam extends TypertRemoteService {
   private async restartMemberUnderSupervision(memberId: AgentTeamMemberId): Promise<void> {
     const ledger = this.requireLedger()
     const member = ledger.getMember(memberId)
-    if (member === undefined || member.state !== 'enabled') return
+    if (member === undefined || member.state !== 'enabled' || member.stopState !== undefined) return
     // An external Member is permanently session-less by design; "restarting"
     // it would build the clone the marker exists to prevent.
     if (member.external === true) return
@@ -3628,13 +3969,23 @@ export default class AgentTeam extends TypertRemoteService {
    */
   private async escalateSupervisedMember(memberId: AgentTeamMemberId, trigger: SupervisionTrigger, restartAttempts: number): Promise<void> {
     if (this.supervisionEscalation.has(memberId) || this.supervisionExhausted.has(memberId)) return
-    this.supervisionEscalation.set(memberId, { trigger, restartAttempts, reset: false })
-    await this.forceResetSupervisedMember(memberId, trigger)
+    const episode = { trigger, restartAttempts, reset: false, resetting: true }
+    this.supervisionEscalation.set(memberId, episode)
+    try {
+      await this.forceResetSupervisedMember(memberId, trigger)
+    } catch (error) {
+      if (this.supervisionEscalation.get(memberId) === episode) episode.resetting = false
+      throw error
+    }
+    // A clean turn or a concurrent supervision pass may have closed this
+    // episode while the reset awaited the lifecycle queue. Never resurrect it.
+    if (this.supervisionEscalation.get(memberId) !== episode) return
     // forceReset swallows a renewal that committed but could not reactivate —
     // that is still the reset step having run. Only a lifecycle refusal
-    // (requireAccepting) reaches here, and it leaves reset:false so the next
-    // pass retries the reset before the chain closes.
-    this.supervisionEscalation.set(memberId, { trigger, restartAttempts, reset: true })
+    // (requireAccepting) reaches the catch above and leaves reset:false so the
+    // next pass retries the reset before the chain closes.
+    episode.reset = true
+    episode.resetting = false
     await this.announceSupervisionReset(memberId, trigger, restartAttempts)
   }
 
@@ -3701,10 +4052,11 @@ export default class AgentTeam extends TypertRemoteService {
    */
   private async advanceSupervisionEscalations(): Promise<void> {
     for (const [memberId, escalation] of [...this.supervisionEscalation]) {
+      // The retiring generation can read healthy while its replacement is
+      // still committing; only the reset's own completion may close the chain.
+      if (escalation.resetting) continue
       const state = this.supervisionStateOf(memberId)
       if (state === 'healthy') {
-        // supervisionStateOf already dropped the entry and the latch on its
-        // healthy read; the deletes here keep that dependency visible.
         this.supervisionEscalation.delete(memberId)
         this.supervisionExhausted.delete(memberId)
         continue
@@ -3712,10 +4064,14 @@ export default class AgentTeam extends TypertRemoteService {
       if (state === 'settling') continue
       if (escalation.reset !== true) {
         try {
+          escalation.resetting = true
           await this.forceResetSupervisedMember(memberId, escalation.trigger)
-          this.supervisionEscalation.set(memberId, { ...escalation, reset: true })
+          if (this.supervisionEscalation.get(memberId) !== escalation) continue
+          escalation.reset = true
+          escalation.resetting = false
           await this.announceSupervisionReset(memberId, escalation.trigger, escalation.restartAttempts)
         } catch (error) {
+          if (this.supervisionEscalation.get(memberId) === escalation) escalation.resetting = false
           this.ctx.logger.warn(`agent-team: supervision force-reset for member '${memberId}' failed: ${error instanceof Error ? error.message : String(error)}`)
         }
         continue
@@ -3939,6 +4295,7 @@ export default class AgentTeam extends TypertRemoteService {
    * for the next episode, exactly like the task push.
    */
   private async pushLiaisonInterrupts(input: { readonly memberId: AgentTeamMemberId, readonly memberHandle: string, readonly interrupts: readonly LiaisonInterrupt[] }): Promise<void> {
+    if (this.requireLedger().getMember(input.memberId)?.stopState !== undefined) throw new Error(`member '${input.memberHandle}' is stopped`)
     const handle = this.handles.get(input.memberId)
     if (handle === undefined) throw new Error(`member '${input.memberHandle}' has no active session for interrupt resume`)
     const hint = createUserMessage({
@@ -3984,7 +4341,7 @@ export default class AgentTeam extends TypertRemoteService {
     await this.enqueueLifecycle(async () => {
       this.requireAccepting()
       const stored = this.requireLedger().getMember(memberId)
-      if (stored === undefined || stored.state !== 'enabled') return
+      if (stored === undefined || stored.state !== 'enabled' || stored.stopState !== undefined) return
       this.ctx.logger.warn(`agent-team: supervision force-resetting member '${stored.handle}' after ${trigger}`)
       this.clearMemberFailure(memberId, 'runtime')
       this.clearMemberFailure(memberId, 'compaction')
@@ -4102,12 +4459,16 @@ export default class AgentTeam extends TypertRemoteService {
   }
 
   /**
-   * Stop-schedule notice delivery: the same seam as the model-schedule
-   * heads-up — the Team Assistant's voice into the Member's oldest Channel
-   * with the Member as the only explicit recipient, so the ordinary Inbox
-   * path wakes it into the wrap-up (or resume) turn.
+   * Stop-schedule delivery: wrap-up is a private runtime notice while the
+   * durable stopping fence rejects Assistant Messages. Resume has cleared
+   * stopState and uses the ordinary durable Assistant Message/Inbox path.
    */
   private async announceStopSchedule(member: AgentTeamAgentMember, body: string): Promise<void> {
+    const current = this.requireLedger().getMember(member.memberId) ?? member
+    if (current.stopState !== undefined) {
+      if (current.stopState.requestedBy === 'schedule') this.deliverMemberStopNotice(current, body, true)
+      return
+    }
     const channelRef = this.requireLedger().channelsForMember(member.memberId, member.workspaceId)[0]
     if (channelRef === undefined) throw new Error(`member '${member.handle}' has no Channel in workspace '${member.workspaceId}'`)
     await this.sendMessageAs(agentTeamAssistantActor(), {
@@ -4707,6 +5068,41 @@ export default class AgentTeam extends TypertRemoteService {
     return this.externalContextOf(memberId)
   }
 
+  /** Durable vacation intent for an external poller; no live Session receives a private notice. */
+  presenceForMember(memberId: AgentTeamMemberId, workspaceId: AgentTeamViewRequest['workspaceId']): AgentTeamExternalPresence {
+    this.requireAccepting()
+    const ledger = this.requireLedger()
+    const member = ledger.getMember(memberId)
+    if (member === undefined || member.external !== true) throw new Error(`Agent Member '${memberId}' is not an external member`)
+    if (member.state !== 'enabled') throw new Error(`Agent Member '${member.handle}' is ${member.state}`)
+    if (!ledger.participatesIn(memberId, workspaceId)) throw new Error('Member is not a participant of this Workspace')
+    const stopState = member.stopState
+    return Object.freeze({
+      ...(stopState === undefined ? {} : { stopState }),
+      ...(stopState?.phase === 'stopping' ? { stopNotice: this.gracefulStopNoticeText(member) } : {}),
+    })
+  }
+
+  /** The external agent confirms its current task is finished; the Host atomically stops and releases Claims. */
+  async completeExternalMemberStop(memberId: AgentTeamMemberId, request: AgentTeamExternalStopCompleteRequest): Promise<AgentTeamChangeMemberStopStateResult> {
+    return this.enqueueLifecycle(async () => {
+      this.requireAccepting()
+      const ledger = this.requireLedger()
+      const member = ledger.getMember(memberId)
+      if (member === undefined || member.external !== true) throw new Error(`Agent Member '${memberId}' is not an external member`)
+      if (member.state !== 'enabled') throw new Error(`Agent Member '${member.handle}' is ${member.state}`)
+      if (!ledger.participatesIn(memberId, request.workspaceId)) throw new Error('Member is not a participant of this Workspace')
+      if (member.stopState === undefined || member.stopState.requestedAt !== request.expectedRequestedAt) {
+        throw new Error(`Agent Member '${member.handle}' has a different stop episode; refresh presence before completing a stop`)
+      }
+      return this.applyMemberStopState({
+        requestId: `external-stop-complete:${member.sessionId}:${request.expectedRequestedAt}` as AgentTeamRequestId,
+        workspaceId: request.workspaceId, memberId, action: 'stop-now', actor: agentTeamHumanActor(),
+        requestedBy: member.stopState.requestedBy, expectedRequestedAt: request.expectedRequestedAt,
+      }, { cancel: false, notice: false })
+    })
+  }
+
   /** The stored snapshot for one external Member, exactly as the audit page renders it. */
   private externalContextOf(memberId: AgentTeamMemberId): AgentTeamExternalContextResult {
     const beat = this.externalHeartbeats.get(memberId)
@@ -4814,7 +5210,7 @@ export default class AgentTeam extends TypertRemoteService {
       source: { kind: AGENT_TEAM_PLUGIN_ID, form: 'notice', summary: 'Instruction withdrawn by the user' } })
     for (const memberId of memberIds) {
       const handle = this.handles.get(memberId)
-      if (handle === undefined) continue
+      if (handle === undefined || this.requireLedger().getMember(memberId)?.stopState !== undefined) continue
       try {
         if (handle.agent.status === 'idle') handle.agent.followup(notice)
         else handle.agent.steer(notice)
@@ -4839,6 +5235,27 @@ export default class AgentTeam extends TypertRemoteService {
   inbox(request: AgentTeamInboxRequest): AgentTeamInbox {
     this.requireWorkspace(request.workspaceId)
     return this.requireLedger().inbox(agentTeamHumanActor(), request)
+  }
+
+  /** Human's global public Topic directory; the calling identity is always Human. */
+  @Remote('topics')
+  topics(request: AgentTeamTopicListRequest): AgentTeamTopicListResult {
+    return this.requireLedger().topics(request)
+  }
+
+  /** Human's global Topic broadcast archive with public recipient and source filters. */
+  @Remote('topicBroadcasts')
+  topicBroadcasts(request: AgentTeamTopicBroadcastsRequest): AgentTeamTopicBroadcastsResult {
+    return this.requireLedger().topicBroadcasts(request)
+  }
+
+  /** Human revocation of one Member's future Topic delivery; already-frozen broadcasts stay readable. */
+  @Remote('revokeTopicSubscription')
+  async revokeTopicSubscription(request: AgentTeamTopicRevokeSubscriptionRequest): Promise<AgentTeamTopicUnsubscribeResult> {
+    this.requireAccepting()
+    const result = await this.requireLedger().revokeTopicSubscription({ ...request, actor: agentTeamHumanActor() })
+    if (result.committed && result.value.receipt !== undefined) this.emitCommitted(result.value.receipt)
+    return result.value
   }
 
   /**
@@ -4888,9 +5305,11 @@ export default class AgentTeam extends TypertRemoteService {
 
   /** Human's non-mutating bounded Thread history. */
   @Remote('threadHistory')
-  threadHistory(request: AgentTeamThreadHistoryRequest): AgentTeamThreadHistory {
+  async threadHistory(request: AgentTeamThreadHistoryRequest): Promise<AgentTeamThreadHistory> {
     this.requireWorkspace(request.workspaceId)
-    return this.requireLedger().threadHistory(agentTeamHumanActor(), request)
+    const actor = agentTeamHumanActor()
+    if (this.discussionReadModel !== undefined) return this.discussionReadModel.threadHistory(actor, request)
+    return this.requireLedger().threadHistory(actor, request)
   }
 
   /**
@@ -4977,7 +5396,7 @@ export default class AgentTeam extends TypertRemoteService {
   private digestModelSelection(workspaceId: WorkspaceId): AgentTeamModelSelection {
     const ledger = this.requireLedger()
     const members = ledger.listMembers().filter(member =>
-      member.state === 'enabled' && ledger.workspacesOf(member.memberId).includes(workspaceId))
+      member.state === 'enabled' && member.stopState === undefined && ledger.workspacesOf(member.memberId).includes(workspaceId))
     const hostDefault = () => this.ctx.agentDefaultModel.currentSelection()
     const leader = members.find(member => member.leader === true)
     if (leader !== undefined) return leader.model ?? hostDefault()
@@ -5273,6 +5692,78 @@ export default class AgentTeam extends TypertRemoteService {
     if (request.workspaceId === undefined) return this.requireLedger().memberInbox(actor, request)
     this.requireAgentWorkspace(actor, request.workspaceId)
     return this.requireLedger().inbox(actor, { ...request, workspaceId: request.workspaceId })
+  }
+
+  topicsForMember(memberId: AgentTeamMemberId, request: AgentTeamTopicListRequest = {}): AgentTeamTopicListResult {
+    this.memberActorById(memberId)
+    return this.requireLedger().topics(request)
+  }
+
+  async subscribeTopicForMember(memberId: AgentTeamMemberId, request: AgentTeamTopicSubscribeRequest): Promise<AgentTeamTopicSubscribeResult> {
+    this.requireAccepting()
+    const result = await this.requireLedger().subscribeTopic({ ...request, actor: this.memberActorById(memberId) })
+    if (result.committed && result.value.receipt !== undefined) this.emitCommitted(result.value.receipt)
+    return result.value
+  }
+
+  async unsubscribeTopicForMember(memberId: AgentTeamMemberId, request: AgentTeamTopicUnsubscribeRequest): Promise<AgentTeamTopicUnsubscribeResult> {
+    this.requireAccepting()
+    const result = await this.requireLedger().unsubscribeTopic({ ...request, actor: this.memberActorById(memberId) })
+    if (result.committed && result.value.receipt !== undefined) this.emitCommitted(result.value.receipt)
+    return result.value
+  }
+
+  async publishTopicForMember(memberId: AgentTeamMemberId, request: AgentTeamTopicPublishRequest): Promise<AgentTeamTopicPublishResult> {
+    const result = await this.requireLedger().publishTopic({ ...request, actor: this.memberCallById(memberId, request.workspaceId) })
+    if (result.committed) this.emitCommitted(result.value.receipt)
+    return result.value
+  }
+
+  pollTopicEventsForMember(memberId: AgentTeamMemberId, request: AgentTeamTopicPollRequest = {}): AgentTeamTopicPollResult {
+    return this.requireLedger().pollTopicEvents(this.memberActorById(memberId), request)
+  }
+
+  async ackTopicEventsForMember(memberId: AgentTeamMemberId, request: AgentTeamTopicAckRequest): Promise<AgentTeamTopicAckResult> {
+    this.requireAccepting()
+    const result = await this.requireLedger().ackTopicEvents({ ...request, actor: this.memberActorById(memberId) })
+    if (result.committed && result.value.receipt !== undefined) this.emitCommitted(result.value.receipt)
+    return result.value
+  }
+
+  topicsForAgent(agent: Agent, request: AgentTeamTopicListRequest = {}): AgentTeamTopicListResult {
+    this.memberActor(agent)
+    return this.requireLedger().topics(request)
+  }
+
+  async subscribeTopicForAgent(agent: Agent, request: AgentTeamTopicSubscribeRequest): Promise<AgentTeamTopicSubscribeResult> {
+    this.requireAccepting()
+    const result = await this.requireLedger().subscribeTopic({ ...request, actor: this.memberActor(agent) })
+    if (result.committed && result.value.receipt !== undefined) this.emitCommitted(result.value.receipt)
+    return result.value
+  }
+
+  async unsubscribeTopicForAgent(agent: Agent, request: AgentTeamTopicUnsubscribeRequest): Promise<AgentTeamTopicUnsubscribeResult> {
+    this.requireAccepting()
+    const result = await this.requireLedger().unsubscribeTopic({ ...request, actor: this.memberActor(agent) })
+    if (result.committed && result.value.receipt !== undefined) this.emitCommitted(result.value.receipt)
+    return result.value
+  }
+
+  async publishTopicForAgent(agent: Agent, request: AgentTeamTopicPublishRequest): Promise<AgentTeamTopicPublishResult> {
+    const result = await this.requireLedger().publishTopic({ ...request, actor: this.memberCall(agent, request.workspaceId) })
+    if (result.committed) this.emitCommitted(result.value.receipt)
+    return result.value
+  }
+
+  pollTopicEventsForAgent(agent: Agent, request: AgentTeamTopicPollRequest = {}): AgentTeamTopicPollResult {
+    return this.requireLedger().pollTopicEvents(this.memberActor(agent), request)
+  }
+
+  async ackTopicEventsForAgent(agent: Agent, request: AgentTeamTopicAckRequest): Promise<AgentTeamTopicAckResult> {
+    this.requireAccepting()
+    const result = await this.requireLedger().ackTopicEvents({ ...request, actor: this.memberActor(agent) })
+    if (result.committed && result.value.receipt !== undefined) this.emitCommitted(result.value.receipt)
+    return result.value
   }
 
   async readThreadForAgent(agent: Agent, request: AgentTeamThreadReadRequest): Promise<AgentTeamThreadReadResult> {
@@ -6053,6 +6544,7 @@ export default class AgentTeam extends TypertRemoteService {
    * own log this never runs.
    */
   private async reconstructMissingHandoff(member: AgentTeamAgentMember, agent: Agent): Promise<void> {
+    if (this.requireLedger().getMember(member.memberId)?.stopState !== undefined) return
     const previousSessionId = agent.session.header.parentSession
       ?? this.requireLedger().previousSessionForMember(member.memberId)
     if (previousSessionId === undefined) return
@@ -6160,6 +6652,7 @@ export default class AgentTeam extends TypertRemoteService {
    * artifact, so no retry can ever read it).
    */
   private async replayCarriedInput(member: AgentTeamAgentMember, agent: Agent, generationStarted: boolean): Promise<number> {
+    if (this.requireLedger().getMember(member.memberId)?.stopState !== undefined) return 0
     const transition = this.requireLedger().lastTransitionForMember(member.memberId)
     if (transition === undefined || transition.targetSessionId !== agent.session.id) return 0
     // A generation that already started its own turns needs no previous-Session
@@ -6644,8 +7137,9 @@ export default class AgentTeam extends TypertRemoteService {
 
   private emitCommittedOutcome<T extends { readonly kind: string; readonly receipt?: AgentTeamOperationReceipt }>(
     result: { readonly committed: boolean; readonly value: T },
+    replay = false,
   ): void {
-    if (result.committed && result.value.kind === 'committed' && result.value.receipt !== undefined) this.emitCommitted(result.value.receipt)
+    if ((result.committed || replay) && result.value.kind === 'committed' && result.value.receipt !== undefined) this.emitCommitted(result.value.receipt)
   }
 
   private assertChannelMembersAvailable(memberIds: readonly AgentTeamMemberId[] | undefined): void {
@@ -6654,6 +7148,77 @@ export default class AgentTeam extends TypertRemoteService {
       if (member === undefined) throw new Error(`unknown Agent Member '${memberId}'`)
       if (this.memberStatus(member).availability !== 'active') throw new Error(`Agent Member '${memberId}' is not available for Channel membership`)
     }
+  }
+
+  private async admitStoppedMemberPrompt(agent: Agent, decision: PreStepDecision): Promise<PreStepDecision> {
+    if (decision.kind === 'reject') return decision
+    const member = this.memberForAgent(agent)
+    if (member?.stopState === undefined) return decision
+    const messages = decision.messages
+    const humanMessage = messages.find(message => message.source.kind === 'user')
+    if (humanMessage === undefined) {
+      const notices = member.stopState.phase === 'stopping' ? messages.filter(message =>
+        isAgentTeamSource(message.source) && message.source.form === 'notice'
+        && message.source.summary === 'Graceful Member stop requested') : []
+      const admitted = new Set(notices.map(message => message.id))
+      for (const message of messages) {
+        if (!admitted.has(message.id)) agent.send(message, 'next-turn', false)
+      }
+      if (notices.length > 0) return { ...decision, messages: notices }
+      // A rejected pre-step otherwise leaves the driver claiming the parked
+      // input again immediately. Abort this driver without clearing its Inbox.
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      return { kind: 'reject' }
+    }
+    const current = this.requireLedger().getMember(member.memberId)
+    if (current === undefined || current.sessionId !== agent.id || current.stopState === undefined) return decision
+    try {
+      await this.applyMemberStopState({
+        requestId: `human-prompt:continue:${current.sessionId}:${humanMessage.id}:${current.stopState.requestedAt}` as AgentTeamRequestId,
+        workspaceId: current.workspaceId, memberId: current.memberId, action: 'continue', actor: agentTeamHumanActor(),
+        expectedRequestedAt: current.stopState.requestedAt,
+      }, { cancel: false, notice: false })
+      if (this.requireLedger().getMember(current.memberId)?.stopState === undefined) return decision
+    } catch (error) {
+      this.ctx.logger.warn(`agent-team: Human-prompt continuation for '${current.handle}' failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    for (const message of messages) agent.send(message, 'next-turn', false)
+    agent.cancel({ kind: 'user' }, { keepInbox: true })
+    return { kind: 'reject' }
+  }
+
+  /** Continue only the direct recipients resolved by a durable Human Message outcome. */
+  private async continueStoppedHumanRecipients(request: {
+    readonly requestId: AgentTeamRequestId
+    readonly messageOperationId: AgentTeamOperationId
+    readonly workspaceId: WorkspaceId
+    readonly recipientMemberIds: readonly AgentTeamMemberId[]
+  }): Promise<readonly AgentTeamMemberId[]> {
+    const ledger = this.requireLedger()
+    const messageOperation = ledger.getOperation(request.messageOperationId)
+    if (messageOperation?.kind !== 'team/message-sent' && messageOperation?.kind !== 'team/thread-replied') return []
+    const messageSequence = messageOperation.sequence
+    const continued: AgentTeamMemberId[] = []
+    for (const memberId of new Set(request.recipientMemberIds)) {
+      const member = ledger.getMember(memberId)
+      if (member === undefined || !ledger.participatesIn(member.memberId, request.workspaceId) || member.stopState === undefined || member.state !== 'enabled') continue
+      const continuationRequestId = `human-delivery:continue:${request.requestId}:${member.memberId}` as AgentTeamRequestId
+      if (ledger.hasCommitted(continuationRequestId)) continue
+      const stopSequence = ledger.memberStopEpisodeSequence(member.memberId, member.stopState.requestedAt)
+      if (stopSequence === undefined || messageSequence < stopSequence) continue
+      const expectedRequestedAt = member.stopState.requestedAt
+      try {
+        await this.applyMemberStopState({
+          requestId: continuationRequestId,
+          workspaceId: request.workspaceId, memberId: member.memberId, action: 'continue', actor: agentTeamHumanActor(),
+          expectedRequestedAt,
+        }, { cancel: false, notice: false })
+      } catch (error) {
+        if (ledger.getMember(member.memberId)?.stopState?.requestedAt === expectedRequestedAt) throw error
+      }
+      if (ledger.getMember(member.memberId)?.stopState === undefined) continued.push(member.memberId)
+    }
+    return continued
   }
 
   /**
@@ -6669,17 +7234,25 @@ export default class AgentTeam extends TypertRemoteService {
       ...(metadata.length === 0 ? {} : { resolvedAttachments: metadata }),
       actor,
     })
+    const outcome = result.value
+    const continuedMemberIds: readonly AgentTeamMemberId[] = actor.kind === 'human' && outcome.kind === 'committed'
+      ? await this.continueStoppedHumanRecipients({
+          requestId: request.requestId,
+          messageOperationId: outcome.receipt.operationId,
+          workspaceId: request.workspaceId,
+          recipientMemberIds: outcome.directMarkers.map(marker => marker.memberId),
+        })
+      : []
     // The sender's fresh-context judgement is recorded before the commit is
     // emitted: emitting synchronously derives each named Member's Inbox wake,
     // and the dispatch gate reads the exemption from there.
-    if (request.keepContext === true && result.committed && result.value.kind === 'committed') this.keepFreshStartDispatch(result.value.directMarkers)
-    this.emitCommittedOutcome(result)
+    if (request.keepContext === true && result.committed && outcome.kind === 'committed') this.keepFreshStartDispatch(outcome.directMarkers)
+    this.emitCommittedOutcome(result, continuedMemberIds.length > 0)
     // A Human atomic start is the one creation boundary a fresh-start Member
     // cannot schedule itself: every mentioned fresh-policy Member resets at
     // this boundary (teammate sends and taskless messages never do) — unless
     // the sender declared this work needs the Member's live context, or the
     // model's relevance judgement says the assignment continues that work.
-    const outcome = result.value
     if ((options?.autoWorking ?? true) && result.committed && outcome.kind === 'committed') this.autoWorkingOnDelivery(actor, request.workspaceId, outcome.directMarkers)
     if (actor.kind === 'human' && request.asTask !== false && outcome.kind === 'committed') {
       for (const marker of outcome.directMarkers) {
@@ -6823,7 +7396,7 @@ export default class AgentTeam extends TypertRemoteService {
     const ledger = this.ledger
     if (ledger === undefined) return false
     const members = ledger.listMembers().filter(member =>
-      member.state === 'enabled' && ledger.workspacesOf(member.memberId).includes(workspaceId))
+      member.state === 'enabled' && member.stopState === undefined && ledger.workspacesOf(member.memberId).includes(workspaceId))
     if (members.length === 0) return false
     const agents = this.ctx.agents.list()
     const agentById = new Map(agents.map(agent => [agent.id, agent]))
@@ -6886,7 +7459,7 @@ export default class AgentTeam extends TypertRemoteService {
     const ledger = this.ledger
     if (ledger === undefined) return undefined
     const leader = ledger.listMembers().find(member =>
-      member.state === 'enabled' && member.leader === true && ledger.workspacesOf(member.memberId).includes(workspaceId))
+      member.state === 'enabled' && member.stopState === undefined && member.leader === true && ledger.workspacesOf(member.memberId).includes(workspaceId))
     return leader === undefined ? undefined : { memberId: leader.memberId, handle: leader.handle }
   }
 
@@ -6943,10 +7516,19 @@ export default class AgentTeam extends TypertRemoteService {
       ...(metadata.length === 0 ? {} : { resolvedAttachments: metadata }),
       actor,
     })
-    if (request.keepContext === true && result.committed && result.value.kind === 'committed') this.keepFreshStartDispatch(result.value.directMarkers)
-    this.emitCommittedOutcome(result)
-    if (result.committed && result.value.kind === 'committed') this.autoWorkingOnDelivery(actor, request.workspaceId, result.value.directMarkers)
-    return result.value
+    const outcome = result.value
+    const continuedMemberIds: readonly AgentTeamMemberId[] = actor.kind === 'human' && outcome.kind === 'committed'
+      ? await this.continueStoppedHumanRecipients({
+          requestId: request.requestId,
+          messageOperationId: outcome.receipt.operationId,
+          workspaceId: request.workspaceId,
+          recipientMemberIds: outcome.directMarkers.map(marker => marker.memberId),
+        })
+      : []
+    if (request.keepContext === true && result.committed && outcome.kind === 'committed') this.keepFreshStartDispatch(outcome.directMarkers)
+    this.emitCommittedOutcome(result, continuedMemberIds.length > 0)
+    if (result.committed && outcome.kind === 'committed') this.autoWorkingOnDelivery(actor, request.workspaceId, outcome.directMarkers)
+    return outcome
   }
 
   /**
@@ -6990,7 +7572,7 @@ export default class AgentTeam extends TypertRemoteService {
     for (const marker of directMarkers) {
       if (marker.memberId === AGENT_TEAM_HUMAN_MEMBER_ID) continue
       const member = ledger.getMember(marker.memberId)
-      if (member === undefined || member.state !== 'enabled') continue
+      if (member === undefined || member.state !== 'enabled' || member.stopState !== undefined) continue
       if (agentTeamWorkStatusOf(member) === 'working') continue
       void ledger.setMemberStatusByDelivery({
         requestId: randomUUID() as AgentTeamRequestId,
@@ -7187,9 +7769,12 @@ export default class AgentTeam extends TypertRemoteService {
             return { kind: 'reject' as const }
           }
           const decision = await next()
-          if (decision.kind === 'reject' || !this.contextManagement.needsAdmissionGate(agent)) return decision
-          this.contextManagement.captureClaimedInput(agent, messages)
-          return { kind: 'reject' as const }
+          if (decision.kind === 'reject') return decision
+          if (this.contextManagement.needsAdmissionGate(agent)) {
+            this.contextManagement.captureClaimedInput(agent, messages)
+            return { kind: 'reject' as const }
+          }
+          return this.admitStoppedMemberPrompt(agent, decision)
         })
         // Provider context-overflow recovery: one bounded compact-and-retry
         // sequence per failure chain through the Team-owned policy.
@@ -7375,7 +7960,10 @@ export default class AgentTeam extends TypertRemoteService {
       // never leapfrog the carried messages. A rollover activation defers the
       // wake entirely — its caller delivers the handoff (and carried input)
       // first and rederives the Inbox afterwards.
-      if (options?.deferNotify !== true) this.notifyMember(created.agent, recoveryCarried > 0)
+      if (options?.deferNotify !== true) {
+        this.notifyMember(created.agent, recoveryCarried > 0)
+        this.recoverTopicWake(member.memberId, created.agent)
+      }
     } catch (error) {
       // A failure after `handles.set()` leaves the just-created handle pointing
       // at a disposed Session. The mapping goes first so neither this dispose
@@ -7463,6 +8051,7 @@ export default class AgentTeam extends TypertRemoteService {
     if (member.state === 'inactive') return Object.freeze({ member, availability: 'inactive', presence: 'unavailable' })
     if (member.state === 'archived') return Object.freeze({ member, availability: 'archived', presence: 'unavailable' })
     if (member.state === 'suspended') return Object.freeze({ member, availability: 'suspended', presence: 'unavailable' })
+    if (member.stopState !== undefined) return Object.freeze({ member, availability: 'active', presence: 'unavailable' })
     const failures = this.memberFailures.get(member.memberId)
     if (failures?.activation !== undefined) return Object.freeze({ member, availability: 'unavailable', presence: 'unavailable', diagnostic: failures.activation })
     // An external Member owns no session ever; its presence is its heartbeat.
@@ -7556,7 +8145,7 @@ export default class AgentTeam extends TypertRemoteService {
     return this.config.ledgerDirectory
   }
 
-  private emitCommitted(receipt: AgentTeamOperationReceipt): void {
+  private emitCommitted(receipt: AgentTeamOperationReceipt, wake = true): void {
     this.ctx.emit('agent-team/committed', { receipt })
     const operation = this.ledger?.getOperation(receipt.operationId)
     if (operation === undefined) {
@@ -7565,9 +8154,11 @@ export default class AgentTeam extends TypertRemoteService {
     }
     const ledger = this.requireLedger()
     this.emitChanged(ledger.changeScopesOf(operation))
+    void this.discussionReadModel?.sync()
+    if (!wake) return
     if (operation.kind === 'team/member-workspace-joined' || operation.kind === 'team/member-workspace-left') {
       const agent = this.handles.get(operation.data.memberId)?.agent
-      if (agent !== undefined) {
+      if (agent !== undefined && this.requireLedger().getMember(operation.data.memberId)?.stopState === undefined) {
         const path = this.ctx.workspaceRegistry.get(operation.data.workspaceId)?.path
         const text = `Team participation changed: you have ${operation.kind === 'team/member-workspace-joined' ? 'joined' : 'left'} Workspace ${operation.data.workspaceId}${path === undefined ? ' (path unavailable)' : ` (${JSON.stringify(path)})`}.\nCurrent Workspace ids: ${ledger.workspacesOf(operation.data.memberId).join(', ')}. This replaces earlier participation information. Your Session and cwd have not moved.`
         const notice = createUserMessage({ content: [{ type: 'text', text }],
@@ -7580,6 +8171,9 @@ export default class AgentTeam extends TypertRemoteService {
           this.ctx.logger.warn(`agent-team: participation notice not delivered: ${error instanceof Error ? error.message : String(error)}`)
         }
       }
+    }
+    if (operation.kind === 'team/topic-published') {
+      for (const memberId of new Set(operation.data.recipientMemberIds)) this.wakeTopicMember(memberId, operation.sequence)
     }
     // Waking stays point-to-point on this per-commit broadcast: a Member is
     // summoned only when the operation names them — an added Direct marker
@@ -7644,10 +8238,50 @@ export default class AgentTeam extends TypertRemoteService {
     }
   }
 
+  private wakeTopicMember(memberId: AgentTeamMemberId, sequence: number): void {
+    if (!this.accepting) return
+    const member = this.requireLedger().getMember(memberId)
+    const handle = this.handles.get(memberId)
+    if (member === undefined || member.state !== 'enabled' || member.external === true || member.stopState !== undefined) return
+    if (handle === undefined || handle.agent.session.id !== member.sessionId) return
+    this.deliverTopicWake(member, handle.agent, sequence)
+  }
+
+  private recoverTopicWakes(): void {
+    if (!this.accepting) return
+    for (const [memberId, handle] of this.handles) this.recoverTopicWake(memberId, handle.agent)
+  }
+
+  private recoverTopicWake(memberId: AgentTeamMemberId, agent: Agent): void {
+    if (!this.accepting) return
+    const member = this.requireLedger().getMember(memberId)
+    if (member === undefined || member.state !== 'enabled' || member.external === true || member.stopState !== undefined) return
+    if (agent.session.id !== member.sessionId) return
+    const actor = { kind: 'member' as const, memberId, handle: member.handle }
+    const { cursor } = this.requireLedger().pollTopicEvents(actor, { limit: 1 })
+    const latest = this.requireLedger().topicBroadcasts({ recipientMemberId: memberId, limit: 1 }).items[0]
+    if (latest !== undefined && latest.sequence > cursor) this.deliverTopicWake(member, agent, latest.sequence)
+  }
+
+  private deliverTopicWake(member: AgentTeamAgentMember, agent: Agent, sequence: number): void {
+    if ((this.lastTopicNoticeSequence.get(member.memberId) ?? 0) >= sequence) return
+    const notice = createUserMessage({
+      content: [{ type: 'text', text: 'A Team Topic broadcast is available. Call team_topic with action=poll to read durable events, then acknowledge the consumed sequence.' }],
+      source: { kind: AGENT_TEAM_PLUGIN_ID, form: 'notice', summary: TOPIC_NOTICE_SUMMARY },
+    })
+    try {
+      if (agent.status === 'idle' || agent.inbox.nextTurn.some(message => message.source.kind === 'user')) agent.followup(notice)
+      else agent.steer(notice)
+      this.lastTopicNoticeSequence.set(member.memberId, sequence)
+    } catch (error) {
+      this.ctx.logger.warn(`agent-team: Topic wake for member '${member.handle}' was not delivered: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   /** Wake from durable unread state with bounded facts for direct and state-changing work. */
   private notifyMember(agent: Agent, sequenced = false): void {
     const member = this.memberForAgent(agent)
-    if (member === undefined || member.state !== 'enabled') return
+    if (member === undefined || member.state !== 'enabled' || member.stopState !== undefined) return
     const notifications = this.requireLedger().notificationFacts(member.memberId)
     if (notifications.length === 0) {
       this.notifiedInbox.delete(member.memberId)
@@ -7975,7 +8609,7 @@ export default class AgentTeam extends TypertRemoteService {
   }
 
   private validateChangeScope(scope: AgentTeamChangeScope | undefined): AgentTeamChangeScope | undefined {
-    if (scope === undefined) return undefined
+    if (scope === undefined || scope.kind === 'topics') return scope
     const ref = scope.kind === 'workspace' || scope.kind === 'presence' ? scope.workspaceId : scope.kind === 'channel' ? scope.channelRef : scope.threadRef
     if (typeof ref !== 'string' || ref.length === 0) throw new Error(`change scope of kind '${scope.kind}' requires a non-empty ref`)
     return scope

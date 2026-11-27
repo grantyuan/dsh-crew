@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 // runs, 2026-09-17..21). The SQLite case below keeps its own 30s argument.
 vi.setConfig({ testTimeout: 30_000 })
 import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import Storage from '@deepseek-ai/dsh-storage'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
@@ -20,7 +21,7 @@ import AgentTeam, { AGENT_TEAM_ASSISTANT_HANDLE, AGENT_TEAM_ASSISTANT_MEMBER_ID,
 import { AgentTeamLedger, agentTeamAssistantActor, agentTeamHumanActor, isThreadReadSnapshot, MAX_PENDING_INTERRUPTS } from '../src/ledger.ts'
 import { agentTeamDomainSpec } from '../src/spec.ts'
 import * as agentTeamInvariant from '../src/invariant.ts'
-import type { AgentTeamAgentMember, AgentTeamChannelRef, AgentTeamContextCheckpointRef, AgentTeamMemberActor, AgentTeamMemberId, AgentTeamMemberModelSchedule, AgentTeamMemberStopSchedule, AgentTeamOperation, AgentTeamOperationId, AgentTeamRequestId, AgentTeamScheduleRecurrence, AgentTeamTask, AgentTeamTaskRef, AgentTeamThreadReadData, AgentTeamThreadReadOperation, AgentTeamThreadReadReceipt, AgentTeamThreadReadResult, AgentTeamThreadRef } from '../src/types.ts'
+import type { AgentTeamAgentMember, AgentTeamChannelRef, AgentTeamContextCheckpointRef, AgentTeamMemberActor, AgentTeamMemberId, AgentTeamMemberModelSchedule, AgentTeamMemberStopSchedule, AgentTeamOperation, AgentTeamOperationId, AgentTeamRequestId, AgentTeamScheduleRecurrence, AgentTeamTask, AgentTeamTaskRef, AgentTeamThreadReadData, AgentTeamThreadReadOperation, AgentTeamThreadReadReceipt, AgentTeamThreadReadResult, AgentTeamThreadRef, AgentTeamTopicName } from '../src/types.ts'
 
 interface TeamHarness {
   readonly ctx: Context
@@ -127,6 +128,251 @@ async function addLedgerMember(
     channelRefs: channelRef === undefined ? [] : [channelRef as never] })
   return { member, actor: { kind: 'member', memberId: member.memberId, handle: member.handle } }
 }
+
+describe('AgentTeam durable stop state', () => {
+  it('keeps the Session and identity across graceful stop, continue, and cold replay', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    const peer = await addLedgerMember(ledger, undefined, 'member:stop-peer', '', 'peer')
+    const request = { requestId: requestId('stop'), workspaceId: alpha, memberId: member.memberId, action: 'stop' as const, actor: agentTeamHumanActor() }
+    const channel = await ledger.createChannel({ requestId: requestId('stop-channel'), workspaceId: alpha, name: 'work', description: '', memberIds: [member.memberId, peer.member.memberId], actor: agentTeamHumanActor() })
+    const stopped = await ledger.changeMemberStopState(request)
+    expect(stopped.value.member).toMatchObject({ sessionId: member.sessionId, state: 'enabled', stopState: { phase: 'stopping', mode: 'graceful', requestedBy: 'human' } })
+    expect((await ledger.changeMemberStopState(request)).committed).toBe(false)
+    await expect(ledger.sendMessage({ requestId: requestId('member-wake'), workspaceId: alpha, channelRef: channel.value.channel.channelRef, body: 'wake', recipients: [member.memberId], asTask: false, actor: peer.actor })).rejects.toThrow(/stopped/)
+    const continued = await ledger.changeMemberStopState({ requestId: requestId('continue'), workspaceId: alpha, memberId: member.memberId, action: 'continue', actor: agentTeamHumanActor() })
+    expect(continued.value.member.sessionId).toBe(member.sessionId)
+    expect(continued.value.member.stopState).toBeUndefined()
+    const replay = replayLedger(test)
+    expect(replay.getMember(member.memberId)).toEqual(continued.value.member)
+    replay.validate()
+  })
+  it('replays a stop request from a joined Workspace without changing its identity', async () => {
+    const test = await harness(new MemoryMediaPool(), [alpha, beta])
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    await ledger.joinWorkspace({ requestId: requestId('joined-stop-join'), workspaceId: beta, memberId: member.memberId, actor: agentTeamHumanActor() })
+    const request = { requestId: requestId('joined-stop'), workspaceId: beta, memberId: member.memberId, action: 'stop-now' as const, actor: agentTeamHumanActor() }
+    const first = await ledger.changeMemberStopState(request)
+
+    const replay = await ledger.changeMemberStopState(request)
+    expect(replay.committed).toBe(false)
+    expect(replay.value).toEqual(first.value)
+    expect(ledger.getMember(member.memberId)).toMatchObject({ workspaceId: alpha, stopState: { phase: 'stopped' } })
+    replayLedger(test).validate()
+  })
+  it('replays a joined-Workspace stop after the Member leaves that Workspace', async () => {
+    const test = await harness(new MemoryMediaPool(), [alpha, beta])
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    await ledger.joinWorkspace({ requestId: requestId('left-stop-join'), workspaceId: beta, memberId: member.memberId, actor: agentTeamHumanActor() })
+    const request = { requestId: requestId('left-stop'), workspaceId: beta, memberId: member.memberId, action: 'stop-now' as const, actor: agentTeamHumanActor() }
+    const first = await ledger.changeMemberStopState(request)
+    await ledger.leaveWorkspace({ requestId: requestId('left-stop-leave'), workspaceId: beta, memberId: member.memberId, actor: agentTeamHumanActor() })
+
+    const replay = await ledger.changeMemberStopState(request)
+    expect(replay.committed).toBe(false)
+    expect(replay.value).toEqual(first.value)
+    expect(ledger.workspacesOf(member.memberId)).toEqual([alpha])
+    replayLedger(test).validate()
+  })
+  it('rejects graceful finalization when the queued current episode differs from expectedRequestedAt', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    const first = await ledger.changeMemberStopState({ requestId: requestId('episode-mismatch-first'), workspaceId: alpha, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor() })
+    const continued = ledger.changeMemberStopState({ requestId: requestId('episode-mismatch-continue'), workspaceId: alpha, memberId: member.memberId, action: 'continue', actor: agentTeamHumanActor() })
+    const finalization = expect(ledger.changeMemberStopState({
+      requestId: requestId('episode-mismatch-finish'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor(),
+      expectedRequestedAt: first.value.member.stopState!.requestedAt,
+    })).rejects.toThrow(/different operation or payload/)
+    await continued
+    const current = ledger.getMember(member.memberId)
+    expect(current).toBeDefined()
+    expect(current!.stopState).toBeUndefined()
+
+    await finalization
+    expect(ledger.getMember(member.memberId)).toEqual(current)
+    replayLedger(test).validate()
+  })
+  it('finalizes only the expected graceful episode', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    const stopping = await ledger.changeMemberStopState({ requestId: requestId('expected-finish-stop'), workspaceId: alpha, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor() })
+    const expectedRequestedAt = stopping.value.member.stopState!.requestedAt
+    const request = { requestId: requestId('expected-finish'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now' as const, actor: agentTeamHumanActor(), expectedRequestedAt }
+    const stopped = await ledger.changeMemberStopState(request)
+    expect(stopped.committed).toBe(true)
+    expect(stopped.value.member.stopState).toEqual({ mode: 'graceful', phase: 'stopped', requestedBy: 'human', requestedAt: expectedRequestedAt })
+    expect((await ledger.changeMemberStopState(request)).committed).toBe(false)
+    replayLedger(test).validate()
+  })
+  it('keeps an old stop-now request id replay-safe after continue and a new episode', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    const request = { requestId: requestId('old-immediate'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now' as const, actor: agentTeamHumanActor() }
+    const first = await ledger.changeMemberStopState(request)
+    await ledger.changeMemberStopState({ requestId: requestId('old-immediate-continue'), workspaceId: alpha, memberId: member.memberId, action: 'continue', actor: agentTeamHumanActor() })
+    const second = await ledger.changeMemberStopState({ requestId: requestId('old-immediate-new'), workspaceId: alpha, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor() })
+    const current = ledger.getMember(member.memberId)
+    expect(current).toBeDefined()
+
+    const replay = await ledger.changeMemberStopState({ ...request, expectedRequestedAt: first.value.member.stopState!.requestedAt })
+    expect(replay.committed).toBe(false)
+    expect(replay.value).toEqual(first.value)
+    expect(ledger.getMember(member.memberId)).toEqual(current)
+    expect(current!.stopState?.requestedAt).toBe(second.value.member.stopState?.requestedAt)
+    replayLedger(test).validate()
+  })
+  it('rejects replay when expectedRequestedAt names a different episode than the recorded operation', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    const request = { requestId: requestId('replay-episode'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now' as const, actor: agentTeamHumanActor() }
+    await ledger.changeMemberStopState(request)
+    await expect(ledger.changeMemberStopState({ ...request, expectedRequestedAt: '2000-01-01T00:00:00.000Z' })).rejects.toThrow(/request id 'replay-episode' was reused with a different operation or payload/)
+    replayLedger(test).validate()
+  })
+  it('lets Human stop-now take ownership of a schedule-created stopping episode', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    const scheduled = await ledger.changeMemberStopState({ requestId: requestId('takeover-schedule-stop'), workspaceId: alpha, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor(), requestedBy: 'schedule' })
+    const scheduledRequestedAt = scheduled.value.member.stopState!.requestedAt
+    const takeover = await ledger.changeMemberStopState({
+      requestId: requestId('takeover-human-stop'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor(),
+      expectedRequestedAt: scheduledRequestedAt,
+    })
+    expect(takeover.committed).toBe(true)
+    expect(takeover.value.member.stopState).toEqual({ mode: 'immediate', phase: 'stopped', requestedBy: 'human', requestedAt: expect.any(String) })
+    expect(takeover.value.member.stopState!.requestedAt).not.toBe(scheduledRequestedAt)
+
+    await expect(ledger.changeMemberStopState({
+      requestId: requestId('takeover-schedule-force'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor(), requestedBy: 'schedule',
+      expectedRequestedAt: scheduledRequestedAt,
+    })).rejects.toThrow(/different operation or payload/)
+    expect(ledger.getMember(member.memberId)!.stopState).toEqual(takeover.value.member.stopState)
+    replayLedger(test).validate()
+  })
+  it('preserves ownership when Human completes an already-stopped schedule episode', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    await ledger.changeMemberStopState({ requestId: requestId('stopped-schedule-graceful'), workspaceId: alpha, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor(), requestedBy: 'schedule' })
+    const scheduled = await ledger.changeMemberStopState({ requestId: requestId('stopped-schedule-force'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor(), requestedBy: 'schedule' })
+    const repeated = await ledger.changeMemberStopState({ requestId: requestId('stopped-schedule-human'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor(), expectedRequestedAt: scheduled.value.member.stopState!.requestedAt })
+    expect(repeated.value.member.stopState).toEqual(scheduled.value.member.stopState)
+    expect(repeated.value.member.stopState).toMatchObject({ mode: 'graceful', phase: 'stopped', requestedBy: 'schedule' })
+    replayLedger(test).validate()
+  })
+  it('blocks even the designated Leader from waking a stopped Member', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    const leader = await addLedgerMember(ledger, undefined, 'member:stop-leader', '', 'leader')
+    await ledger.updateMember({ requestId: requestId('stop-designate'), memberId: leader.member.memberId, handle: leader.member.handle, description: leader.member.description, leader: true, actor: agentTeamHumanActor() })
+    const channel = await ledger.createChannel({ requestId: requestId('leader-stop-channel'), workspaceId: alpha, name: 'work', description: '', memberIds: [member.memberId, leader.member.memberId], actor: agentTeamHumanActor() })
+    await ledger.changeMemberStopState({ requestId: requestId('leader-stop'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor() })
+    await expect(ledger.sendMessage({ requestId: requestId('leader-stop-wake'), workspaceId: alpha, channelRef: channel.value.channel.channelRef, body: 'wake', recipients: [member.memberId], asTask: false, actor: leader.actor })).rejects.toThrow(/stopped/)
+    await expect(ledger.sendMessage({ requestId: requestId('stopped-send'), workspaceId: alpha, channelRef: channel.value.channel.channelRef, body: 'work', recipients: [leader.member.memberId], asTask: false, actor: { kind: 'member', memberId: member.memberId, handle: member.handle } })).rejects.toThrow(/enabled Member authority/)
+  })
+  it('releases every active Claim when immediate stop completes', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member, actor } = await addLedgerMember(ledger, undefined)
+    const channel = await ledger.createChannel({ requestId: requestId('claim-stop-channel'), workspaceId: alpha, name: 'work', description: '', memberIds: [member.memberId], actor: agentTeamHumanActor() })
+    const sent = withTask(committed((await ledger.sendMessage({ requestId: requestId('claim-stop-task'), workspaceId: alpha, channelRef: channel.value.channel.channelRef, body: 'Unfinished task', asTask: true, actor })).value))
+    await ledger.changeClaim({ requestId: requestId('claim-stop-claim'), workspaceId: alpha, taskRef: sent.task.taskRef, baseRevision: sent.thread.revision, action: 'claim', direction: 'Implement', actor })
+    await ledger.changeMemberStopState({ requestId: requestId('claim-stop'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor() })
+    const claims = await ledger.listClaims(agentTeamHumanActor(), { workspaceId: alpha, taskRef: sent.task.taskRef })
+    expect(claims.claims).toMatchObject([{ owner: member.memberId, state: 'released' }])
+    expect(ledger.tasksForWorkspace({ workspaceId: alpha }).tasks.find(task => task.taskRef === sent.task.taskRef)?.status).toBe('todo')
+    replayLedger(test).validate()
+  })
+  it('retains Claims while stopping gracefully, releases them on completion, and does not reclaim on continue', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member, actor } = await addLedgerMember(ledger, undefined)
+    const channel = await ledger.createChannel({ requestId: requestId('graceful-claim-channel'), workspaceId: alpha, name: 'work', description: '', memberIds: [member.memberId], actor: agentTeamHumanActor() })
+    const sent = withTask(committed((await ledger.sendMessage({ requestId: requestId('graceful-claim-task'), workspaceId: alpha, channelRef: channel.value.channel.channelRef, body: 'Unfinished task', asTask: true, actor })).value))
+    await ledger.changeClaim({ requestId: requestId('graceful-claim-claim'), workspaceId: alpha, taskRef: sent.task.taskRef, baseRevision: sent.thread.revision, action: 'claim', direction: 'Implement', actor })
+    const stopping = await ledger.changeMemberStopState({ requestId: requestId('graceful-claim-stop'), workspaceId: alpha, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor() })
+    expect(stopping.value.releasedClaims).toEqual([])
+    expect((await ledger.listClaims(agentTeamHumanActor(), { workspaceId: alpha, taskRef: sent.task.taskRef })).claims[0]?.state).toBe('active')
+    const stopped = await ledger.changeMemberStopState({ requestId: requestId('graceful-claim-finish'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor() })
+    expect(stopped.value.releasedClaims).toHaveLength(1)
+    expect(stopped.value.member.stopState).toMatchObject({ mode: 'graceful', phase: 'stopped' })
+    await ledger.changeMemberStopState({ requestId: requestId('graceful-claim-continue'), workspaceId: alpha, memberId: member.memberId, action: 'continue', actor: agentTeamHumanActor() })
+    expect((await ledger.listClaims(actor, { workspaceId: alpha, taskRef: sent.task.taskRef })).claims[0]?.state).toBe('released')
+    replayLedger(test).validate()
+  })
+  it('keeps wrap-up Team operations available while stopping and rejects them once stopped', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member, actor } = await addLedgerMember(ledger, undefined)
+    const channel = await ledger.createChannel({ requestId: requestId('wrap-up-channel'), workspaceId: alpha, name: 'work', description: '', memberIds: [member.memberId], actor: agentTeamHumanActor() })
+    const sent = withTask(committed((await ledger.sendMessage({ requestId: requestId('wrap-up-task'), workspaceId: alpha, channelRef: channel.value.channel.channelRef, body: 'Unfinished task', asTask: true, actor })).value))
+    const claimed = committed((await ledger.changeClaim({ requestId: requestId('wrap-up-claim'), workspaceId: alpha, taskRef: sent.task.taskRef, baseRevision: sent.thread.revision, action: 'claim', direction: 'Implement', actor })).value)
+    const reviewed = committed((await ledger.changeClaim({ requestId: requestId('wrap-up-review-claim'), workspaceId: alpha, taskRef: sent.task.taskRef, baseRevision: claimed.thread.revision, action: 'claim', direction: 'Review', actor })).value)
+    await ledger.changeMemberStopState({ requestId: requestId('wrap-up-stop'), workspaceId: alpha, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor() })
+
+    expect(() => ledger.inbox(actor, { workspaceId: alpha })).not.toThrow()
+    await expect(ledger.readThread({ requestId: requestId('wrap-up-read'), workspaceId: alpha, taskRef: sent.task.taskRef, actor })).resolves.toMatchObject({ committed: false, value: { thread: { threadRef: sent.thread.threadRef } } })
+    await expect(ledger.setMemberStatus({ requestId: requestId('wrap-up-status'), workspaceId: alpha, memberId: member.memberId, status: 'idle', actor })).resolves.toMatchObject({ committed: true })
+    const replied = committed((await ledger.reply({ requestId: requestId('wrap-up-report'), workspaceId: alpha, taskRef: sent.task.taskRef, body: 'Wrap-up report: work remains', baseRevision: reviewed.thread.revision, recipients: [AGENT_TEAM_HUMAN_MEMBER_ID], actor })).value)
+    const done = committed((await ledger.changeClaim({ requestId: requestId('wrap-up-complete'), workspaceId: alpha, taskRef: sent.task.taskRef, claimRef: reviewed.claim.claimRef, baseRevision: replied.thread.revision, action: 'done', actor })).value)
+    await expect(ledger.changeClaim({ requestId: requestId('wrap-up-release'), workspaceId: alpha, taskRef: sent.task.taskRef, claimRef: claimed.claim.claimRef, baseRevision: done.thread.revision, action: 'release', actor })).resolves.toMatchObject({ committed: true })
+    expect((await ledger.listClaims(actor, { workspaceId: alpha, taskRef: sent.task.taskRef })).claims).toEqual(expect.arrayContaining([
+      expect.objectContaining({ claimRef: claimed.claim.claimRef, state: 'released' }),
+      expect.objectContaining({ claimRef: reviewed.claim.claimRef, state: 'done' }),
+    ]))
+
+    await ledger.changeMemberStopState({ requestId: requestId('wrap-up-stopped'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor(), expectedRequestedAt: ledger.getMember(member.memberId)!.stopState!.requestedAt })
+    await expect(ledger.setMemberStatus({ requestId: requestId('after-stop-status'), workspaceId: alpha, memberId: member.memberId, status: 'idle', actor })).rejects.toThrow(/lacks enabled Member authority/)
+    expect(() => ledger.inbox(actor, { workspaceId: alpha })).toThrow(/lacks enabled Member authority/)
+    await expect(ledger.readThread({ requestId: requestId('after-stop-read'), workspaceId: alpha, taskRef: sent.task.taskRef, actor })).rejects.toThrow(/lacks enabled Member authority/)
+    replayLedger(test).validate()
+  })
+  it('rejects moving a stopped Member back into graceful stopping', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    await ledger.changeMemberStopState({ requestId: requestId('stopped-regression-stop'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor() })
+    await expect(ledger.changeMemberStopState({ requestId: requestId('stopped-regression-stop-again'), workspaceId: alpha, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor() })).rejects.toThrow(/already stopped/)
+  })
+  it('rejects a forged stop snapshot that changes another Member fact', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    await ledger.changeMemberStopState({ requestId: requestId('forged-stop-fact'), workspaceId: alpha, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor() })
+    const records = [...test.facility.get('agent_team')!.table('operations').entries()].map(([id, operation]) => {
+      const typed = operation as AgentTeamOperation
+      if (typed.kind !== 'team/member-stop-changed') return [id, typed] as [string, unknown]
+      return [id, { ...typed, data: { ...typed.data, member: { ...typed.data.member, leader: true } } }] as [string, unknown]
+    })
+    await expect(harness(storedPool(records))).rejects.toThrow(/invalid Member stop transition/)
+  })
+  it('rejects a forged graceful completion timestamp', async () => {
+    const test = await harness()
+    const ledger = replayLedger(test)
+    const { member } = await addLedgerMember(ledger, undefined)
+    const stopping = await ledger.changeMemberStopState({ requestId: requestId('forged-stop-phase-start'), workspaceId: alpha, memberId: member.memberId, action: 'stop', actor: agentTeamHumanActor() })
+    await ledger.changeMemberStopState({ requestId: requestId('forged-stop-phase-finish'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor() })
+    const records = [...test.facility.get('agent_team')!.table('operations').entries()].map(([id, operation]) => {
+      const typed = operation as AgentTeamOperation
+      if (typed.kind !== 'team/member-stop-changed') return [id, typed] as [string, unknown]
+      if (typed.data.member.stopState?.phase === 'stopped') {
+        return [id, { ...typed, data: { ...typed.data, member: { ...typed.data.member, stopState: { ...typed.data.member.stopState, requestedAt: '2099-01-01T00:00:00.000Z' } } } }] as [string, unknown]
+      }
+      return [id, { ...typed, data: { ...typed.data, member: { ...typed.data.member, stopState: { ...typed.data.member.stopState!, requestedAt: '2000-01-01T00:00:00.000Z' } } } }] as [string, unknown]
+    })
+    expect(stopping.value.member.stopState?.requestedAt).toBeDefined()
+    await expect(harness(storedPool(records))).rejects.toThrow(/invalid Member stop transition/)
+  })
+})
 
 describe('AgentTeam durable Thread Attention ledger', () => {
   it('replays Workspace participation without moving the default Workspace or Session', async () => {
@@ -2078,7 +2324,7 @@ describe('AgentTeam durable Thread Attention ledger', () => {
     const started = withTask(committed(await test.ctx.agentTeam.sendMessage({ asTask: true, requestId: requestId('start'), workspaceId: alpha, channelRef: channel.channel.channelRef, body: 'Task' })))
     const bare = started.task.taskRef.replace(/^task:/, '') as AgentTeamTaskRef
     await expect(test.ctx.agentTeam.readThread({ requestId: requestId('read'), workspaceId: alpha, taskRef: bare })).rejects.toThrow(/unknown Task ref '.+' A Task ref must start with 'task:'/)
-    expect(() => test.ctx.agentTeam.threadHistory({ workspaceId: alpha, taskRef: bare })).toThrow(/must start with 'task:'/)
+    await expect(test.ctx.agentTeam.threadHistory({ workspaceId: alpha, taskRef: bare })).rejects.toThrow(/must start with 'task:'/)
     expect(() => test.ctx.agentTeam.view({ workspaceId: alpha, channelRef: 'engineering' as never })).toThrow(/unknown Channel ref 'engineering' A Channel ref must start with 'channel:'/)
     const ledger = replayLedger(test)
     const { actor } = await addLedgerMember(ledger, channel.channel.channelRef)
@@ -2100,7 +2346,7 @@ describe('AgentTeam durable Thread Attention ledger', () => {
     const hyphenated = `${taskRef.slice(0, taskRef.indexOf('-') + 7)}` as never
     const threadPrefix = `${threadRef.slice(0, threadRef.indexOf('-') + 7)}` as never
     await expect(test.ctx.agentTeam.readThread({ requestId: requestId('read-prefix'), workspaceId: alpha, taskRef: taskPrefix })).resolves.toBeDefined()
-    expect(() => test.ctx.agentTeam.threadHistory({ workspaceId: alpha, taskRef: taskPrefix })).not.toThrow()
+    await expect(test.ctx.agentTeam.threadHistory({ workspaceId: alpha, taskRef: taskPrefix })).resolves.toBeDefined()
     await expect(test.ctx.agentTeam.readThread({ requestId: requestId('read-hyphen'), workspaceId: alpha, taskRef: hyphenated })).resolves.toBeDefined()
     await expect(test.ctx.agentTeam.readThread({ requestId: requestId('read-thread'), workspaceId: alpha, threadRef: threadPrefix })).resolves.toBeDefined()
     const ledger = replayLedger(test)
@@ -4377,5 +4623,154 @@ describe('AgentTeam question analysis records', () => {
     const cold = replayLedger(test)
     expect(cold.questionAnalyses(alpha)).toHaveLength(1)
     cold.validate()
+  })
+})
+
+describe('AgentTeam Member Topic facade', () => {
+  const topic = 'software.base.release' as AgentTeamTopicName
+
+  function bindAgents(test: TeamHarness, members: readonly AgentTeamAgentMember[]): Agent[] {
+    const agents = members.map(member => ({ id: member.sessionId }) as unknown as Agent)
+    const ledger = (test.ctx.agentTeam as unknown as { ledger: AgentTeamLedger }).ledger
+    vi.spyOn(test.ctx.agentTeam, 'memberForAgent').mockImplementation(candidate => {
+      const index = agents.indexOf(candidate)
+      return index === -1 ? undefined : ledger.getMember(members[index]!.memberId)
+    })
+    return agents
+  }
+
+  function bindAgent(test: TeamHarness, member: AgentTeamAgentMember): Agent {
+    return bindAgents(test, [member])[0]!
+  }
+
+  it('resolves one global Member identity across list, subscribe, publish, poll, unsubscribe, and ack', async () => {
+    const test = await harness(undefined, [alpha, beta])
+    const ledger = (test.ctx.agentTeam as unknown as { ledger: AgentTeamLedger }).ledger
+    const { member: publisher } = await addLedgerMember(ledger, undefined, 'member:topic-publisher', '', 'publisher')
+    const { member: subscriber } = await addLedgerMember(ledger, undefined, 'member:topic-subscriber', '', 'subscriber')
+    await ledger.joinWorkspace({ requestId: requestId('topic-subscriber-join-beta'), memberId: subscriber.memberId, workspaceId: beta, actor: agentTeamHumanActor() })
+    const [publisherAgent, subscriberAgent] = bindAgents(test, [publisher, subscriber]) as [Agent, Agent]
+    const committed: unknown[] = []
+    test.ctx.on('agent-team/committed', event => { committed.push(event.receipt) })
+
+    expect(test.ctx.agentTeam.topicsForAgent(subscriberAgent).items).toEqual([])
+    const subscribed = await test.ctx.agentTeam.subscribeTopicForAgent(subscriberAgent, {
+      requestId: requestId('topic-sub'), topic, description: 'compatibility tests',
+    })
+    expect(subscribed.subscription).toMatchObject({ memberId: subscriber.memberId, handle: 'subscriber', description: 'compatibility tests' })
+    expect(committed).toHaveLength(1)
+    expect(test.ctx.agentTeam.topicsForAgent(publisherAgent).items[0]?.subscriptions).toEqual([
+      expect.objectContaining({ memberId: subscriber.memberId, handle: 'subscriber', description: 'compatibility tests' }),
+    ])
+
+    const published = await test.ctx.agentTeam.publishTopicForAgent(publisherAgent, {
+      requestId: requestId('topic-pub'), workspaceId: alpha, topic, body: 'v2.0.0',
+    })
+    expect(published.recipientCount).toBe(1)
+    expect(published.broadcast.recipientMemberIds).toEqual([subscriber.memberId])
+    expect(committed).toHaveLength(2)
+    const polled = test.ctx.agentTeam.pollTopicEventsForAgent(subscriberAgent)
+    expect(polled.events.map(event => event.broadcast.body)).toEqual(['v2.0.0'])
+    const acknowledged = await test.ctx.agentTeam.ackTopicEventsForAgent(subscriberAgent, {
+      requestId: requestId('topic-ack'), throughSequence: polled.nextCursor!,
+    })
+    expect(acknowledged.throughSequence).toBe(published.broadcast.sequence)
+    expect(test.ctx.agentTeam.pollTopicEventsForAgent(subscriberAgent).events).toEqual([])
+    expect(committed).toHaveLength(3)
+
+    const unsubscribed = await test.ctx.agentTeam.unsubscribeTopicForAgent(subscriberAgent, {
+      requestId: requestId('topic-unsub'), topic,
+    })
+    expect(unsubscribed.active).toBe(false)
+    expect(test.ctx.agentTeam.topicsForAgent(publisherAgent).items[0]?.subscriptions).toEqual([])
+    expect(committed).toHaveLength(4)
+  })
+
+  it('emits a committed Topic notification only once across identical subscribe, unsubscribe, and ack retries', async () => {
+    const test = await harness(undefined, [alpha, beta])
+    const ledger = (test.ctx.agentTeam as unknown as { ledger: AgentTeamLedger }).ledger
+    const { member } = await addLedgerMember(ledger, undefined, 'member:topic-notifications', '', 'notifications')
+    const agent = bindAgent(test, member)
+    const committed: unknown[] = []
+    test.ctx.on('agent-team/committed', event => { committed.push(event.receipt) })
+    const subscription = { requestId: requestId('topic-sub-retry'), topic, description: 'retry tests' }
+    await test.ctx.agentTeam.subscribeTopicForAgent(agent, subscription)
+    await test.ctx.agentTeam.subscribeTopicForAgent(agent, subscription)
+    const unsubscription = { requestId: requestId('topic-unsub-retry'), topic }
+    await test.ctx.agentTeam.unsubscribeTopicForAgent(agent, unsubscription)
+    await test.ctx.agentTeam.unsubscribeTopicForAgent(agent, unsubscription)
+    const acknowledgement = { requestId: requestId('topic-ack-retry'), throughSequence: 0 }
+    await test.ctx.agentTeam.ackTopicEventsForAgent(agent, acknowledgement)
+    await test.ctx.agentTeam.ackTopicEventsForAgent(agent, acknowledgement)
+
+    expect(committed).toHaveLength(3)
+  })
+
+  it('requires source Workspace participation and emits only the first identical commit', async () => {
+    const test = await harness(undefined, [alpha, beta])
+    const ledger = (test.ctx.agentTeam as unknown as { ledger: AgentTeamLedger }).ledger
+    const { member } = await addLedgerMember(ledger, undefined, 'member:topic-source', '', 'source')
+    const agent = bindAgent(test, member)
+    const committed: unknown[] = []
+    test.ctx.on('agent-team/committed', event => { committed.push(event.receipt) })
+
+    await expect(test.ctx.agentTeam.publishTopicForAgent(agent, {
+      requestId: requestId('topic-wrong-workspace'), workspaceId: beta, topic, body: 'wrong source',
+    })).rejects.toThrow(/another Workspace/)
+    const request = { requestId: requestId('topic-source-pub'), workspaceId: alpha, topic, body: 'release' }
+    const first = await test.ctx.agentTeam.publishTopicForAgent(agent, request)
+    const retry = await test.ctx.agentTeam.publishTopicForAgent(agent, request)
+    expect(retry.broadcast).toEqual(first.broadcast)
+    expect(committed).toHaveLength(1)
+
+    const beforeNoop = ledger.currentSequence()
+    const noop = await test.ctx.agentTeam.unsubscribeTopicForAgent(agent, { requestId: requestId('topic-noop-unsub'), topic })
+    expect(noop).toMatchObject({ active: false, receipt: expect.any(Object) })
+    expect(ledger.currentSequence()).toBe(beforeNoop + 1)
+    expect(committed).toHaveLength(2)
+  })
+
+  it('refuses global Topic mutations once Host disposal starts', async () => {
+    const test = await harness()
+    const ledger = (test.ctx.agentTeam as unknown as { ledger: AgentTeamLedger }).ledger
+    const { member } = await addLedgerMember(ledger, undefined, 'member:topic-disposing', '', 'disposing')
+    const agent = bindAgent(test, member)
+    const host = test.ctx.agentTeam
+    const disposal = test.fiber.dispose()
+    await vi.waitFor(() => {
+      expect((host as unknown as { accepting: boolean }).accepting).toBe(false)
+    })
+
+    await expect(host.subscribeTopicForAgent(agent, {
+      requestId: requestId('topic-disposing-sub'), topic, description: 'too late',
+    })).rejects.toThrow(/shutting down/)
+    await expect(host.unsubscribeTopicForAgent(agent, {
+      requestId: requestId('topic-disposing-unsub'), topic,
+    })).rejects.toThrow(/shutting down/)
+    await expect(host.ackTopicEventsForAgent(agent, {
+      requestId: requestId('topic-disposing-ack'), throughSequence: 0,
+    })).rejects.toThrow(/shutting down/)
+    await disposal
+  })
+
+  it('rejects non-Members and stopped Members from Topic writes', async () => {
+    const test = await harness()
+    const ledger = (test.ctx.agentTeam as unknown as { ledger: AgentTeamLedger }).ledger
+    const { member } = await addLedgerMember(ledger, undefined, 'member:topic-stopped', '', 'stopped')
+    const agent = bindAgent(test, member)
+    const stranger = { id: 'session:ordinary' } as unknown as Agent
+    await expect(test.ctx.agentTeam.subscribeTopicForAgent(stranger, {
+      requestId: requestId('topic-stranger'), topic, description: 'not a Member',
+    })).rejects.toThrow(/not an active Team Member/)
+
+    await ledger.changeMemberStopState({
+      requestId: requestId('topic-stop'), workspaceId: alpha, memberId: member.memberId, action: 'stop-now', actor: agentTeamHumanActor(),
+    })
+    await expect(test.ctx.agentTeam.subscribeTopicForAgent(agent, {
+      requestId: requestId('topic-stopped-sub'), topic, description: 'too late',
+    })).rejects.toThrow(/enabled Member authority/)
+    await expect(test.ctx.agentTeam.publishTopicForAgent(agent, {
+      requestId: requestId('topic-stopped-pub'), workspaceId: alpha, topic, body: 'too late',
+    })).rejects.toThrow(/enabled Member authority/)
   })
 })

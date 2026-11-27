@@ -1,14 +1,15 @@
+import type { AgentTeamMemberId, AgentTeamMessageRef } from '@grantyuan/dsh-crew/types'
 import type { ISidebarRight } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { TeamNavigationActions, TeamTabFace, TeamThreadOrigin } from './navigation.ts'
 import { teamChannelAddress, teamThreadAddress } from './team-address.ts'
-import { TEAM_MESSAGES_KIND, TEAM_SESSION_HISTORY_KIND, TEAM_TASKS_KIND } from './team-tab-types.ts'
+import { TEAM_MESSAGES_KIND, TEAM_SESSION_HISTORY_KIND, TEAM_TASKS_KIND, TEAM_TOPICS_KIND } from './team-tab-types.ts'
 
 /**
  * The landing controller: one Team navigation face becomes one tab in the
  * shipped right Sidebar. Channels and Threads ride their `dsh-resource://team`
  * address (same address reveals the standing tab, different ones become tabs
- * beside each other); the list pages open as page types by kind; session
- * history carries its branded Member id as page params. An overview face lands
+ * beside each other); the list pages open as page types by kind; session history
+ * and Agent message archives carry their branded Member id as page params. An overview face lands
  * no tab — the column keeps whatever the Human last stood on.
  *
  * Without a mounted Session surface the Sidebar's commands throw: that is the
@@ -26,9 +27,11 @@ export interface TeamThreadOpenParams {
   readonly taskNumber?: number
   readonly threadOrigin?: TeamThreadOrigin
   readonly focusSequence?: number
+  readonly locateMessageRef?: AgentTeamMessageRef
+  readonly locateMemberId?: AgentTeamMemberId
 }
 
-export function openTeamTabFor(face: TeamTabFace, sidebarRight: ISidebarRight, focusSequence?: number): void {
+export function openTeamTabFor(face: TeamTabFace, sidebarRight: ISidebarRight, focusSequence?: number, locateMessageRef?: AgentTeamMessageRef): void {
   try {
     switch (face.kind) {
       case 'channel':
@@ -43,6 +46,8 @@ export function openTeamTabFor(face: TeamTabFace, sidebarRight: ISidebarRight, f
               ...(face.taskNumber === undefined ? {} : { taskNumber: face.taskNumber }),
               ...(face.threadOrigin === undefined ? {} : { threadOrigin: face.threadOrigin }),
               ...(focusSequence === undefined ? {} : { focusSequence }),
+              ...(locateMessageRef === undefined ? {} : { locateMessageRef }),
+              ...(locateMessageRef === undefined || face.memberId === undefined ? {} : { locateMemberId: face.memberId }),
             } satisfies TeamThreadOpenParams as never,
           })
         }
@@ -50,8 +55,16 @@ export function openTeamTabFor(face: TeamTabFace, sidebarRight: ISidebarRight, f
       case 'tasks':
         sidebarRight.openTab(TEAM_TASKS_KIND)
         break
+      case 'topics':
+        sidebarRight.openTab(TEAM_TOPICS_KIND)
+        break
       case 'messages':
-        sidebarRight.openTab(TEAM_MESSAGES_KIND)
+        sidebarRight.openTab(TEAM_MESSAGES_KIND, face.memberId === undefined ? undefined : {
+          params: {
+            memberId: face.memberId,
+            ...(face.workspaceId === undefined ? {} : { workspaceId: face.workspaceId }),
+          },
+        })
         break
       case 'sessionHistory':
         if (face.memberId !== undefined) sidebarRight.openTab(TEAM_SESSION_HISTORY_KIND, { params: { memberId: face.memberId, ...(face.workspaceId === undefined ? {} : { workspaceId: face.workspaceId }) } })
@@ -80,16 +93,20 @@ export function withTeamSidebarTabs(actions: TeamNavigationActions, land: () => 
       actions.selectChannel(channelRef)
       land()
     },
-    selectThread: (threadRef, channelRef, taskRef, taskNumber, origin, focusSequence) => {
-      actions.selectThread(threadRef, channelRef, taskRef, taskNumber, origin, focusSequence)
+    selectThread: (threadRef, channelRef, taskRef, taskNumber, origin, focusSequence, locateMessageRef, locateMemberId) => {
+      actions.selectThread(threadRef, channelRef, taskRef, taskNumber, origin, focusSequence, locateMessageRef, locateMemberId)
       land()
     },
     selectTasks: () => {
       actions.selectTasks()
       land()
     },
-    selectMessages: () => {
-      actions.selectMessages()
+    selectTopics: () => {
+      actions.selectTopics()
+      land()
+    },
+    selectMessages: memberId => {
+      actions.selectMessages(memberId)
       land()
     },
     selectSessionHistory: memberId => {

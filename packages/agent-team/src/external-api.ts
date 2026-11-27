@@ -19,19 +19,25 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { AGENT_TEAM_TOPIC_PAGE_MAX, agentTeamTopicBodySchema, agentTeamTopicDescriptionSchema, agentTeamTopicNameSchema } from './topics.ts'
 import type {
   AgentTeamAddExternalMemberRequest,
   AgentTeamAddMemberResult,
+  AgentTeamChangeMemberStopStateResult,
   AgentTeamDmRequest,
   AgentTeamDmResult,
   AgentTeamExternalContextEntry,
   AgentTeamExternalContextResult,
+  AgentTeamExternalWorkspace,
+  AgentTeamExternalWorkspaceListResult,
   AgentTeamHeartbeatRequest,
   AgentTeamInbox,
   AgentTeamJobMessageResult,
   AgentTeamMemberId,
+  AgentTeamExternalPresence,
+  AgentTeamExternalStopCompleteRequest,
   AgentTeamReplyRequest,
   AgentTeamReplyResult,
   AgentTeamRequestId,
@@ -41,6 +47,19 @@ import type {
   AgentTeamThreadHistoryRequest,
   AgentTeamThreadReadRequest,
   AgentTeamThreadReadResult,
+  AgentTeamTopicAckRequest,
+  AgentTeamTopicAckResult,
+  AgentTeamTopicListRequest,
+  AgentTeamTopicListResult,
+  AgentTeamTopicName,
+  AgentTeamTopicPollRequest,
+  AgentTeamTopicPollResult,
+  AgentTeamTopicPublishRequest,
+  AgentTeamTopicPublishResult,
+  AgentTeamTopicSubscribeRequest,
+  AgentTeamTopicSubscribeResult,
+  AgentTeamTopicUnsubscribeRequest,
+  AgentTeamTopicUnsubscribeResult,
   AgentTeamView,
   AgentTeamViewRequest,
 } from './types.ts'
@@ -59,6 +78,7 @@ const EXTERNAL_CLIENT_DIRECTORY = join(dirname(fileURLToPath(import.meta.url)), 
  * directly; tests substitute a ledger-backed adapter.
  */
 export interface AgentTeamExternalCore {
+  workspacesForExternalClient(): readonly AgentTeamExternalWorkspace[]
   addExternalMember(request: AgentTeamAddExternalMemberRequest): Promise<AgentTeamAddMemberResult>
   inboxForMember(memberId: AgentTeamMemberId, request: { readonly workspaceId: AgentTeamViewRequest['workspaceId']; readonly limit?: number }): AgentTeamInbox
   viewForMember(memberId: AgentTeamMemberId, request: AgentTeamViewRequest): AgentTeamView
@@ -72,6 +92,8 @@ export interface AgentTeamExternalCore {
    * Member's presence freshness from it.
    */
   heartbeatForMember(memberId: AgentTeamMemberId, request: AgentTeamHeartbeatRequest): Promise<AgentTeamExternalContextResult>
+  presenceForMember(memberId: AgentTeamMemberId, workspaceId: AgentTeamViewRequest['workspaceId']): AgentTeamExternalPresence
+  completeExternalMemberStop(memberId: AgentTeamMemberId, request: AgentTeamExternalStopCompleteRequest): Promise<AgentTeamChangeMemberStopStateResult>
   /**
    * The member's DM poll: DMs reach internal members through their live
    * sessions and never enter the Inbox, so this is how an external member
@@ -88,6 +110,12 @@ export interface AgentTeamExternalCore {
    * that reached the ledger durably is a 200, not a failure.
    */
   dmForMember(memberId: AgentTeamMemberId, request: AgentTeamDmRequest): Promise<AgentTeamDmResult | AgentTeamExternalDmUndelivered>
+  topicsForMember(memberId: AgentTeamMemberId, request?: AgentTeamTopicListRequest): AgentTeamTopicListResult
+  subscribeTopicForMember(memberId: AgentTeamMemberId, request: AgentTeamTopicSubscribeRequest): Promise<AgentTeamTopicSubscribeResult>
+  unsubscribeTopicForMember(memberId: AgentTeamMemberId, request: AgentTeamTopicUnsubscribeRequest): Promise<AgentTeamTopicUnsubscribeResult>
+  publishTopicForMember(memberId: AgentTeamMemberId, request: AgentTeamTopicPublishRequest): Promise<AgentTeamTopicPublishResult>
+  pollTopicEventsForMember(memberId: AgentTeamMemberId, request?: AgentTeamTopicPollRequest): AgentTeamTopicPollResult
+  ackTopicEventsForMember(memberId: AgentTeamMemberId, request: AgentTeamTopicAckRequest): Promise<AgentTeamTopicAckResult>
   /**
    * One background job's script report, authenticated by the job token the
    * Host spawned the child with (never a member credential). The Host owns
@@ -110,6 +138,8 @@ export interface AgentTeamExternalJoinResult {
   readonly memberId: AgentTeamMemberId
   readonly handle: string
   readonly token: string
+  readonly workspaceId: AgentTeamViewRequest['workspaceId']
+  readonly workspacePath?: string | undefined
   readonly workspaceIds: readonly string[]
 }
 
@@ -181,22 +211,41 @@ export class AgentTeamExternalApi {
       // GET / — the one address an operator hands over: a bootstrap page that
       // names both public client files absolutely.
       if (request.method === 'GET' && url.pathname === '/') return this.serveIndex(request, response)
+      // GET /agent-team/workspaces — discovery is boot-authenticated, never member-authenticated.
+      if (request.method === 'GET' && url.pathname === '/agent-team/workspaces') {
+        this.authorizeBoot(request)
+        const result: AgentTeamExternalWorkspaceListResult = { workspaces: this.core.workspacesForExternalClient() }
+        return this.respond(response, 200, result)
+      }
       // GET /agent-team/client/<file> — the bootstrap downloads; public by design.
       if (request.method === 'GET' && segments[0] === 'agent-team' && segments[1] === 'client' && segments.length === 3) {
         return await this.serveClientFile(segments[2]!, response)
       }
       if (segments[0] !== 'agent-team' || segments[1] === undefined || segments.length < 3) return this.respond(response, 404, { error: { kind: 'not-found', message: 'unknown route' } })
-      const workspaceId = decodeURIComponent(segments[1]!) as AgentTeamViewRequest['workspaceId']
+      const workspaceSelector = this.decode(segments[1]!, 'Workspace selector')
       if (request.method === 'POST' && segments[2] === 'members' && segments.length === 3) {
-        return await this.join(workspaceId, request, response)
+        return await this.join(workspaceSelector, request, response)
       }
       // A background job's script report: authenticated by the one-time job
       // token the Host spawned the child with, never a member credential, so
       // it resolves before member auth. `X-Agent-Team-Job` names the job.
       if (request.method === 'POST' && segments[2] === 'jobs' && segments.length === 5 && segments[4] === 'message') {
-        return await this.jobMessage(decodeURIComponent(segments[3]!), request, response)
+        return await this.jobMessage(this.decode(segments[3]!, 'job id'), request, response)
       }
       const memberId = this.authenticate(request)
+      const workspaceId = this.resolveWorkspace(workspaceSelector).workspaceId
+      if (request.method === 'GET' && segments[2] === 'presence' && segments.length === 3) {
+        return this.respond(response, 200, this.core.presenceForMember(memberId, workspaceId))
+      }
+      if (request.method === 'POST' && segments[2] === 'stop-complete' && segments.length === 3) {
+        const body = await this.readJsonBody(request)
+        if (typeof body.expectedRequestedAt !== 'string' || Number.isFinite(Date.parse(body.expectedRequestedAt)) === false) {
+          throw new RequestError(400, 'bad-request', 'stop-complete requires the expectedRequestedAt from the presence stopState')
+        }
+        return this.respond(response, 200, await this.core.completeExternalMemberStop(memberId, {
+          workspaceId, expectedRequestedAt: body.expectedRequestedAt,
+        }))
+      }
       if (request.method === 'GET' && segments[2] === 'view' && segments.length === 3) {
         // The directory flags mirror the team_view tool exactly, so an
         // external caller reads the same bounded address book a model reads.
@@ -218,6 +267,56 @@ export class AgentTeamExternalApi {
           workspaceId,
           ...(afterSequence === undefined ? {} : { afterSequence }),
           ...(limit === null ? {} : { limit: this.positiveInt(limit, 'limit') }),
+        }))
+      }
+      if (request.method === 'GET' && segments[2] === 'topics' && segments.length === 3) {
+        const cursor = url.searchParams.get('cursor')
+        const limit = url.searchParams.get('limit')
+        return this.respond(response, 200, this.core.topicsForMember(memberId, {
+          ...(cursor === null ? {} : { cursor }),
+          ...(limit === null ? {} : { limit: this.topicLimit(limit) }),
+        }))
+      }
+      if (request.method === 'POST' && segments[2] === 'topics' && segments.length === 4) {
+        const body = await this.readJsonBody(request)
+        const topic = this.topicName(body.topic)
+        if (segments[3] === 'subscribe') {
+          if (typeof body.description !== 'string') throw new RequestError(400, 'bad-request', 'subscribe requires a description string')
+          const description = agentTeamTopicDescriptionSchema.safeParse(body.description)
+          if (!description.success) throw new RequestError(400, 'bad-request', description.error.issues[0]?.message ?? 'invalid Topic description')
+          return this.respond(response, 200, await this.core.subscribeTopicForMember(memberId, {
+            requestId: this.requestId(memberId, body.clientRequestId), topic, description: description.data,
+          }))
+        }
+        if (segments[3] === 'unsubscribe') {
+          return this.respond(response, 200, await this.core.unsubscribeTopicForMember(memberId, {
+            requestId: this.requestId(memberId, body.clientRequestId), topic,
+          }))
+        }
+        if (segments[3] === 'publish') {
+          if (typeof body.body !== 'string') throw new RequestError(400, 'bad-request', 'publish requires a body string')
+          const broadcastBody = agentTeamTopicBodySchema.safeParse(body.body)
+          if (!broadcastBody.success) throw new RequestError(400, 'bad-request', broadcastBody.error.issues[0]?.message ?? 'invalid Topic body')
+          return this.respond(response, 200, await this.core.publishTopicForMember(memberId, {
+            requestId: this.requestId(memberId, body.clientRequestId), workspaceId, topic, body: broadcastBody.data,
+          }))
+        }
+      }
+      if (request.method === 'GET' && segments[2] === 'topic-events' && segments.length === 3) {
+        const after = url.searchParams.get('after')
+        const limit = url.searchParams.get('limit')
+        return this.respond(response, 200, this.core.pollTopicEventsForMember(memberId, {
+          ...(after === null ? {} : { after: this.cursorInt(after, 'after') }),
+          ...(limit === null ? {} : { limit: this.topicLimit(limit) }),
+        }))
+      }
+      if (request.method === 'POST' && segments[2] === 'topic-events' && segments.length === 4 && segments[3] === 'ack') {
+        const body = await this.readJsonBody(request)
+        if (typeof body.throughSequence !== 'number' || !Number.isSafeInteger(body.throughSequence) || body.throughSequence < 0) {
+          throw new RequestError(400, 'bad-request', 'throughSequence must be a non-negative safe integer')
+        }
+        return this.respond(response, 200, await this.core.ackTopicEventsForMember(memberId, {
+          requestId: this.requestId(memberId, body.clientRequestId), throughSequence: body.throughSequence,
         }))
       }
       if (request.method === 'POST' && segments[2] === 'threads' && segments.length === 4) {
@@ -273,18 +372,44 @@ export class AgentTeamExternalApi {
     return token === '' ? undefined : token
   }
 
-  private async join(workspaceId: AgentTeamViewRequest['workspaceId'], request: IncomingMessage, response: ServerResponse): Promise<void> {
+  private authorizeBoot(request: IncomingMessage): void {
     const bearer = this.bearerOf(request)
     const expected = Buffer.from(this.options.token)
     if (bearer === undefined || bearer.length !== expected.length || timingSafeEqual(Buffer.from(bearer), expected) === false) {
-      throw new RequestError(401, 'unauthorized', 'join requires the operator boot token as its Bearer credential')
+      throw new RequestError(401, 'unauthorized', 'this route requires the operator boot token as its Bearer credential')
     }
+  }
+
+  private resolveWorkspace(selector: string): AgentTeamExternalWorkspace {
+    const workspaces = this.core.workspacesForExternalClient()
+    const byId = workspaces.filter(workspace => workspace.workspaceId === selector)
+    if (byId.length === 1) return byId[0]!
+    if (byId.length > 1) throw new RequestError(400, 'ambiguous-workspace', `Workspace id '${selector}' is not unique`)
+    const byPath = isAbsolute(selector)
+      ? workspaces.filter(workspace => workspace.path !== undefined && normalize(workspace.path) === normalize(selector))
+      : []
+    if (byPath.length === 1) return byPath[0]!
+    if (byPath.length > 1) throw new RequestError(400, 'ambiguous-workspace', `Workspace path '${selector}' is not unique`)
+    throw new RequestError(404, 'not-found', `unknown Workspace '${selector}'; list Workspaces with the boot token first`)
+  }
+
+  private decode(value: string, label: string): string {
+    try {
+      return decodeURIComponent(value)
+    } catch {
+      throw new RequestError(400, 'bad-request', `${label} must be percent-encoded`)
+    }
+  }
+
+  private async join(workspaceSelector: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    this.authorizeBoot(request)
     const body = await this.readJsonBody(request)
     const handle = body.handle
     if (typeof handle !== 'string' || handle.trim() === '') throw new RequestError(400, 'bad-request', 'join requires a non-empty handle')
+    const workspace = this.resolveWorkspace(workspaceSelector)
     const joinRequest: AgentTeamAddExternalMemberRequest = {
       requestId: `agent-team:http:join:${randomUUID()}` as AgentTeamRequestId,
-      workspaceId,
+      workspaceId: workspace.workspaceId,
       handle,
       ...(typeof body.description === 'string' ? { description: body.description } : {}),
       ...(Array.isArray(body.channelRefs) ? { channelRefs: body.channelRefs.filter((ref): ref is string => typeof ref === 'string') as unknown as NonNullable<AgentTeamAddExternalMemberRequest['channelRefs']> } : {}),
@@ -294,6 +419,8 @@ export class AgentTeamExternalApi {
       memberId: result.status.member.memberId,
       handle: result.status.member.handle,
       token: this.memberToken(result.status.member.memberId),
+      workspaceId: workspace.workspaceId,
+      ...(workspace.path === undefined ? {} : { workspacePath: workspace.path }),
       workspaceIds: result.workspaceIds,
     } satisfies AgentTeamExternalJoinResult)
   }
@@ -428,11 +555,17 @@ and collaborates over HTTP.
 - Skill — ${base}/agent-team/client/SKILL.md
 - Client script — ${base}/agent-team/client/agent-team.mjs
 
-Fetch the skill first and follow its one-time setup: download the script beside
-it, ask the operator for the Workspace id and boot token, then join the team
-and run the watch loop the skill describes.
+Fetch the skill and install it as one of your Agent's skills before collaborating.
+Download the client script beside it. Ask the operator for the boot token, then
+list Workspaces at ${base}/agent-team/workspaces with that Bearer token. Select
+one by canonical Workspace id or absolute Workspace path, join once, and run the
+client as a persistent background process so its heartbeat stays active. The
+skill documents installation, path-or-id selection, and the background loop.
+Use \`topic list\` to discover public cross-Workspace Topics, \`topic sub\` to opt in,
+and \`topic pub\` to broadcast; \`watch\` and \`serve\` emit durable Topic events too.
 
-Both files are public; every other route requires a Member credential.
+Both files are public. Workspace discovery and join require the operator boot
+token; other routes require the paired Member header and Bearer credential.
 `
     response.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' })
     response.end(body)
@@ -469,6 +602,18 @@ Both files are public; every other route requires a Member credential.
       if (error instanceof RequestError) throw error
       throw new RequestError(400, 'bad-request', `the request body is not valid JSON: ${errorMessage(error)}`)
     }
+  }
+
+  private topicLimit(value: string): number {
+    const limit = this.positiveInt(value, 'limit')
+    if (limit > AGENT_TEAM_TOPIC_PAGE_MAX) throw new RequestError(400, 'bad-request', `limit must be at most ${AGENT_TEAM_TOPIC_PAGE_MAX}`)
+    return limit
+  }
+
+  private topicName(value: unknown): AgentTeamTopicName {
+    const parsed = agentTeamTopicNameSchema.safeParse(value)
+    if (!parsed.success) throw new RequestError(400, 'bad-request', parsed.error.issues[0]?.message ?? 'invalid Topic name')
+    return parsed.data
   }
 
   private positiveInt(value: string, field: string): number {

@@ -22,6 +22,7 @@ import type {
   AgentTeamMentionRedirect,
   AgentTeamMemberPromptProfile,
   AgentTeamMemberStopSchedule,
+  AgentTeamMemberStopState,
   AgentTeamMemberWatch,
   AgentTeamMemberWatchRef,
   AgentTeamMemberWorkStatus,
@@ -41,6 +42,12 @@ import type {
   AgentTeamThreadFact,
   AgentTeamThreadReadFact,
   AgentTeamThreadRef,
+  AgentTeamTopicBroadcast,
+  AgentTeamTopicCursor,
+  AgentTeamTopicEvent,
+  AgentTeamTopicName,
+  AgentTeamTopicSubscription,
+  AgentTeamTopicSummary,
 } from "./entities.ts"
 
 /** Receipt returned after an operation is durable or an identical retry resolves it. */
@@ -170,8 +177,8 @@ export interface AgentTeamUpdateMemberRequest {
   /**
    * Absent clears the stop-run schedule back to no stop intent, matching
    * `model`. Editing the schedule commits intent only: the stop-schedule
-   * monitor delivers its wrap-up, stop, and resume notices on the window
-   * boundaries, and never forces a running turn down.
+   * monitor requests wrap-up at T-30, force-stops an unfinished episode at
+   * the inclusive window start, and resumes schedule-owned vacation later.
    */
   readonly stopSchedule?: AgentTeamMemberStopSchedule
   /** Absent clears any capability override, matching `model`. */
@@ -412,12 +419,7 @@ export interface AgentTeamSetMemberStatusResult {
   readonly status: AgentTeamMemberWorkStatus
 }
 
-/**
- * Result of the Member status tool path. A plain declaration commits or
- * resolves as before; `free` is intercepted into the approval flow and answers
- * `requested` — the declared status sits at `waiting` under the pending mark,
- * and the Human or the designated Leader decides the request.
- */
+/** Result of the Member status tool path; a free request waits at `waiting`. */
 export type AgentTeamSetMemberStatusToolResult =
   | AgentTeamSetMemberStatusResult
   | {
@@ -427,12 +429,7 @@ export type AgentTeamSetMemberStatusToolResult =
     readonly status: 'waiting'
   }
 
-/**
- * Leader intent to decide one Member's pending free request through
- * `team_agree_agent_free`. The tool's agree/deny wording translates into the
- * ledger's granted/denied at the Host boundary; the ledger never sees the
- * tool enum.
- */
+/** Leader tool intent to decide a pending free request with agree/deny wording. */
 export interface AgentTeamMemberFreeDecisionRequest {
   readonly requestId: AgentTeamRequestId
   readonly workspaceId: WorkspaceId
@@ -440,20 +437,14 @@ export interface AgentTeamMemberFreeDecisionRequest {
   readonly decision: 'agree' | 'deny'
 }
 
-/**
- * Result of a self-declared free request: the declared status moved to
- * `waiting` and the pending `freeRequest` mark sits on the Member record.
- */
+/** Result of a self-declared free request that moved the Member to `waiting`. */
 export interface AgentTeamRequestMemberFreeResult {
   readonly kind: 'committed' | 'resolved'
   readonly receipt: AgentTeamOperationReceipt
   readonly member: AgentTeamAgentMember
 }
 
-/**
- * Result of a free decision: granted commits `free`, denied commits `idle`;
- * the pending mark cleared either way.
- */
+/** Result of a free decision; the pending request is cleared either way. */
 export interface AgentTeamDecideMemberFreeResult {
   readonly kind: 'committed' | 'resolved'
   readonly receipt: AgentTeamOperationReceipt
@@ -461,13 +452,7 @@ export interface AgentTeamDecideMemberFreeResult {
   readonly decision: 'granted' | 'denied'
 }
 
-/**
- * Human intent to decide one Member's pending free request through the Web
- * Client's row menu (`memberFreeDecide`). The decision rides the ledger's
- * granted/denied vocabulary directly — the Human names the outcome, unlike
- * the Leader tool whose agree/deny wording the Host translates — and the
- * human actor is injected Host-side, never sent by the Client.
- */
+/** Human intent to decide a pending free request with the ledger vocabulary. */
 export interface AgentTeamMemberFreeDecideRequest {
   readonly requestId: AgentTeamRequestId
   readonly workspaceId: WorkspaceId
@@ -491,6 +476,20 @@ export interface AgentTeamArchiveMemberResult {
   readonly member: AgentTeamAgentMember
   readonly releasedClaims: readonly AgentTeamClaim[]
   readonly removedAttention: readonly AgentTeamThreadAttentionKey[]
+}
+
+/** Human intent to stop or continue one Agent without replacing its Session. */
+export interface AgentTeamChangeMemberStopStateRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly workspaceId: WorkspaceId
+  readonly memberId: AgentTeamMemberId
+  readonly action: 'stop' | 'stop-now' | 'continue'
+}
+
+export interface AgentTeamChangeMemberStopStateResult {
+  readonly receipt: AgentTeamOperationReceipt
+  readonly member: AgentTeamAgentMember
+  readonly releasedClaims: readonly AgentTeamClaim[]
 }
 
 /** Result of a Member lifecycle operation. */
@@ -781,6 +780,20 @@ export interface AgentTeamHumanProfileResult {
   readonly latestVersion?: string | undefined
 }
 
+/** Public Workspace identity returned by the external gateway's boot-authenticated discovery route. */
+export interface AgentTeamExternalWorkspace {
+  readonly workspaceId: WorkspaceId
+  readonly path: string | undefined
+  readonly title: string
+  readonly sessionIds: readonly string[]
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface AgentTeamExternalWorkspaceListResult {
+  readonly workspaces: readonly AgentTeamExternalWorkspace[]
+}
+
 /**
  * The Team settings page's view of the external-agent gateway controls: the
  * three volatile settings plus the listener's live state. `listening` is the
@@ -791,7 +804,7 @@ export interface AgentTeamGatewayConfig {
   readonly enabled: boolean
   readonly port: number
   readonly token: string
-  /** The listener's bind address; `127.0.0.1` unless the operator exposed the port beyond this machine. */
+  /** The listener's bind address; defaults to loopback-only `127.0.0.1`. */
   readonly bind: string
   readonly listening: boolean
   /** The resolved listen port once bound (an ephemeral port resolves at listen time). */
@@ -854,6 +867,18 @@ export interface AgentTeamExternalContextResult {
   readonly lastBeatAt?: string
   readonly note?: string
   readonly entries?: readonly AgentTeamExternalContextEntry[]
+}
+
+/** Lightweight external presence, including the durable stop episode the client must obey. */
+export interface AgentTeamExternalPresence {
+  readonly stopState?: AgentTeamMemberStopState
+  readonly stopNotice?: string
+}
+
+/** External acknowledgement that the current conversation task has finished winding down. */
+export interface AgentTeamExternalStopCompleteRequest {
+  readonly workspaceId: WorkspaceId
+  readonly expectedRequestedAt: string
 }
 
 /** Local environment read: how the running DSH compares to the declared support line. */
@@ -1664,6 +1689,14 @@ export interface AgentTeamThreadHistoryRequest {
   readonly taskRef?: AgentTeamTaskRef
   readonly beforeSequence?: number
   readonly limit?: number
+  /**
+   * Human-only locate capability for one exact Message visible in the Message
+   * Center. It permits history reads for that Message's Thread even when its
+   * Channel is archived; it does not permit general Thread reads or mutations.
+   */
+  readonly locateMessageRef?: AgentTeamMessageRef
+  /** Selected Agent incoming archive that authorizes an otherwise Human-invisible locate row. */
+  readonly locateMemberId?: AgentTeamMemberId
 }
 
 export interface AgentTeamThreadHistory {
@@ -1831,6 +1864,7 @@ export type AgentTeamChangeScope =
   | { readonly kind: 'workspace'; readonly workspaceId: WorkspaceId }
   | { readonly kind: 'channel'; readonly channelRef: AgentTeamChannelRef }
   | { readonly kind: 'thread'; readonly threadRef: AgentTeamThreadRef }
+  | { readonly kind: 'topics' }
   /**
    * Presence-only lifecycle wake (Agent running/idle/failure) with no ledger
    * commit behind it: members/presence subscribers refresh their rows, while
@@ -1838,6 +1872,97 @@ export type AgentTeamChangeScope =
    * durable projection changed.
    */
   | { readonly kind: 'presence'; readonly workspaceId: WorkspaceId }
+
+export interface AgentTeamTopicListRequest {
+  readonly cursor?: string
+  readonly limit?: number
+}
+
+export interface AgentTeamTopicListResult {
+  readonly items: readonly AgentTeamTopicSummary[]
+  readonly nextCursor?: string
+}
+
+export interface AgentTeamTopicSubscribeRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly topic: AgentTeamTopicName
+  readonly description: string
+}
+
+export interface AgentTeamTopicSubscribeResult {
+  readonly receipt?: AgentTeamOperationReceipt
+  readonly subscription: AgentTeamTopicSubscription
+  readonly active: boolean
+}
+
+export interface AgentTeamTopicUnsubscribeRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly topic: AgentTeamTopicName
+}
+
+export interface AgentTeamTopicUnsubscribeResult {
+  readonly receipt?: AgentTeamOperationReceipt
+  readonly memberId: AgentTeamMemberId
+  readonly topic: AgentTeamTopicName
+  readonly active: boolean
+}
+
+export interface AgentTeamTopicPublishRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly workspaceId: WorkspaceId
+  readonly topic: AgentTeamTopicName
+  readonly body: string
+}
+
+export interface AgentTeamTopicPublishResult {
+  readonly receipt: AgentTeamOperationReceipt
+  readonly broadcast: AgentTeamTopicBroadcast
+  readonly recipientCount: number
+}
+
+export interface AgentTeamTopicPollRequest {
+  readonly after?: number
+  readonly limit?: number
+}
+
+export interface AgentTeamTopicPollResult {
+  readonly cursor: AgentTeamTopicCursor
+  readonly nextCursor?: AgentTeamTopicCursor
+  readonly events: readonly AgentTeamTopicEvent[]
+  readonly hasMore: boolean
+}
+
+export interface AgentTeamTopicAckRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly throughSequence: number
+}
+
+export interface AgentTeamTopicAckResult {
+  readonly receipt?: AgentTeamOperationReceipt
+  readonly throughSequence: AgentTeamTopicCursor
+}
+
+export interface AgentTeamTopicBroadcastsRequest {
+  readonly cursor?: string
+  readonly limit?: number
+  readonly topic?: AgentTeamTopicName
+  readonly recipientMemberId?: AgentTeamMemberId
+  readonly sourceWorkspaceId?: WorkspaceId
+  readonly from?: string
+  readonly to?: string
+}
+
+export interface AgentTeamTopicBroadcastsResult {
+  readonly items: readonly AgentTeamTopicBroadcast[]
+  readonly nextCursor?: string
+  readonly hasMore: boolean
+}
+
+export interface AgentTeamTopicRevokeSubscriptionRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly memberId: AgentTeamMemberId
+  readonly topic: AgentTeamTopicName
+}
 
 /** Subscribe to lightweight invalidations; each connection starts with a current baseline. */
 export interface AgentTeamChangesRequest {
@@ -1969,8 +2094,14 @@ export interface AgentTeamMessageCenterRequest {
   readonly since?: string
   /** Inclusive ISO upper bound on the row's instant. */
   readonly until?: string
-  /** Messages only: which side of the conversation to keep. */
+  /** Messages only: which side of the conversation to keep. An Agent archive accepts only `received`. */
   readonly direction?: 'received' | 'sent' | 'all'
+  /**
+   * Human-only inspection of one current Agent's incoming archive. Requires
+   * `view: 'messages'`; the target must be an enabled Member participating in
+   * this Workspace. Includes follower-visible deliveries and DMs, not self-authored Messages.
+   */
+  readonly memberId?: AgentTeamMemberId
   /** The previous page's last row sequence; the next page holds only strictly smaller ones. */
   readonly cursor?: number
   /** Rows per page, 1 to 100; defaults to 50 like the Inbox slice. */
@@ -2066,6 +2197,8 @@ export interface AgentTeamMessageRow {
   readonly threadRef?: AgentTeamThreadRef
   /** The Thread's opening line, so a row names its Thread without a Thread view. */
   readonly threadSubject?: string
+  /** Archived Thread rows retain locate access without making the Channel browsable. */
+  readonly archived?: boolean
   readonly taskRef?: AgentTeamTaskRef
   readonly taskNumber?: number
   /** Absent on a direct Message, which has no Message ref in any Thread timeline. */
@@ -2104,6 +2237,8 @@ export interface AgentTeamMessageCenterTopics {
 export interface AgentTeamMessageCenterMessages {
   readonly view: 'messages'
   readonly humanMemberId: AgentTeamMemberId
+  /** The Agent whose incoming archive was requested; absent for the Human's own Message Center. */
+  readonly memberId?: AgentTeamMemberId
   readonly messages: readonly AgentTeamMessageRow[]
   readonly hasMore: boolean
   /** The last row's sequence; absent on an empty page. */

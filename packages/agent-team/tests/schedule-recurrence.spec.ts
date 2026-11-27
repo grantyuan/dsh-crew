@@ -19,7 +19,6 @@ import {
 import {
   StopScheduleMonitor,
   crossedStopBoundaries,
-  stopScheduleBoundaryNoticeText,
   stopScheduleResumeNoticeText,
   stopScheduleWrapUpNoticeText,
   upcomingStopBoundaries,
@@ -531,59 +530,180 @@ describe('crossedStopBoundaries with recurrences', () => {
 })
 
 describe('StopScheduleMonitor passes with recurrences', () => {
-  it('delivers wrap-up, stop, and resume only around matched days, latched per boundary minute', async () => {
-    const members = (): readonly AgentTeamAgentMember[] => [member({
+  it('starts at T-30, forces and escalates at the window start, then resumes after the matched window', async () => {
+    let current = member({
       memberId: 'member:workdays-stop',
       stopSchedule: stopScheduleOf(true, stopWindow('22:00', '06:00', workdays())),
-    })]
+    })
     const notices: Array<{ readonly memberId: string; readonly body: string }> = []
+    const events: string[] = []
     const monitor = new StopScheduleMonitor({
-      members,
-      isRunning: () => true,
-      isMidTurn: () => true,
-      notify: async (_memberId, body) => { notices.push({ memberId: 'member:workdays-stop', body }) },
+      members: () => [current],
+      isRunning: () => current.stopState?.phase !== 'stopped',
+      // Like the Host hook, a repeated pass inside the lead records nothing new.
+      startStop: async (_member, boundary) => {
+        if (current.stopState !== undefined) return
+        events.push(`start:${boundary.absoluteMinute}`)
+        current = { ...current, stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'schedule', requestedAt: new Date(boundary.atMs).toISOString() } }
+      },
+      forceStop: async () => {
+        events.push('force')
+        if (current.stopState?.phase === 'stopping') current = { ...current, stopState: { ...current.stopState, phase: 'stopped' } }
+        return true
+      },
+      escalate: async () => { events.push('escalate') },
+      resume: async () => {
+        events.push('resume')
+        if (current.stopState?.requestedBy === 'schedule') current = { ...current, stopState: undefined }
+      },
+      notify: async (_member, body) => { notices.push({ memberId: current.memberId, body }) },
       formatWhen: atMs => new Date(atMs).toISOString(),
       log: () => {},
     })
-    const kindOf = (body: string): string => body.includes('Stop-run notice') ? 'wrap-up' : body.includes('stop running now') ? 'stop' : body.includes('Stop window ended') ? 'resume' : 'other'
-    // Friday 21:30: the wrap-up heads-up for the 22:00 start.
+    const kindOf = (body: string): string => body.includes('Stop-run notice') ? 'wrap-up' : body.includes('Stop window ended') ? 'resume' : 'other'
     await monitor.runPass(AT('2026-11-13T21:30'))
+    expect(events).toHaveLength(1)
     expect(notices.map(notice => kindOf(notice.body))).toEqual(['wrap-up'])
     expect(notices[0]?.body).toContain('on workdays')
-    // Saturday 03:00: still inside Friday's wrap window — the boundary-stop notice.
-    await monitor.runPass(AT('2026-11-14T03:00'))
-    expect(notices.map(notice => kindOf(notice.body))).toEqual(['wrap-up', 'stop'])
-    // Saturday 06:30: the window ended forty minutes ago — the resume notice.
+    // The window start is the deadline itself: no reminder goes out, and the
+    // force lands on the first pass at or after it.
+    await monitor.runPass(AT('2026-11-13T22:00') - 1)
+    expect(events).toHaveLength(1)
+    await monitor.runPass(AT('2026-11-13T22:00'))
+    expect(events.slice(1)).toEqual(['force', 'escalate'])
+    expect(current.stopState?.phase).toBe('stopped')
+    expect(notices).toHaveLength(1)
+    await monitor.runPass(AT('2026-11-13T22:30') + 30_000)
+    expect(notices).toHaveLength(1)
     await monitor.runPass(AT('2026-11-14T06:30'))
-    expect(notices.map(notice => kindOf(notice.body))).toEqual(['wrap-up', 'stop', 'resume'])
-    expect(notices[2]?.body).toContain('on workdays')
-    // Latched: the same boundaries earn nothing again.
-    await monitor.runPass(AT('2026-11-14T03:00') + 30_000)
-    expect(notices).toHaveLength(3)
-    // Saturday 21:30: no Saturday window, no wrap-up heads-up.
+    expect(events.at(-1)).toBe('resume')
+    expect(current.stopState).toBeUndefined()
+    expect(notices.map(notice => kindOf(notice.body))).toEqual(['wrap-up', 'resume'])
+    expect(notices[1]?.body).toContain('on workdays')
+    await monitor.runPass(AT('2026-11-14T06:30') + 30_000)
+    expect(notices).toHaveLength(2)
+    // Saturday 21:30 starts nothing for a workdays window.
     await monitor.runPass(AT('2026-11-14T21:30'))
-    expect(notices).toHaveLength(3)
+    expect(notices).toHaveLength(2)
+  })
+
+  it('converges a monthly schedule-owned stop after downtime with no recent occurrence', async () => {
+    let current = member({
+      memberId: 'member:monthly-downtime',
+      stopSchedule: stopScheduleOf(true, stopWindow('09:00', '18:00', monthly(15))),
+      stopState: { mode: 'graceful', phase: 'stopped', requestedBy: 'schedule', requestedAt: new Date(AT('2026-11-15T08:30')).toISOString() },
+    })
+    const resumeEnds: number[] = []
+    const monitor = new StopScheduleMonitor({
+      members: () => [current],
+      isRunning: () => false,
+      startStop: async () => {},
+      forceStop: async () => false,
+      escalate: async () => {},
+      resume: async (_member, boundary) => {
+        resumeEnds.push(boundary.atMs)
+        current = { ...current, stopState: undefined }
+      },
+      notify: async () => {},
+      log: () => {},
+    })
+    await monitor.runPass(AT('2026-12-01T12:00'))
+    expect(resumeEnds).toEqual([AT('2026-11-15T18:00')])
+    expect(current.stopState).toBeUndefined()
+  })
+
+  it('forces inside a short window it only reached late, then resumes at its end', async () => {
+    let current = member({ memberId: 'member:short-stop', stopSchedule: stopScheduleOf(true, stopWindow('22:00', '22:30')) })
+    const events: string[] = []
+    const monitor = new StopScheduleMonitor({
+      members: () => [current],
+      isRunning: () => current.stopState?.phase !== 'stopped',
+      startStop: async () => {
+        events.push('start')
+        current = { ...current, stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'schedule', requestedAt: new Date(AT('2026-11-13T21:30')).toISOString() } }
+      },
+      forceStop: async () => {
+        events.push('force')
+        current = { ...current, stopState: { mode: 'graceful', phase: 'stopped', requestedBy: 'schedule', requestedAt: current.stopState!.requestedAt } }
+        return true
+      },
+      escalate: async () => { events.push('escalate') },
+      resume: async () => {
+        events.push('resume')
+        current = { ...current, stopState: undefined }
+      },
+      notify: async () => {},
+      log: () => {},
+    })
+    // A Host that comes back fifteen minutes into the window owes the stop
+    // right away: the window has started, so the graceful lead is over.
+    await monitor.runPass(AT('2026-11-13T22:15'))
+    expect(events).toEqual(['start', 'force', 'escalate'])
+    await monitor.runPass(AT('2026-11-13T22:30'))
+    expect(events).toEqual(['start', 'force', 'escalate', 'resume'])
+  })
+
+  it('does not force a short window that already ended while the Host was down', async () => {
+    const current = member({ memberId: 'member:missed-stop', stopSchedule: stopScheduleOf(true, stopWindow('22:00', '22:30')) })
+    const events: string[] = []
+    const monitor = new StopScheduleMonitor({
+      members: () => [current],
+      isRunning: () => true,
+      startStop: async () => { events.push('start') },
+      forceStop: async () => {
+        events.push('force')
+        return true
+      },
+      escalate: async () => { events.push('escalate') },
+      resume: async () => { events.push('resume') },
+      notify: async () => {},
+      log: () => {},
+    })
+    // Back at the inclusive end the window is history: nothing is stopped.
+    await monitor.runPass(AT('2026-11-13T22:30'))
+    expect(events).toEqual(['resume'])
+  })
+
+  it('converges a missed window start after restart and resumes only once across overlapping windows', async () => {
+    let current = member({ memberId: 'member:overlap-stop', stopSchedule: stopScheduleOf(true, stopWindow('22:00', '23:00'), stopWindow('22:30', '23:30')), stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'schedule', requestedAt: new Date(AT('2026-11-13T21:30')).toISOString() } })
+    const events: string[] = []
+    const monitor = new StopScheduleMonitor({
+      members: () => [current],
+      isRunning: () => true,
+      startStop: async () => {},
+      forceStop: async () => {
+        events.push('force')
+        current = { ...current, stopState: { ...current.stopState!, phase: 'stopped' } }
+        return true
+      },
+      escalate: async () => { events.push('escalate') },
+      resume: async () => {
+        events.push('resume')
+        current = { ...current, stopState: undefined }
+      },
+      notify: async () => {},
+      log: () => {},
+    })
+    await monitor.runPass(AT('2026-11-13T23:15'))
+    await monitor.runPass(AT('2026-11-13T23:45'))
+    expect(events).toEqual(['force', 'escalate', 'resume'])
   })
 })
 
 describe('stop schedule notice texts with a recurrence phrase', () => {
   it('qualifies the window with its recurrence', () => {
-    const wrapUp = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-13T22:00:00+08:00', window: stopWindow('22:00', '06:00', workdays()) })
+    const wrapUp = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-13T22:00:00+08:00', window: stopWindow('22:00', '06:00', workdays()), leadMinutes: 30 })
     expect(wrapUp).toContain('(22:00–06:00 Team time, on workdays)')
     expect(wrapUp).toContain('in 30 minutes you must stop running')
-    const boundary = stopScheduleBoundaryNoticeText({ memberHandle: 'worker', window: stopWindow('22:00', '06:00', weekly(6)) })
-    expect(boundary).toContain('(22:00–06:00 Team time, on Sat)')
     const resume = stopScheduleResumeNoticeText({ memberHandle: 'worker', window: stopWindow('22:00', '06:00', everyDays(3, '2026-11-13')) })
     expect(resume).toContain('(22:00–06:00 Team time, every 3 days)')
   })
 
   it('stays byte-identical for plain daily windows', () => {
-    const legacy = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-13T22:00:00+08:00', window: stopWindow('22:00', '06:00') })
-    const dailyText = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-13T22:00:00+08:00', window: stopWindow('22:00', '06:00', daily()) })
+    const legacy = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-13T22:00:00+08:00', window: stopWindow('22:00', '06:00'), leadMinutes: 30 })
+    const dailyText = stopScheduleWrapUpNoticeText({ memberHandle: 'worker', whenText: '2026-11-13T22:00:00+08:00', window: stopWindow('22:00', '06:00', daily()), leadMinutes: 30 })
     expect(dailyText).toBe(legacy)
     expect(dailyText).toContain('(22:00–06:00 Team time) starts at')
-    expect(stopScheduleBoundaryNoticeText({ memberHandle: 'worker', window: stopWindow('22:00', '06:00', daily()) }))
-      .toBe(stopScheduleBoundaryNoticeText({ memberHandle: 'worker', window: stopWindow('22:00', '06:00') }))
     expect(stopScheduleResumeNoticeText({ memberHandle: 'worker', window: stopWindow('22:00', '06:00', daily()) }))
       .toBe(stopScheduleResumeNoticeText({ memberHandle: 'worker', window: stopWindow('22:00', '06:00') }))
   })

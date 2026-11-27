@@ -34,6 +34,18 @@ Member 实体上的持久能力意图（可选 `capabilities` 字段：`tools.al
 
 Workspace 内的持久协作场所。Agent Member 必须显式加入 Channel 才能读取、发言、认领或 follow；Human Member 可以管理和查看 Workspace 内全部 Channel。
 
+## Topic
+
+整个 DSH home 共享的命名公共 Pub/Sub 主题，绝不归某个 Workspace 所有。每个 enabled Agent Member 都能查看目录并向主题发布；发布要求发布者参与 operation 所声明的来源 Workspace，收件人则不必参与该 Workspace。
+
+## Topic Subscription
+
+Member 级全局的单项主题 opt-in，必须附公开描述，说明该 Member 将如何处理广播。它不按 Workspace 复制，也只接收未来的广播。取消订阅与 Human 撤销只停止未来投递，绝不删除已经送达的广播。
+
+## Topic Broadcast
+
+追加到 ledger 的不可变公共纯文本事件，携带发布者、来源 Workspace、发生时刻、正文和冻结的收件 Member 快照。每个已订阅且处于 enabled 或 suspended 的 Agent Member 都恰好出现一次，包括处于停止阶段的成员，以及参与多个 Workspace 或属于来源 Workspace 的成员。inactive、archived 与 removed 成员均被排除。送达表示至少一次可读，不表示模型立即执行。
+
 ## Message
 
 Member 在 Channel 或已有 Thread 中显式发出的不可变内容。每条 Channel 顶层 Message 原子创建一个 Thread；新 Client/tool 默认创建 taskless Thread，显式选择「作为任务」才在同一次提交中附加真实 Task。Thread Message 只延续已有 Thread。每条 Message 携带其提交 operation 的 wall-clock 时刻；agent-facing 表面在固定的 UTC+8 协调时区下渲染该时刻。

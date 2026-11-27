@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 // A Storage-backed Host boot costs seconds per test; keep headroom like the
 // other ledger suites rather than betting on runner throughput.
 vi.setConfig({ testTimeout: 30_000 })
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { createServer } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -256,6 +258,7 @@ describe('client script end-to-end', () => {
       return { kind: 'member', memberId: member.memberId, handle: member.handle }
     }
     return {
+      workspacesForExternalClient: () => [{ workspaceId: alpha, path: '/work/alpha', title: 'Alpha', sessionIds: [], createdAt: '', updatedAt: '' }],
       addExternalMember: async request => {
         const memberId = `member:${randomUUID()}` as AgentTeamMemberId
         const member = { ...agentMember(memberId, request.handle), external: true }
@@ -278,14 +281,128 @@ describe('client script end-to-end', () => {
         if (member === undefined || member.external !== true) throw new Error(`Agent Member '${memberId}' is not an external member`)
         return { lastBeatAt: new Date().toISOString(), ...(request.note === undefined ? {} : { note: request.note }), ...(request.entries === undefined ? {} : { entries: request.entries }) }
       },
+      presenceForMember: (memberId, workspaceId) => {
+        const member = ledger.getMember(memberId)
+        if (member === undefined || member.external !== true || !ledger.participatesIn(memberId, workspaceId)) throw new Error('not an external participant')
+        return {
+          ...(member.stopState === undefined ? {} : { stopState: member.stopState }),
+          ...(member.stopState?.phase === 'stopping' ? { stopNotice: 'Graceful stop requested. Finish the current task and report unfinished work.' } : {}),
+        }
+      },
+      completeExternalMemberStop: async (memberId, request) => {
+        const member = ledger.getMember(memberId)
+        if (member === undefined || member.external !== true || !ledger.participatesIn(memberId, request.workspaceId)) throw new Error('not an external participant')
+        if (member.stopState === undefined || member.stopState.requestedAt !== request.expectedRequestedAt) throw new Error('different stop episode')
+        return (await ledger.changeMemberStopState({
+          requestId: requestId(`external-stop-${memberId}-${request.expectedRequestedAt}`), workspaceId: request.workspaceId,
+          memberId, action: 'stop-now', actor: human, requestedBy: member.stopState.requestedBy,
+          expectedRequestedAt: request.expectedRequestedAt,
+        })).value
+      },
       dmsForMember: (memberId, request) => ledger.dmsForMember(memberId, request),
       dmForMember: async (memberId, request) => (await ledger.sendDm({ ...request, actor: actorOf(memberId) })).value,
+      topicsForMember: (memberId, request) => {
+        actorOf(memberId)
+        return ledger.topics(request)
+      },
+      subscribeTopicForMember: async (memberId, request) => (await ledger.subscribeTopic({ ...request, actor: actorOf(memberId) })).value,
+      unsubscribeTopicForMember: async (memberId, request) => (await ledger.unsubscribeTopic({ ...request, actor: actorOf(memberId) })).value,
+      publishTopicForMember: async (memberId, request) => (await ledger.publishTopic({ ...request, actor: actorOf(memberId) })).value,
+      pollTopicEventsForMember: (memberId, request) => ledger.pollTopicEvents(actorOf(memberId), request),
+      ackTopicEventsForMember: async (memberId, request) => (await ledger.ackTopicEvents({ ...request, actor: actorOf(memberId) })).value,
       jobMessageForJob: async (jobId: string) => ({ kind: 'recorded', jobId, deliveredTo: 'channel' } as never),
     }
   }
 
   const run = promisify(execFile)
   const scriptPath = join(import.meta.dirname, '../external-client/agent-team.mjs')
+
+  async function startClientServer(handle: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>): Promise<string> {
+    const server = createServer((request, response) => {
+      void handle(request, response)
+    })
+    await new Promise<void>(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
+    cleanups.push(() => new Promise<void>((resolveClose, rejectClose) => server.close(error => error ? rejectClose(error) : resolveClose())))
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('client server did not bind')
+    return `http://127.0.0.1:${address.port}`
+  }
+
+  function respond(response: ServerResponse, body: unknown): void {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify(body))
+  }
+
+  it('merges concurrent heartbeat and message-cursor state updates', async () => {
+    let heartbeatCalls = 0
+    let announceFirstHeartbeat!: () => void
+    const firstHeartbeat = new Promise<void>(resolve => { announceFirstHeartbeat = resolve })
+    let releaseFirstHeartbeat!: () => void
+    const heartbeatGate = new Promise<void>(resolve => { releaseFirstHeartbeat = resolve })
+    const url = await startClientServer((request, response) => {
+      if (request.url?.endsWith('/members')) {
+        respond(response, { workspaceId: alpha, workspacePath: '/work/alpha', memberId: 'member:visitor', token: 'member-secret', handle: 'visitor' })
+      } else if (request.url?.endsWith('/presence')) {
+        respond(response, {})
+      } else if (request.url?.endsWith('/inbox')) {
+        respond(response, { items: [], totalUnreadCount: 0 })
+      } else if (request.url?.includes('/dms?')) {
+        respond(response, { dms: [{ sequence: 7, direction: 'in', peerMemberId: scoutId, body: 'keep this cursor', occurredAt: '' }], hasMore: false })
+      } else if (request.url?.includes('/topic-events?')) {
+        respond(response, { cursor: 0, events: [], hasMore: false })
+      } else if (request.url?.endsWith('/heartbeat')) {
+        if (heartbeatCalls++ === 0) {
+          announceFirstHeartbeat()
+          void heartbeatGate.then(() => respond(response, { lastBeatAt: '' }))
+        } else {
+          respond(response, { lastBeatAt: '' })
+        }
+      } else {
+        response.writeHead(404)
+        response.end()
+      }
+    })
+    const directory = await mkdtemp(join(tmpdir(), 'agent-team-client-'))
+    cleanups.push(() => rm(directory, { recursive: true, force: true }))
+    const stateFile = join(directory, 'state.json')
+    await run(process.execPath, [scriptPath, 'join', '--url', url, '--workspace', alpha,
+      '--token', 'test-secret', '--handle', 'visitor', '--state', stateFile])
+
+    const heartbeat = run(process.execPath, [scriptPath, 'heartbeat', '--state', stateFile, '--note', 'working'])
+    await firstHeartbeat
+    const watch = run(process.execPath, [scriptPath, 'watch', '--state', stateFile, '--interval', '1', '--timeout', '5'])
+    await vi.waitFor(async () => {
+      const state = JSON.parse(await readFile(stateFile, 'utf8')) as { lastDmSequence?: number }
+      expect(state.lastDmSequence).toBe(7)
+    }, { timeout: 5000 })
+    releaseFirstHeartbeat()
+    await Promise.all([heartbeat, watch])
+
+    const state = JSON.parse(await readFile(stateFile, 'utf8')) as { lastDmSequence?: number; lastHeartbeat?: { note?: string } }
+    expect(state.lastDmSequence).toBe(7)
+    expect(state.lastHeartbeat?.note).toBe('working')
+    expect((await stat(stateFile)).mode & 0o777).toBe(0o600)
+    expect(await readdir(directory)).toEqual(['state.json'])
+  })
+
+  it('reclaims a lock abandoned before its owner record was written', async () => {
+    const url = await startClientServer((request, response) => {
+      if (request.url?.endsWith('/members')) {
+        respond(response, { workspaceId: alpha, memberId: 'member:visitor', token: 'member-secret', handle: 'visitor' })
+      } else {
+        respond(response, {})
+      }
+    })
+    const directory = await mkdtemp(join(tmpdir(), 'agent-team-client-'))
+    cleanups.push(() => rm(directory, { recursive: true, force: true }))
+    const stateFile = join(directory, 'state.json')
+    await run(process.execPath, [scriptPath, 'join', '--url', url, '--workspace', alpha,
+      '--token', 'test-secret', '--handle', 'visitor', '--state', stateFile])
+    await mkdir(`${stateFile}.lock`)
+
+    await run(process.execPath, [scriptPath, 'heartbeat', '--state', stateFile, '--note', 'recover'], { timeout: 8000 })
+    expect(await readdir(directory)).toEqual(['state.json'])
+  })
 
   it('joins, wakes on a teammate message, and replies with the drained token', async () => {
     const { ledger } = await openLedger()
@@ -301,8 +418,12 @@ describe('client script end-to-end', () => {
       '--url', `http://127.0.0.1:${port}`, '--workspace', alpha, '--token', 'test-secret',
       '--handle', 'visitor', '--description', 'script test', '--state', stateFile])
     const joined = JSON.parse(joinOut.stdout) as { kind: string; memberId: string }
+    const stored = JSON.parse(await readFile(stateFile, 'utf8')) as { memberId: string; token: string }
     expect(joined.kind).toBe('joined')
-    expect(await readFile(stateFile, 'utf8')).toContain(joined.memberId)
+    expect(joined.memberId).toBe(stored.memberId)
+    expect(stored.token).not.toBe('')
+    expect(joinOut.stdout).not.toContain(stored.token)
+    expect((await stat(stateFile)).mode & 0o777).toBe(0o600)
 
     // Quiet before traffic; the wake prints facts plus the write token.
     const quiet = await run(process.execPath, [scriptPath, 'watch', '--interval', '1', '--timeout', '2', '--state', stateFile])
@@ -326,6 +447,211 @@ describe('client script end-to-end', () => {
     expect(JSON.parse(read.stdout)).toMatchObject({ thread: { threadRef: wakeBody.reads[0]!.threadRef } })
   })
 
+  it('discovers Workspaces and joins by path with a canonical state identity', async () => {
+    const { ledger } = await openLedger()
+    await seedTeam(ledger)
+    const api = await new AgentTeamExternalApi(ledgerCore(ledger), { port: 0, token: 'test-secret' }).start()
+    cleanups.push(() => api.stop())
+    const port = api.boundPort
+    if (port === undefined) throw new Error('gateway did not bind')
+    const home = await mkdtemp(join(tmpdir(), 'agent-team-home-'))
+    cleanups.push(() => rm(home, { recursive: true, force: true }))
+    const env = { ...process.env, HOME: home }
+    const url = `http://127.0.0.1:${port}`
+
+    const listed = JSON.parse((await run(process.execPath, [scriptPath, 'workspaces', '--url', url, '--token', 'test-secret'])).stdout)
+    expect(listed.workspaces).toEqual([expect.objectContaining({ workspaceId: alpha, path: '/work/alpha', title: 'Alpha' })])
+
+    const joined = JSON.parse((await run(process.execPath, [scriptPath, 'join', '--url', url,
+      '--workspace', '/work/alpha', '--token', 'test-secret', '--handle', 'path-visitor'], { env })).stdout)
+    expect(joined).toMatchObject({ workspaceId: alpha, workspacePath: '/work/alpha' })
+    expect(joined.stateFile).toContain('workspace_alpha.path-visitor.json')
+
+    const viewed = JSON.parse((await run(process.execPath, [scriptPath, 'view',
+      '--workspace', '/work/alpha', '--handle', 'path-visitor'], { env })).stdout)
+    expect(viewed.workspaces).toEqual([expect.objectContaining({ workspaceId: alpha, default: true })])
+  })
+
+  it('keeps serving after a wake and sends heartbeats without explicit beats', async () => {
+    const { ledger } = await openLedger()
+    const channelRef = await seedTeam(ledger)
+    const core = ledgerCore(ledger)
+    const heartbeatForMember = vi.fn(core.heartbeatForMember)
+    core.heartbeatForMember = heartbeatForMember
+    const api = await new AgentTeamExternalApi(core, { port: 0, token: 'test-secret' }).start()
+    cleanups.push(() => api.stop())
+    const port = api.boundPort
+    if (port === undefined) throw new Error('gateway did not bind')
+    const stateFile = join(await mkdtemp(join(tmpdir(), 'agent-team-client-')), 'state.json')
+    cleanups.push(() => rm(stateFile, { force: true }))
+    await run(process.execPath, [scriptPath, 'join', '--url', `http://127.0.0.1:${port}`,
+      '--workspace', alpha, '--token', 'test-secret', '--handle', 'persistent', '--state', stateFile])
+
+    const child = spawn(process.execPath, [scriptPath, 'serve', '--interval', '1', '--heartbeat-seconds', '1', '--state', stateFile],
+      { stdio: ['ignore', 'pipe', 'pipe'] })
+    cleanups.push(async () => { if (child.exitCode === null) child.kill() })
+    let output = ''
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', chunk => { output += chunk })
+    await vi.waitFor(() => { expect(heartbeatForMember).toHaveBeenCalled() }, { timeout: 5000 })
+    await run(process.execPath, [scriptPath, 'heartbeat', '--state', stateFile, '--note', 'actively working'])
+    const explicitBeatCount = heartbeatForMember.mock.calls.length
+    await vi.waitFor(() => {
+      expect(heartbeatForMember.mock.calls.slice(explicitBeatCount).some(([, request]) => request.note === 'actively working')).toBe(true)
+    }, { timeout: 5000 })
+
+    await ledger.sendMessage({ requestId: requestId('serve-wake'), workspaceId: alpha, channelRef,
+      body: '@persistent keep serving', actor: scout })
+    await vi.waitFor(() => { expect(output).toContain('"kind": "messages"') }, { timeout: 5000 })
+    await vi.waitFor(() => { expect(heartbeatForMember.mock.calls.length).toBeGreaterThanOrEqual(2) }, { timeout: 5000 })
+    expect(child.exitCode).toBeNull()
+  })
+
+  it('keeps serving after a transient wake-read failure', async () => {
+    const { ledger } = await openLedger()
+    const channelRef = await seedTeam(ledger)
+    const api = await new AgentTeamExternalApi(ledgerCore(ledger), { port: 0, token: 'test-secret' }).start()
+    cleanups.push(() => api.stop())
+    const apiPort = api.boundPort
+    if (apiPort === undefined) throw new Error('gateway did not bind')
+    let failedReads = 0
+    const proxy = createServer(async (request, response) => {
+      if (request.url?.endsWith('/threads/read') && failedReads++ === 0) {
+        response.writeHead(503, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: { message: 'temporary read failure' } }))
+        return
+      }
+      const upstream = await fetch(`http://127.0.0.1:${apiPort}${request.url}`, {
+        method: request.method ?? 'GET',
+        headers: request.headers as Record<string, string>,
+        ...(request.method === 'GET' ? {} : { body: await new Promise<string>(resolveRead => {
+          let body = ''
+          request.setEncoding('utf8')
+          request.on('data', chunk => { body += chunk })
+          request.on('end', () => resolveRead(body))
+        }) }),
+      })
+      response.writeHead(upstream.status, Object.fromEntries(upstream.headers))
+      response.end(Buffer.from(await upstream.arrayBuffer()))
+    })
+    await new Promise<void>(resolveListen => proxy.listen(0, '127.0.0.1', resolveListen))
+    cleanups.push(() => new Promise<void>((resolveClose, rejectClose) => proxy.close(error => error ? rejectClose(error) : resolveClose())))
+    const address = proxy.address()
+    if (address === null || typeof address === 'string') throw new Error('proxy did not bind')
+    const stateFile = join(await mkdtemp(join(tmpdir(), 'agent-team-client-')), 'state.json')
+    cleanups.push(() => rm(stateFile, { force: true }))
+    await run(process.execPath, [scriptPath, 'join', '--url', `http://127.0.0.1:${address.port}`,
+      '--workspace', alpha, '--token', 'test-secret', '--handle', 'retrying', '--state', stateFile])
+
+    const child = spawn(process.execPath, [scriptPath, 'serve', '--interval', '1', '--heartbeat-seconds', '30', '--state', stateFile],
+      { stdio: ['ignore', 'pipe', 'pipe'] })
+    cleanups.push(async () => { if (child.exitCode === null) child.kill() })
+    let output = ''
+    let errors = ''
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', chunk => { output += chunk })
+    child.stderr.on('data', chunk => { errors += chunk })
+
+    await ledger.sendMessage({ requestId: requestId('retry-wake'), workspaceId: alpha, channelRef,
+      body: '@retrying survive a transient read failure', actor: scout })
+    await vi.waitFor(() => { expect(errors).toContain('"kind": "retry"') }, { timeout: 5000 })
+    await vi.waitFor(() => { expect(output).toContain('"kind": "messages"') }, { timeout: 5000 })
+    expect(output).toContain('survive a transient read failure')
+    expect(failedReads).toBeGreaterThanOrEqual(2)
+    expect(child.exitCode).toBeNull()
+  })
+
+  it('observes and completes an external graceful stop through the shipped client', async () => {
+    const { ledger } = await openLedger()
+    await seedTeam(ledger)
+    const api = await new AgentTeamExternalApi(ledgerCore(ledger), { port: 0, token: 'test-secret' }).start()
+    cleanups.push(() => api.stop())
+    const port = api.boundPort
+    if (port === undefined) throw new Error('gateway did not bind')
+    const stateFile = join(await mkdtemp(join(tmpdir(), 'agent-team-client-')), 'state.json')
+    cleanups.push(() => rm(stateFile, { force: true }))
+    const joined = JSON.parse((await run(process.execPath, [scriptPath, 'join',
+      '--url', `http://127.0.0.1:${port}`, '--workspace', alpha, '--token', 'test-secret',
+      '--handle', 'winding-down', '--state', stateFile])).stdout) as { memberId: string }
+    const memberId = joined.memberId as AgentTeamMemberId
+    const first = await ledger.changeMemberStopState({ requestId: requestId('client-external-stop'),
+      workspaceId: alpha, memberId, action: 'stop', actor: human })
+
+    const presence = JSON.parse((await run(process.execPath, [scriptPath, 'presence', '--state', stateFile])).stdout)
+    expect(presence).toMatchObject({ stopState: { phase: 'stopping', requestedAt: first.value.member.stopState!.requestedAt } })
+    expect(presence.stopNotice).toContain('Graceful stop requested')
+    const completed = JSON.parse((await run(process.execPath, [scriptPath, 'stop-complete',
+      '--requested-at', presence.stopState.requestedAt, '--state', stateFile])).stdout)
+    expect(completed).toMatchObject({ member: { stopState: { phase: 'stopped' } } })
+
+    await ledger.changeMemberStopState({ requestId: requestId('client-external-continue'),
+      workspaceId: alpha, memberId, action: 'continue', actor: human })
+    const newer = await ledger.changeMemberStopState({ requestId: requestId('client-external-new-stop'),
+      workspaceId: alpha, memberId, action: 'stop-now', actor: human })
+    const stale = await run(process.execPath, [scriptPath, 'stop-complete',
+      '--requested-at', first.value.member.stopState!.requestedAt, '--state', stateFile]).catch(error => error)
+    expect(String(stale.stderr)).toContain('different stop episode')
+    expect(ledger.getMember(memberId)?.stopState).toEqual(newer.value.member.stopState)
+  })
+
+  it('keeps a stopped server heartbeat alive without reading wakes until Human recovery', async () => {
+    const { ledger } = await openLedger()
+    const channelRef = await seedTeam(ledger)
+    const core = ledgerCore(ledger)
+    const readThreadForMember = vi.fn(core.readThreadForMember)
+    const inboxForMember = vi.fn(core.inboxForMember)
+    const heartbeatForMember = vi.fn(core.heartbeatForMember)
+    core.readThreadForMember = readThreadForMember
+    core.inboxForMember = inboxForMember
+    core.heartbeatForMember = heartbeatForMember
+    const api = await new AgentTeamExternalApi(core, { port: 0, token: 'test-secret' }).start()
+    cleanups.push(() => api.stop())
+    const port = api.boundPort
+    if (port === undefined) throw new Error('gateway did not bind')
+    const stateFile = join(await mkdtemp(join(tmpdir(), 'agent-team-client-')), 'state.json')
+    cleanups.push(() => rm(stateFile, { force: true }))
+    const joined = JSON.parse((await run(process.execPath, [scriptPath, 'join',
+      '--url', `http://127.0.0.1:${port}`, '--workspace', alpha, '--token', 'test-secret',
+      '--handle', 'vacation', '--state', stateFile])).stdout) as { memberId: string }
+    const memberId = joined.memberId as AgentTeamMemberId
+    const queued = await ledger.sendMessage({ requestId: requestId('stopped-serve-queued'), workspaceId: alpha,
+      channelRef, body: '@vacation queued before the stop', recipients: [memberId], actor: scout })
+    if (queued.value.kind !== 'committed') throw new Error('expected queued message')
+    await ledger.changeMemberStopState({ requestId: requestId('stopped-serve-stop'),
+      workspaceId: alpha, memberId, action: 'stop', actor: human })
+
+    const child = spawn(process.execPath, [scriptPath, 'serve', '--interval', '1', '--heartbeat-seconds', '1', '--state', stateFile],
+      { stdio: ['ignore', 'pipe', 'pipe'] })
+    cleanups.push(async () => { if (child.exitCode === null) child.kill() })
+    let output = ''
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', chunk => { output += chunk })
+    await vi.waitFor(() => { expect(output).toContain('"kind": "stop-request"') }, { timeout: 5000 })
+    await vi.waitFor(() => { expect(heartbeatForMember.mock.calls.length).toBeGreaterThanOrEqual(2) }, { timeout: 5000 })
+    expect(inboxForMember).not.toHaveBeenCalled()
+    expect(readThreadForMember).not.toHaveBeenCalled()
+    expect(output).not.toContain('"kind": "messages"')
+    expect(output.match(/"kind": "stop-request"/gu)).toHaveLength(1)
+    expect(child.exitCode).toBeNull()
+
+    const presence = JSON.parse((await run(process.execPath, [scriptPath, 'presence', '--state', stateFile])).stdout)
+    await run(process.execPath, [scriptPath, 'stop-complete', '--requested-at', presence.stopState.requestedAt, '--state', stateFile])
+    const recovery = await ledger.sendMessage({ requestId: requestId('stopped-serve-human'), workspaceId: alpha,
+      channelRef, body: '@vacation resume with this Human request', recipients: [memberId], actor: human })
+    if (recovery.value.kind !== 'committed') throw new Error('expected Human recovery')
+    // This ledger-backed adapter has no live Host dispatch; the real Host clears
+    // the episode as part of the same Human delivery.
+    await ledger.changeMemberStopState({ requestId: requestId('stopped-serve-human-continue'),
+      workspaceId: alpha, memberId, action: 'continue', actor: human })
+    expect(ledger.getMember(memberId)?.stopState).toBeUndefined()
+
+    await vi.waitFor(() => { expect(output).toContain('"kind": "messages"') }, { timeout: 5000 })
+    expect(output).toContain('queued before the stop')
+    expect(output).toContain('resume with this Human request')
+    expect(child.exitCode).toBeNull()
+  })
+
   it('keeps two joined agents independent with per-handle state files', async () => {
     const { ledger } = await openLedger()
     const channelRef = await seedTeam(ledger)
@@ -341,13 +667,16 @@ describe('client script end-to-end', () => {
     const joinArgs = ['join', '--url', `http://127.0.0.1:${port}`, '--workspace', alpha, '--token', 'test-secret']
     const joinA = await run(process.execPath, [scriptPath, ...joinArgs, '--handle', 'visitor-a'], { env })
     const joinB = await run(process.execPath, [scriptPath, ...joinArgs, '--handle', 'visitor-b'], { env })
-    const stateA = JSON.parse(joinA.stdout) as { memberId: string; token: string; stateFile: string }
-    const stateB = JSON.parse(joinB.stdout) as { memberId: string; token: string; stateFile: string }
-    // Two joins, two identities: distinct members, distinct derived tokens,
-    // distinct state files — never one shared id.
+    const stateA = JSON.parse(joinA.stdout) as { memberId: string; stateFile: string }
+    const stateB = JSON.parse(joinB.stdout) as { memberId: string; stateFile: string }
+    // Two joins, two identities and distinct state files — never one shared id.
     expect(stateA.memberId).not.toBe(stateB.memberId)
-    expect(stateA.token).not.toBe(stateB.token)
+    expect(stateA).not.toHaveProperty('token')
+    expect(stateB).not.toHaveProperty('token')
     expect(stateA.stateFile).not.toBe(stateB.stateFile)
+    const tokenA = JSON.parse(await readFile(stateA.stateFile, 'utf8')).token as string
+    const tokenB = JSON.parse(await readFile(stateB.stateFile, 'utf8')).token as string
+    expect(tokenA).not.toBe(tokenB)
 
     // The mention routes to the member it names; B's watch stays quiet while
     // A's wakes with the facts.
@@ -439,5 +768,143 @@ describe('client script end-to-end', () => {
     // The standalone dms command still lists history on demand.
     const listed = await run(process.execPath, [scriptPath, 'dms', '--state', stateFile])
     expect(JSON.parse(listed.stdout).dms).toHaveLength(1)
+  })
+
+  it('exposes every Topic command through the authenticated gateway and keeps cursors independent', async () => {
+    const { ledger } = await openLedger()
+    await seedTeam(ledger)
+    const api = await new AgentTeamExternalApi(ledgerCore(ledger), { port: 0, token: 'test-secret' }).start()
+    cleanups.push(() => api.stop())
+    const port = api.boundPort
+    if (port === undefined) throw new Error('gateway did not bind')
+    const stateFile = join(await mkdtemp(join(tmpdir(), 'agent-team-client-')), 'state.json')
+    cleanups.push(() => rm(stateFile, { force: true }))
+    const joined = JSON.parse((await run(process.execPath, [scriptPath, 'join',
+      '--url', `http://127.0.0.1:${port}`, '--workspace', alpha, '--token', 'test-secret',
+      '--handle', 'topic-reader', '--state', stateFile])).stdout) as { memberId: string }
+    const memberId = joined.memberId as AgentTeamMemberId
+
+    expect(JSON.parse((await run(process.execPath, [scriptPath, 'topic', 'list', '--state', stateFile])).stdout)).toEqual({ items: [] })
+    expect(JSON.parse((await run(process.execPath, [scriptPath, 'topic', 'sub',
+      '--topic', 'software.release', '--description', 'verify compatibility', '--state', stateFile])).stdout))
+      .toMatchObject({ active: true, subscription: { memberId, description: 'verify compatibility' } })
+    const published = JSON.parse((await run(process.execPath, [scriptPath, 'topic', 'pub',
+      '--topic', 'software.release', '--body', 'version 2 is ready', '--state', stateFile])).stdout) as {
+      broadcast: { sequence: number }
+    }
+    expect(ledger.topicBroadcasts({ topic: 'software.release' as never, limit: 1 }).items[0]?.body).toBe('version 2 is ready')
+    const polled = JSON.parse((await run(process.execPath, [scriptPath, 'topic', 'events',
+      '--after', '0', '--limit', '10', '--state', stateFile])).stdout) as {
+      events: { broadcast: { sequence: number; body: string } }[]
+    }
+    expect(polled.events).toEqual([expect.objectContaining({ broadcast: expect.objectContaining({ sequence: published.broadcast.sequence, body: 'version 2 is ready' }) })])
+    expect(JSON.parse((await run(process.execPath, [scriptPath, 'topic', 'ack',
+      '--through', String(published.broadcast.sequence), '--state', stateFile])).stdout))
+      .toMatchObject({ throughSequence: published.broadcast.sequence })
+    expect(JSON.parse((await run(process.execPath, [scriptPath, 'topic', 'unsub',
+      '--topic', 'software.release', '--state', stateFile])).stdout)).toMatchObject({ active: false, memberId })
+    expect(ledger.pollTopicEvents(memberActor(memberId, 'topic-reader'), { after: published.broadcast.sequence }).events).toEqual([])
+    await ledger.publishTopic({ requestId: requestId('after-unsub'), workspaceId: alpha,
+      topic: 'software.release' as never, body: 'not for former subscribers', actor: scout })
+    expect(ledger.pollTopicEvents(memberActor(memberId, 'topic-reader'), { after: published.broadcast.sequence }).events).toEqual([])
+  })
+
+  it('keeps Topic cursor saves monotonic when concurrent acknowledgements finish out of order', async () => {
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
+    const url = await startClientServer((request, response) => {
+      if (request.url?.endsWith('/members')) {
+        respond(response, { workspaceId: alpha, memberId: 'member:visitor', token: 'member-secret', handle: 'visitor' })
+      } else if (request.url?.endsWith('/topic-events/ack')) {
+        let body = ''
+        request.setEncoding('utf8')
+        request.on('data', chunk => { body += chunk })
+        request.on('end', async () => {
+          const throughSequence = JSON.parse(body).throughSequence
+          if (throughSequence === 7) await firstGate
+          respond(response, { throughSequence })
+        })
+      } else {
+        response.writeHead(404)
+        response.end()
+      }
+    })
+    const directory = await mkdtemp(join(tmpdir(), 'agent-team-client-'))
+    cleanups.push(() => rm(directory, { recursive: true }))
+    const stateFile = join(directory, 'state.json')
+    await run(process.execPath, [scriptPath, 'join', '--url', url, '--workspace', alpha,
+      '--token', 'test-secret', '--handle', 'visitor', '--state', stateFile])
+
+    const first = run(process.execPath, [scriptPath, 'topic', 'ack', '--through', '7', '--state', stateFile])
+    await vi.waitFor(async () => {
+      const state = JSON.parse(await readFile(stateFile, 'utf8'))
+      expect(state).not.toHaveProperty('lastTopicSequence')
+    })
+    const second = await run(process.execPath, [scriptPath, 'topic', 'ack', '--through', '9', '--state', stateFile])
+    expect(JSON.parse(second.stdout)).toMatchObject({ throughSequence: 9 })
+    releaseFirst()
+    await first
+    expect(JSON.parse(await readFile(stateFile, 'utf8'))).toMatchObject({ lastTopicSequence: 9 })
+  })
+
+  it('emits Topic wakes independently and advances only the Topic cursor after a successful ack', async () => {
+    const broadcast = (sequence: number) => ({
+      broadcastId: `broadcast:${sequence}`, sequence, occurredAt: '', sourceWorkspaceId: alpha,
+      publisherMemberId: scoutId, topic: 'software.release', body: `release ${sequence}`, recipientMemberIds: ['member:visitor'],
+    })
+    let acknowledged = 0
+    let ackCalls = 0
+    const url = await startClientServer((request, response) => {
+      if (request.url?.endsWith('/members')) {
+        respond(response, { workspaceId: alpha, memberId: 'member:visitor', token: 'member-secret', handle: 'visitor' })
+      } else if (request.url?.endsWith('/presence')) {
+        respond(response, {})
+      } else if (request.url?.endsWith('/inbox')) {
+        respond(response, { items: [], totalUnreadCount: 0 })
+      } else if (request.url?.includes('/dms?')) {
+        respond(response, { dms: [], hasMore: false })
+      } else if (request.url?.includes('/topic-events?')) {
+        const after = Number(new URL(request.url, url).searchParams.get('after') ?? 0)
+        const events = [7, 9].filter(sequence => sequence > Math.max(after, acknowledged)).map(sequence => ({ broadcast: broadcast(sequence), cursor: sequence }))
+        const last = events.at(-1)!
+        respond(response, { cursor: acknowledged, ...(events.length > 0 ? { nextCursor: last.cursor } : {}), events, hasMore: false })
+      } else if (request.url?.endsWith('/topic-events/ack')) {
+        let body = ''
+        request.setEncoding('utf8')
+        request.on('data', chunk => { body += chunk })
+        request.on('end', () => {
+          if (ackCalls++ === 0) {
+            response.writeHead(503, { 'content-type': 'application/json' })
+            response.end(JSON.stringify({ error: { message: 'ack temporarily unavailable' } }))
+            return
+          }
+          acknowledged = JSON.parse(body).throughSequence
+          respond(response, { throughSequence: acknowledged })
+        })
+      } else if (request.url?.endsWith('/heartbeat')) {
+        respond(response, { lastBeatAt: '' })
+      } else {
+        response.writeHead(404)
+        response.end()
+      }
+    })
+    const directory = await mkdtemp(join(tmpdir(), 'agent-team-client-'))
+    cleanups.push(() => rm(directory, { recursive: true }))
+    const stateFile = join(directory, 'state.json')
+    await run(process.execPath, [scriptPath, 'join', '--url', url, '--workspace', alpha,
+      '--token', 'test-secret', '--handle', 'visitor', '--state', stateFile])
+
+    const failed = await run(process.execPath, [scriptPath, 'watch', '--interval', '1', '--timeout', '5', '--state', stateFile]).catch(error => error)
+    expect(String(failed.stderr)).toContain('ack temporarily unavailable')
+    expect(JSON.parse(failed.stdout)).toMatchObject({ kind: 'topic-events', events: [{ cursor: 7 }, { cursor: 9 }] })
+    expect(JSON.parse(await readFile(stateFile, 'utf8'))).not.toHaveProperty('lastTopicSequence')
+
+    const recovered = await run(process.execPath, [scriptPath, 'watch', '--interval', '1', '--timeout', '5', '--state', stateFile])
+    expect(JSON.parse(recovered.stdout)).toMatchObject({ kind: 'topic-events', events: [{ cursor: 7 }, { cursor: 9 }] })
+    const state = JSON.parse(await readFile(stateFile, 'utf8')) as { lastTopicSequence?: number; lastDmSequence?: number }
+    expect(state.lastTopicSequence).toBe(9)
+    expect(state.lastDmSequence).toBeUndefined()
+    const quiet = await run(process.execPath, [scriptPath, 'watch', '--interval', '1', '--timeout', '2', '--state', stateFile])
+    expect(JSON.parse(quiet.stdout)).toMatchObject({ kind: 'quiet' })
   })
 })

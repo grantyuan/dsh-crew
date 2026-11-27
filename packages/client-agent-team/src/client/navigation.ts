@@ -1,11 +1,11 @@
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { AgentTeamChannelRef, AgentTeamMemberId, AgentTeamTaskRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamChannelRef, AgentTeamMemberId, AgentTeamMessageRef, AgentTeamTaskRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
 
 export type TeamMode = 'conversation' | 'team'
 
 /** The Team page a navigation face names — the leaf the right Sidebar lands as a tab. */
-export type TeamTabFaceKind = 'overview' | 'tasks' | 'messages' | 'channel' | 'thread' | 'sessionHistory'
+export type TeamTabFaceKind = 'overview' | 'tasks' | 'topics' | 'messages' | 'channel' | 'thread' | 'sessionHistory'
 
 /**
  * The navigation face one Team page stands for. Read off the snapshot by
@@ -27,7 +27,9 @@ export interface TeamTabFace {
 export function faceOfSnapshot(snapshot: TeamNavigationSnapshot): TeamTabFace | undefined {
   if (snapshot.mode !== 'team') return undefined
   if (snapshot.tasks === true) return { kind: 'tasks' }
-  if (snapshot.messages === true) return { kind: 'messages' }
+  if (snapshot.topics === true) return { kind: 'topics' }
+  if (snapshot.messages === true) return { kind: 'messages', ...(snapshot.messageMemberId === undefined ? {} : { memberId: snapshot.messageMemberId }),
+    ...(snapshot.messageMemberId !== undefined && snapshot.workspaceId !== undefined ? { workspaceId: snapshot.workspaceId } : {}) }
   if (snapshot.sessionHistory !== undefined) {
     return { kind: 'sessionHistory', memberId: snapshot.sessionHistory, ...(snapshot.workspaceId === undefined ? {} : { workspaceId: snapshot.workspaceId }) }
   }
@@ -40,6 +42,7 @@ export function faceOfSnapshot(snapshot: TeamNavigationSnapshot): TeamTabFace | 
       ...(snapshot.taskRef === undefined ? {} : { taskRef: snapshot.taskRef }),
       ...(snapshot.taskNumber === undefined ? {} : { taskNumber: snapshot.taskNumber }),
       ...(snapshot.threadOrigin === undefined ? {} : { threadOrigin: snapshot.threadOrigin }),
+      ...(snapshot.messageMemberId === undefined ? {} : { memberId: snapshot.messageMemberId }),
     }
   }
   if (snapshot.channelRef !== undefined) {
@@ -76,14 +79,20 @@ export interface TeamNavigationSnapshot {
    * and every path that drops `threadRef` drops it with it.
    */
   focusSequence?: number
+  /** Exact Human Message Center row that authorizes read-only archived Thread history. */
+  locateMessageRef?: AgentTeamMessageRef
   /** Durable position of the Human Tasks page (a navigation fact, not an unread fact): selecting it clears the Channel/Thread faces, and a reload reopens the page. */
   tasks?: boolean
+  /** Global Topic bus face; intentionally carries no Workspace identity. */
+  topics?: boolean
   /**
    * Durable position of the Human Message Center page — every discussion in
    * the Workspace beside every Message sent to or by this person. Same face
    * discipline as `tasks`.
    */
   messages?: boolean
+  /** Agent target of an incoming-message archive; retained while a located Thread is open so Back returns to the same archive. */
+  messageMemberId?: AgentTeamMemberId
   /**
    * Durable position of one Member's session-history review page: the Human's
    * audit target survives a reload because the lineage read takes only the
@@ -98,21 +107,6 @@ export interface TeamNavigationSnapshot {
 
 const STORAGE_KEY = 'dsh.agent-team.navigation'
 
-/** Fact-level equality of two snapshots — every persisted navigation face. */
-function sameSnapshotFacts(left: TeamNavigationSnapshot, right: TeamNavigationSnapshot): boolean {
-  return left.mode === right.mode
-    && left.workspaceId === right.workspaceId
-    && left.channelRef === right.channelRef
-    && left.taskRef === right.taskRef
-    && left.threadRef === right.threadRef
-    && left.taskNumber === right.taskNumber
-    && left.threadOrigin === right.threadOrigin
-    && left.focusSequence === right.focusSequence
-    && left.tasks === right.tasks
-    && left.messages === right.messages
-    && left.sessionHistory === right.sessionHistory
-}
-
 function readSnapshot(): TeamNavigationSnapshot {
   if (typeof localStorage === 'undefined') return { mode: 'conversation' }
   try {
@@ -123,7 +117,12 @@ function readSnapshot(): TeamNavigationSnapshot {
       ...(typeof parsed.workspaceId === 'string' ? { workspaceId: parsed.workspaceId as WorkspaceId } : {}),
       ...(typeof parsed.channelRef === 'string' ? { channelRef: parsed.channelRef as AgentTeamChannelRef } : {}),
       ...(parsed.tasks === true ? { tasks: true } : {}),
-      ...(parsed.messages === true ? { messages: true } : {}),
+      ...(parsed.topics === true ? { topics: true } : {}),
+      ...(parsed.messages === true ? { messages: true,
+        ...(typeof parsed.messageMemberId === 'string' ? { messageMemberId: parsed.messageMemberId as AgentTeamMemberId } : {}) } : {}),
+      ...(hasThread && parsed.threadOrigin === 'messages' && typeof parsed.messageMemberId === 'string'
+        ? { messageMemberId: parsed.messageMemberId as AgentTeamMemberId }
+        : {}),
       ...(typeof parsed.sessionHistory === 'string' ? { sessionHistory: parsed.sessionHistory as AgentTeamMemberId } : {}),
       ...(hasThread ? {
         threadRef: parsed.threadRef as AgentTeamThreadRef,
@@ -136,6 +135,7 @@ function readSnapshot(): TeamNavigationSnapshot {
         ...(typeof parsed.taskRef === 'string' ? { taskRef: parsed.taskRef as AgentTeamTaskRef } : {}),
         ...(typeof parsed.taskNumber === 'number' && Number.isInteger(parsed.taskNumber) && parsed.taskNumber > 0 ? { taskNumber: parsed.taskNumber } : {}),
         ...(typeof parsed.focusSequence === 'number' && Number.isInteger(parsed.focusSequence) && parsed.focusSequence > 0 ? { focusSequence: parsed.focusSequence } : {}),
+        ...(typeof parsed.locateMessageRef === 'string' ? { locateMessageRef: parsed.locateMessageRef as AgentTeamMessageRef } : {}),
       } : {}),
     }
   } catch {
@@ -146,19 +146,23 @@ function readSnapshot(): TeamNavigationSnapshot {
 function persistSnapshot(snapshot: TeamNavigationSnapshot): void {
   if (typeof localStorage === 'undefined') return
   try {
-    const { mode, workspaceId, channelRef, taskRef, threadRef, taskNumber, threadOrigin, focusSequence, tasks, messages, sessionHistory } = snapshot
+    const { mode, workspaceId, channelRef, taskRef, threadRef, taskNumber, threadOrigin, focusSequence, locateMessageRef, tasks, topics, messages, messageMemberId, sessionHistory } = snapshot
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       mode,
       ...(workspaceId === undefined ? {} : { workspaceId }),
       ...(channelRef === undefined ? {} : { channelRef }),
       ...(tasks === true ? { tasks: true } : {}),
-      ...(messages === true ? { messages: true } : {}),
+      ...(topics === true ? { topics: true } : {}),
+      ...(messages === true || (threadRef !== undefined && threadOrigin === 'messages')
+        ? { ...(messages === true ? { messages: true } : {}), ...(messageMemberId === undefined ? {} : { messageMemberId }) }
+        : {}),
       ...(sessionHistory === undefined ? {} : { sessionHistory }),
       ...(taskRef === undefined ? {} : { taskRef }),
       ...(threadRef === undefined ? {} : { threadRef }),
       ...(threadOrigin === undefined ? {} : { threadOrigin }),
       ...(taskNumber === undefined ? {} : { taskNumber }),
       ...(threadRef !== undefined && focusSequence !== undefined ? { focusSequence } : {}),
+      ...(threadRef !== undefined && locateMessageRef !== undefined ? { locateMessageRef } : {}),
     }))
   } catch {
     // Local persistence is a convenience; private mode and quota failures do not block navigation.
@@ -170,11 +174,13 @@ export interface TeamNavigationActions {
   leaveTeam: () => void
   selectWorkspace: (workspaceId: WorkspaceId) => void
   selectChannel: (channelRef: AgentTeamChannelRef) => void
-  selectThread: (threadRef: AgentTeamThreadRef, channelRef?: AgentTeamChannelRef, taskRef?: AgentTeamTaskRef, taskNumber?: number, origin?: TeamThreadOrigin, focusSequence?: number) => void
+  selectThread: (threadRef: AgentTeamThreadRef, channelRef?: AgentTeamChannelRef, taskRef?: AgentTeamTaskRef, taskNumber?: number, origin?: TeamThreadOrigin, focusSequence?: number, locateMessageRef?: AgentTeamMessageRef, locateMemberId?: AgentTeamMemberId) => void
   /** Open the Human Tasks page; clears the Channel/Thread faces. */
   selectTasks: () => void
-  /** Open the Human Message Center page; clears the Channel/Thread faces. */
-  selectMessages: () => void
+  /** Open the global public Topic bus; unrelated to the browsed Workspace. */
+  selectTopics: () => void
+  /** Open the Human Message Center, or a Human-only incoming archive for one Agent. */
+  selectMessages: (memberId?: AgentTeamMemberId) => void
   /** Open one Member's session-history review page; clears the other Team faces. */
   selectSessionHistory: (memberId: AgentTeamMemberId) => void
   /** Leave the session-history page; the Workspace face underneath takes the seat back. */
@@ -215,9 +221,10 @@ export class TeamNavigation {
       leaveTeam: () => { this.setMode('conversation') },
       selectWorkspace: workspaceId => { this.clearMemberSession(); this.setWorkspace(workspaceId) },
       selectChannel: channelRef => { this.clearMemberSession(); this.setChannel(channelRef) },
-      selectThread: (threadRef, channelRef, taskRef, taskNumber, origin, focusSequence) => { this.clearMemberSession(); this.setThread(threadRef, channelRef, taskRef, taskNumber, origin, focusSequence) },
+      selectThread: (threadRef, channelRef, taskRef, taskNumber, origin, focusSequence, locateMessageRef, locateMemberId) => { this.clearMemberSession(); this.setThread(threadRef, channelRef, taskRef, taskNumber, origin, focusSequence, locateMessageRef, locateMemberId) },
       selectTasks: () => { this.clearMemberSession(); this.setTasks() },
-      selectMessages: () => { this.clearMemberSession(); this.setMessages() },
+      selectTopics: () => { this.clearMemberSession(); this.setTopics() },
+      selectMessages: memberId => { this.clearMemberSession(); this.setMessages(memberId) },
       selectSessionHistory: memberId => { this.clearMemberSession(); this.setSessionHistory(memberId) },
       exitSessionHistory: () => { this.clearSessionHistory() },
       backFromThread: () => { this.clearMemberSession(); this.leaveThread() },
@@ -259,39 +266,47 @@ export class TeamNavigation {
   }
 
   private setWorkspace(workspaceId: WorkspaceId): void {
-    if (this.snapshot.workspaceId === workspaceId && this.snapshot.tasks !== true && this.snapshot.messages !== true && this.snapshot.sessionHistory === undefined) return
-    const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, tasks: _tasks, messages: _messages, sessionHistory: _sessionHistory, ...base } = this.snapshot
+    if (this.snapshot.workspaceId === workspaceId && this.snapshot.tasks !== true && this.snapshot.topics !== true && this.snapshot.messages !== true && this.snapshot.sessionHistory === undefined) return
+    const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, locateMessageRef: _locateMessageRef, tasks: _tasks, topics: _topics, messages: _messages, messageMemberId: _messageMemberId, sessionHistory: _sessionHistory, ...base } = this.snapshot
     this.snapshot = { ...base, workspaceId }
     this.commit()
   }
 
   private setChannel(channelRef: AgentTeamChannelRef): void {
-    if (this.snapshot.channelRef === channelRef && this.snapshot.threadRef === undefined && this.snapshot.tasks !== true && this.snapshot.messages !== true && this.snapshot.sessionHistory === undefined) return
-    const { taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, tasks: _tasks, messages: _messages, sessionHistory: _sessionHistory, ...base } = this.snapshot
+    if (this.snapshot.channelRef === channelRef && this.snapshot.threadRef === undefined && this.snapshot.tasks !== true && this.snapshot.topics !== true && this.snapshot.messages !== true && this.snapshot.sessionHistory === undefined) return
+    const { taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, locateMessageRef: _locateMessageRef, tasks: _tasks, topics: _topics, messages: _messages, messageMemberId: _messageMemberId, sessionHistory: _sessionHistory, ...base } = this.snapshot
     this.snapshot = { ...base, channelRef }
     this.commit()
   }
 
   /** The Tasks page is a face, not workspace content: selecting a Workspace leaves it. */
   private setTasks(): void {
-    if (this.snapshot.tasks === true && this.snapshot.channelRef === undefined && this.snapshot.threadRef === undefined && this.snapshot.messages !== true && this.snapshot.sessionHistory === undefined) return
-    const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, messages: _messages, sessionHistory: _sessionHistory, ...base } = this.snapshot
+    if (this.snapshot.tasks === true && this.snapshot.channelRef === undefined && this.snapshot.threadRef === undefined && this.snapshot.messages !== true && this.snapshot.topics !== true && this.snapshot.sessionHistory === undefined) return
+    const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, locateMessageRef: _locateMessageRef, messages: _messages, topics: _topics, messageMemberId: _messageMemberId, sessionHistory: _sessionHistory, ...base } = this.snapshot
     this.snapshot = { ...base, tasks: true }
     this.commit()
   }
 
+  /** The global Topic bus owns the seat until another Team face is selected. */
+  private setTopics(): void {
+    if (this.snapshot.topics === true && this.snapshot.channelRef === undefined && this.snapshot.threadRef === undefined && this.snapshot.tasks !== true && this.snapshot.messages !== true && this.snapshot.sessionHistory === undefined) return
+    const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, locateMessageRef: _locateMessageRef, tasks: _tasks, messages: _messages, messageMemberId: _messageMemberId, sessionHistory: _sessionHistory, ...base } = this.snapshot
+    this.snapshot = { ...base, topics: true }
+    this.commit()
+  }
+
   /** Same face discipline as Tasks: the Message Center owns the seat while its flag stands. */
-  private setMessages(): void {
-    if (this.snapshot.messages === true && this.snapshot.channelRef === undefined && this.snapshot.threadRef === undefined && this.snapshot.tasks !== true && this.snapshot.sessionHistory === undefined) return
-    const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, tasks: _tasks, sessionHistory: _sessionHistory, ...base } = this.snapshot
-    this.snapshot = { ...base, messages: true }
+  private setMessages(memberId?: AgentTeamMemberId): void {
+    if (this.snapshot.messages === true && this.snapshot.messageMemberId === memberId && this.snapshot.channelRef === undefined && this.snapshot.threadRef === undefined && this.snapshot.tasks !== true && this.snapshot.sessionHistory === undefined) return
+    const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, locateMessageRef: _locateMessageRef, tasks: _tasks, topics: _topics, messages: _messages, messageMemberId: _messageMemberId, sessionHistory: _sessionHistory, ...base } = this.snapshot
+    this.snapshot = { ...base, messages: true, ...(memberId === undefined ? {} : { messageMemberId: memberId }) }
     this.commit()
   }
 
   /** Same face discipline as the Team list pages: one Member's history page owns the seat while its flag stands. */
   private setSessionHistory(memberId: AgentTeamMemberId): void {
     if (this.snapshot.sessionHistory === memberId && this.snapshot.channelRef === undefined && this.snapshot.threadRef === undefined && this.snapshot.messages !== true) return
-    const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, tasks: _tasks, messages: _messages, ...base } = this.snapshot
+    const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, locateMessageRef: _locateMessageRef, tasks: _tasks, topics: _topics, messages: _messages, messageMemberId: _messageMemberId, ...base } = this.snapshot
     this.snapshot = { ...base, sessionHistory: memberId }
     this.commit()
   }
@@ -310,21 +325,24 @@ export class TeamNavigation {
     this.commit()
   }
 
-  private setThread(threadRef: AgentTeamThreadRef | undefined, channelRef?: AgentTeamChannelRef, taskRef?: AgentTeamTaskRef, taskNumber?: number, origin?: TeamThreadOrigin, focusSequence?: number): void {
-    if (this.snapshot.threadRef === threadRef && this.snapshot.taskRef === taskRef && this.snapshot.channelRef === channelRef && this.snapshot.taskNumber === taskNumber && this.snapshot.threadOrigin === origin && this.snapshot.focusSequence === focusSequence && this.snapshot.tasks !== true && this.snapshot.messages !== true && this.snapshot.sessionHistory === undefined) return
+  private setThread(threadRef: AgentTeamThreadRef | undefined, channelRef?: AgentTeamChannelRef, taskRef?: AgentTeamTaskRef, taskNumber?: number, origin?: TeamThreadOrigin, focusSequence?: number, locateMessageRef?: AgentTeamMessageRef, locateMemberId?: AgentTeamMemberId): void {
+    const archiveMemberId = locateMemberId ?? (origin === 'messages' ? this.snapshot.messageMemberId : undefined)
+    if (this.snapshot.threadRef === threadRef && this.snapshot.taskRef === taskRef && this.snapshot.channelRef === channelRef && this.snapshot.taskNumber === taskNumber && this.snapshot.threadOrigin === origin && this.snapshot.focusSequence === focusSequence && this.snapshot.locateMessageRef === locateMessageRef && this.snapshot.messageMemberId === archiveMemberId && this.snapshot.tasks !== true && this.snapshot.topics !== true && this.snapshot.messages !== true && this.snapshot.sessionHistory === undefined) return
     if (threadRef === undefined) {
-      const { taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, sessionHistory: _sessionHistory, ...base } = this.snapshot
+      const { taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, locateMessageRef: _locateMessageRef, messageMemberId: _messageMemberId, sessionHistory: _sessionHistory, ...base } = this.snapshot
       this.snapshot = base
     } else {
-      const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, tasks: _tasks, messages: _messages, sessionHistory: _sessionHistory, ...base } = this.snapshot
+      const { channelRef: _channelRef, taskRef: _taskRef, threadRef: _threadRef, taskNumber: _taskNumber, threadOrigin: _threadOrigin, focusSequence: _focusSequence, locateMessageRef: _locateMessageRef, messageMemberId: _messageMemberId, tasks: _tasks, topics: _topics, messages: _messages, sessionHistory: _sessionHistory, ...base } = this.snapshot
       this.snapshot = {
         ...base,
         threadRef,
+        ...(archiveMemberId === undefined ? {} : { messageMemberId: archiveMemberId }),
         ...(channelRef === undefined ? {} : { channelRef }),
         ...(taskRef === undefined ? {} : { taskRef }),
         ...(taskNumber === undefined ? {} : { taskNumber }),
         ...(origin === undefined ? {} : { threadOrigin: origin }),
         ...(focusSequence === undefined ? {} : { focusSequence }),
+        ...(locateMessageRef === undefined ? {} : { locateMessageRef }),
       }
     }
     this.commit()
@@ -334,7 +352,7 @@ export class TeamNavigation {
   private leaveThread(): void {
     const origin = this.snapshot.threadOrigin
     if (origin === 'tasks') { this.setTasks(); return }
-    if (origin === 'messages') { this.setMessages(); return }
+    if (origin === 'messages') { this.setMessages(this.snapshot.messageMemberId); return }
     this.setThread(undefined)
   }
 

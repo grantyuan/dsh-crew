@@ -7,6 +7,7 @@ import {
   TEAM_MESSAGES_KIND,
   TEAM_SESSION_HISTORY_KIND,
   TEAM_TASKS_KIND,
+  TEAM_TOPICS_KIND,
   TEAM_THREAD_KIND,
   teamTabTargetOf,
 } from './team-tab-types.ts'
@@ -16,6 +17,7 @@ import { TeamMessageCenterPage } from './TeamMessageCenterPage.tsx'
 import { TeamSessionHistoryPage } from './TeamSessionHistoryPage.tsx'
 import { TeamTasksPage } from './TeamTasksPage.tsx'
 import { TeamThreadPage } from './TeamThreadPage.tsx'
+import { TeamTopicsPage } from './TeamTopicsPage.tsx'
 
 /**
  * One Team tab body in the shipped right Sidebar: the page the tab stands for,
@@ -57,8 +59,12 @@ export function TeamSidebarTabBody(props: TeamSidebarTabBodyProps) {
       const tasksWorkspaceTitle = workspaceItems.find(workspace => workspace.workspaceId === tasksWorkspaceId)?.title
       return <TeamTasksPage key={tab.id} {...(tasksWorkspaceId === undefined ? {} : { workspaceId: tasksWorkspaceId })} {...(tasksWorkspaceTitle === undefined ? {} : { workspaceTitle: tasksWorkspaceTitle })} loadTasks={pages.loadTasks} subscribeChanges={pages.subscribeChanges} selectWorkspace={pages.selectWorkspace} selectThread={pages.selectThread} changeTasks={pages.changeTasks} loadMembers={pages.loadMembers} readThread={pages.readThread} reply={pages.reply} humanName={humanName} {...humanAvatarProps} t={t} />
     }
-    case TEAM_MESSAGES_KIND:
-      return <TeamMessageCenterPage key={tab.id} useWorkspaces={useWorkspaces} loadMessageCenter={pages.loadMessageCenter} loadChannels={pages.loadChannels} readThread={pages.readThread} reply={pages.reply} subscribeChanges={pages.subscribeChanges} selectWorkspace={pages.selectWorkspace} selectThread={pages.selectThread} humanName={humanName} {...humanAvatarProps} t={t} />
+    case TEAM_TOPICS_KIND:
+      return <TeamTopicsPage key={tab.id} topics={pages.topics} topicBroadcasts={pages.topicBroadcasts} revokeTopicSubscription={pages.revokeTopicSubscription} subscribeChanges={pages.subscribeChanges} t={t} />
+    case TEAM_MESSAGES_KIND: {
+      const workspaceId = target.workspaceId ?? navigationState.workspaceId
+      return <TeamMessageCenterPage key={tab.id} {...(target.memberId === undefined ? {} : { memberId: target.memberId })} {...(target.memberId !== undefined && workspaceId === undefined ? {} : { workspaceId })} useWorkspaces={useWorkspaces} loadMessageCenter={pages.loadMessageCenter} loadChannels={pages.loadChannels} readThread={pages.readThread} reply={pages.reply} subscribeChanges={pages.subscribeChanges} selectWorkspace={pages.selectWorkspace} selectThread={pages.selectThread} humanName={humanName} {...humanAvatarProps} t={t} />
+    }
     case TEAM_SESSION_HISTORY_KIND: {
       const workspaceId: WorkspaceId | undefined = target.workspaceId ?? navigationState.workspaceId
       // Leaving the review page closes its own tab: unlike a Thread's Back —
@@ -70,7 +76,7 @@ export function TeamSidebarTabBody(props: TeamSidebarTabBodyProps) {
       }} t={t} />
     }
     case TEAM_THREAD_KIND:
-      return <TeamThreadPage key={tab.id} humanName={humanName} {...humanAvatarProps} workspaceId={target.workspaceId} putAttachment={pages.putAttachment} threadRef={target.threadRef} {...(target.threadOrigin === undefined ? {} : { threadOrigin: target.threadOrigin })} {...(target.focusSequence === undefined ? {} : { focusSequence: target.focusSequence })} backFromThread={pages.backFromThread} selectChannel={pages.selectChannel} selectThread={pages.selectThread} resolveTaskRefs={pages.resolveTaskRefs} resolveThreadRefs={pages.resolveThreadRefs} openMemberSession={pages.openMemberSession} {...(target.channelRef === undefined ? {} : { channelRef: target.channelRef })} {...(target.taskRef === undefined ? {} : { taskRef: target.taskRef })} {...(target.taskNumber === undefined ? {} : { taskNumber: target.taskNumber })} drafts={pages.drafts} getAttachment={pages.getAttachment} readThread={pages.readThread} loadChannels={pages.loadChannels} loadThreadHistory={pages.loadThreadHistory} threadObservations={pages.threadObservations} summarizeThread={pages.summarizeThread} subscribeChanges={pages.subscribeChanges} loadMembers={pages.loadMembers} reply={pages.reply} editMessage={pages.editMessage} recallMessage={pages.recallMessage} changeTask={pages.changeTask} promoteThread={pages.promoteThread} t={t} />
+      return <TeamThreadPage key={tab.id} humanName={humanName} {...humanAvatarProps} workspaceId={target.workspaceId} putAttachment={pages.putAttachment} threadRef={target.threadRef} {...(target.threadOrigin === undefined ? {} : { threadOrigin: target.threadOrigin })} {...(target.focusSequence === undefined ? {} : { focusSequence: target.focusSequence })} {...(target.locateMessageRef === undefined ? {} : { locateMessageRef: target.locateMessageRef })} {...(target.locateMemberId === undefined ? {} : { locateMemberId: target.locateMemberId })} backFromThread={pages.backFromThread} selectChannel={pages.selectChannel} selectThread={pages.selectThread} resolveTaskRefs={pages.resolveTaskRefs} resolveThreadRefs={pages.resolveThreadRefs} openMemberSession={pages.openMemberSession} {...(target.channelRef === undefined ? {} : { channelRef: target.channelRef })} {...(target.taskRef === undefined ? {} : { taskRef: target.taskRef })} {...(target.taskNumber === undefined ? {} : { taskNumber: target.taskNumber })} drafts={pages.drafts} getAttachment={pages.getAttachment} readThread={pages.readThread} loadChannels={pages.loadChannels} loadThreadHistory={pages.loadThreadHistory} threadObservations={pages.threadObservations} summarizeThread={pages.summarizeThread} subscribeChanges={pages.subscribeChanges} loadMembers={pages.loadMembers} reply={pages.reply} editMessage={pages.editMessage} recallMessage={pages.recallMessage} changeTask={pages.changeTask} promoteThread={pages.promoteThread} t={t} />
     case TEAM_CHANNEL_KIND:
       return <TeamChannelPage key={tab.id} humanName={humanName} {...humanAvatarProps} workspaceId={target.workspaceId} channelRef={target.channelRef} drafts={pages.drafts} putAttachment={pages.putAttachment} getAttachment={pages.getAttachment} loadChannels={pages.loadChannels} subscribeChanges={pages.subscribeChanges} loadMembers={pages.loadMembers} loadInbox={pages.loadInbox} sendMessage={pages.sendMessage} joinChannel={pages.joinChannel} removeChannelMember={pages.removeChannelMember} selectThread={pages.selectThread} selectChannel={pages.selectChannel} backToChannels={pages.backToChannels} resolveTaskRefs={pages.resolveTaskRefs} resolveThreadRefs={pages.resolveThreadRefs} openMemberSession={pages.openMemberSession} t={t} />
   }

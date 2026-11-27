@@ -29,6 +29,7 @@ const UI10_SHOTS = join(BROWSER_ARTIFACTS, 'ui-10')
 const UI11_SHOTS = join(BROWSER_ARTIFACTS, 'ui-11')
 const UI12_SHOTS = join(BROWSER_ARTIFACTS, 'ui-12')
 const UI13_SHOTS = join(BROWSER_ARTIFACTS, 'ui-13')
+const UI14_SHOTS = join(BROWSER_ARTIFACTS, 'ui-14')
 let scaffold: WebScaffold | undefined
 let browser: Browser | undefined
 
@@ -270,10 +271,195 @@ async function installLocalBundle(clearArtifacts = true): Promise<void> {
   await mkdir(UI11_SHOTS, { recursive: true })
   await mkdir(UI12_SHOTS, { recursive: true })
   await mkdir(UI13_SHOTS, { recursive: true })
+  await mkdir(UI14_SHOTS, { recursive: true })
 }
 
-it('drives the complete opt-in Agent Team journey in real Web', async () => {
+it('opens the global Topic bus and revokes a subscription with keyboard confirmation', async () => {
   await installLocalBundle()
+  scaffold = await launchWebScaffold({ harnessHome: HOME, profile: { packages: [{ dir: STAGED_BUNDLE, enabled: true }] } })
+  browser = await chromium.launch({ headless: true, executablePath: CHROME })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN' })
+  const consoleWatch = watchConsole(page)
+  await page.goto(scaffold.authenticatedUrl)
+  await connectFreshWorkspaceZh(page, scaffold.workspaceCwd, 'topic-workspace')
+  await page.getByRole('button', { name: '团队', exact: true }).click()
+  for (const [name, description] of [['builder', '实现基础软件'], ['reviewer', '负责兼容性测试']] as const) {
+    await page.getByRole('button', { name: '添加 Agent' }).click()
+    const dialog = page.getByRole('dialog', { name: '添加 Agent' })
+    await dialog.getByLabel('名称').fill(name)
+    await dialog.getByLabel('说明').fill(description)
+    await dialog.getByRole('button', { name: '创建 Agent' }).click()
+    await page.getByText(name, { exact: true }).waitFor({ timeout: 20_000 })
+  }
+  await page.getByRole('button', { name: '新建频道' }).click()
+  const channelDialog = page.getByRole('dialog', { name: '新建频道' })
+  await channelDialog.getByLabel('名称').fill('release')
+  await channelDialog.getByLabel('说明').fill('Topic publication source')
+  await channelDialog.getByRole('button', { name: '创建频道' }).click()
+  await page.getByRole('button', { name: '# release' }).hover()
+  await page.getByRole('button', { name: 'release 的操作' }).click()
+  await page.getByRole('menuitem', { name: '编辑频道' }).click()
+  const channelEditor = page.getByRole('dialog', { name: '编辑频道' })
+  for (const handle of ['builder', 'reviewer']) {
+    const row = channelEditor.locator('[data-team-member-row]').filter({ hasText: `@${handle}` })
+    await expect.poll(async () => await row.getByRole('button', { name: '添加' }).isEnabled(), { timeout: 30_000 }).toBe(true)
+    await row.getByRole('button', { name: '添加' }).click()
+  }
+  await expect.poll(async () => await channelEditor.getByRole('button', { name: '移除', exact: true }).count()).toBe(2)
+  await channelEditor.getByRole('button', { name: '关闭', exact: true }).click()
+
+  const workspace = scaffold.ctx.workspaceRegistry.list()[0]!
+  const statuses = scaffold.ctx.agentTeam.members({ workspaceId: workspace.id })
+  const publisher = statuses.find(status => status.member.handle === 'builder')!.member
+  const subscriber = statuses.find(status => status.member.handle === 'reviewer')!.member
+  const topic = 'software.base.release' as never
+  await scaffold.ctx.agentTeam.subscribeTopicForMember(subscriber.memberId, {
+    requestId: 'topic-browser-sub' as never,
+    topic,
+    description: '负责兼容性测试',
+  })
+  const unsafeBody = '<img src=x onerror=alert(1)>\n[v2.0.0](https://example.invalid/release)'
+  const published = await scaffold.ctx.agentTeam.publishTopicForMember(publisher.memberId, {
+    requestId: 'topic-browser-pub' as never,
+    workspaceId: workspace.id,
+    topic,
+    body: unsafeBody,
+  })
+  expect(published.recipientCount).toBe(1)
+  expect(published.broadcast.recipientMemberIds).toEqual([subscriber.memberId])
+
+  const topicsButton = page.getByRole('button', { name: '主题总线 / Pub/Sub', exact: true })
+  await topicsButton.focus()
+  await expect.poll(() => topicsButton.evaluate(element => element === document.activeElement)).toBe(true)
+  await topicsButton.press('Space')
+  const topicsPage = page.locator('[data-team-topics]')
+  await topicsPage.waitFor()
+  await expect.poll(() => topicsButton.getAttribute('aria-current')).toBe('page')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('dsh.agent-team.navigation'))).toContain('"topics":true')
+  await topicsPage.getByText(topic, { exact: true }).first().waitFor()
+  const directoryCard = topicsPage.locator('[data-team-topic-list]').first().locator('article')
+  await expect.poll(() => directoryCard.textContent()).toContain('reviewer')
+  await expect.poll(() => directoryCard.textContent()).toContain(subscriber.memberId)
+  await expect.poll(() => directoryCard.textContent()).toContain('负责兼容性测试')
+  const broadcastCard = topicsPage.locator('[data-team-topic-list]').nth(1).locator('article').first()
+  await expect.poll(() => broadcastCard.textContent()).toContain(publisher.memberId)
+  await expect.poll(() => broadcastCard.textContent()).toContain(workspace.id)
+  expect(await broadcastCard.locator('pre').textContent()).toBe(unsafeBody)
+  expect(await broadcastCard.locator('img, a, script').count()).toBe(0)
+  expect(await topicsPage.getByRole('button', { name: /^(发布|订阅|轮询|确认消费)/ }).count()).toBe(0)
+  await settleAnimations(page)
+  await page.screenshot({ path: join(UI14_SHOTS, 'topics-desktop.png'), fullPage: true })
+
+  const topicFilter = topicsPage.getByLabel('主题', { exact: true })
+  const subscriberFilter = topicsPage.getByLabel('订阅者 Member ID', { exact: true })
+  const workspaceFilter = topicsPage.getByLabel('来源 Workspace ID', { exact: true })
+  await topicFilter.fill('software.base.other')
+  await topicsPage.getByRole('button', { name: '应用筛选' }).click()
+  await topicsPage.getByText('还没有广播', { exact: true }).waitFor()
+  await topicsPage.getByRole('button', { name: '清除筛选' }).click()
+  await expect.poll(() => topicFilter.inputValue()).toBe('')
+  await topicFilter.fill(topic)
+  await subscriberFilter.fill(subscriber.memberId)
+  await workspaceFilter.fill(workspace.id)
+  await topicsPage.getByLabel('起始时间', { exact: true }).fill('2000-01-01T00:00')
+  await topicsPage.getByLabel('截止时间', { exact: true }).fill('2100-01-01T00:00')
+  await topicsPage.getByRole('button', { name: '应用筛选' }).click()
+  await expect.poll(() => topicsPage.locator('[data-team-topic-list]').nth(1).locator('article').count()).toBe(1)
+  await expect.poll(() => broadcastCard.textContent()).toContain(unsafeBody)
+  await topicsPage.getByRole('button', { name: '清除筛选' }).click()
+  await expect.poll(() => subscriberFilter.inputValue()).toBe('')
+
+  const revokeButton = directoryCard.getByRole('button', { name: '撤销 reviewer 的订阅' })
+  await revokeButton.focus()
+  await revokeButton.press('Enter')
+  const revokeDialog = page.getByRole('dialog', { name: '撤销 reviewer 的订阅？' })
+  await revokeDialog.waitFor()
+  const desktopDialogBox = await revokeDialog.boundingBox()
+  expect(desktopDialogBox).not.toBeNull()
+  expect(desktopDialogBox!.x).toBeGreaterThanOrEqual(0)
+  expect(desktopDialogBox!.y).toBeGreaterThanOrEqual(0)
+  expect(desktopDialogBox!.x + desktopDialogBox!.width).toBeLessThanOrEqual(1440)
+  expect(desktopDialogBox!.y + desktopDialogBox!.height).toBeLessThanOrEqual(960)
+  expect(await revokeDialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await expect.poll(() => directoryCard.textContent()).toContain('负责兼容性测试')
+  await page.keyboard.press('Escape')
+  await expect.poll(() => revokeDialog.count()).toBe(0)
+  await expect.poll(() => revokeButton.evaluate(element => element === document.activeElement)).toBe(true)
+  await revokeButton.press('Enter')
+  await revokeDialog.waitFor()
+  await settleAnimations(page)
+  await page.screenshot({ path: join(UI14_SHOTS, 'topics-revoke-dialog.png'), fullPage: true })
+  const confirm = revokeDialog.getByRole('button', { name: '确认撤销' })
+  await confirm.focus()
+  const ring = await focusRing(page, '[role="dialog"] button:focus')
+  expect(ring?.focusVisible).toBe(true)
+  expect(ring?.outlineStyle).not.toBe('none')
+  await confirm.press('Enter')
+  await expect.poll(() => revokeDialog.count()).toBe(0)
+  await expect.poll(() => directoryCard.textContent()).not.toContain('负责兼容性测试')
+  const directory = scaffold.ctx.agentTeam.topics({})
+  expect(directory.items.find(item => item.topic === topic)?.subscriptions).toEqual([])
+  const afterRevoke = await scaffold.ctx.agentTeam.publishTopicForMember(publisher.memberId, {
+    requestId: 'topic-browser-pub-after-revoke' as never,
+    workspaceId: workspace.id,
+    topic,
+    body: 'v2.0.1 已发布',
+  })
+  expect(afterRevoke.recipientCount).toBe(0)
+  await expect.poll(() => topicsPage.locator('[data-team-topic-list]').nth(1).locator('article').count()).toBe(2)
+  expect(await topicsPage.locator('[data-team-topic-list]').nth(1).locator('article pre').allTextContents()).toContain(unsafeBody)
+
+  const foldRightSidebar = async () => {
+    const fold = page.getByRole('button', { name: '收起右侧边栏' })
+    if (await fold.count() > 0) await fold.click()
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('[data-sidebar-collapsed="true"]').waitFor()
+  await foldRightSidebar()
+  await page.locator('[data-sidebar-opener="true"]').click()
+  const narrowTopicsButton = page.getByRole('button', { name: '主题总线 / Pub/Sub', exact: true })
+  await narrowTopicsButton.focus()
+  await narrowTopicsButton.press('Space')
+  await settleLayout(page)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.screenshot({ path: join(UI14_SHOTS, 'topics-narrow.png'), fullPage: true })
+  await scaffold.ctx.agentTeam.subscribeTopicForMember(subscriber.memberId, {
+    requestId: 'topic-browser-narrow-sub' as never,
+    topic,
+    description: '窄屏撤销验证',
+  })
+  const narrowRevoke = topicsPage.getByRole('button', { name: '撤销 reviewer 的订阅' })
+  await narrowRevoke.focus()
+  await narrowRevoke.press('Enter')
+  const narrowRevokeDialog = page.getByRole('dialog', { name: '撤销 reviewer 的订阅？' })
+  await narrowRevokeDialog.waitFor()
+  await settleAnimations(page)
+  const narrowDialogBox = await narrowRevokeDialog.boundingBox()
+  expect(narrowDialogBox).not.toBeNull()
+  expect(narrowDialogBox!.x).toBeGreaterThanOrEqual(0)
+  expect(narrowDialogBox!.y).toBeGreaterThanOrEqual(0)
+  expect(narrowDialogBox!.x + narrowDialogBox!.width).toBeLessThanOrEqual(390)
+  expect(narrowDialogBox!.y + narrowDialogBox!.height).toBeLessThanOrEqual(844)
+  await page.screenshot({ path: join(UI14_SHOTS, 'topics-revoke-dialog-narrow.png'), fullPage: true })
+  await page.keyboard.press('Escape')
+  await expect.poll(() => narrowRevokeDialog.count()).toBe(0)
+  await expect.poll(() => narrowRevoke.evaluate(element => element === document.activeElement)).toBe(true)
+
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await settleLayout(page)
+  const leaveTeam = page.getByRole('button', { name: '对话', exact: true })
+  await leaveTeam.focus()
+  await leaveTeam.press('Space')
+  await page.locator('[data-composer-input]').first().waitFor({ timeout: 20_000 })
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.agentTeamMode ?? null)).toBeNull()
+  await expect.poll(() => page.locator('button[data-team-action="enter"]').count()).toBe(1)
+  await page.getByRole('button', { name: '团队', exact: true }).click()
+  await expect.poll(() => page.locator('[data-team-topics]').count()).toBe(1)
+  expect(consoleWatch).toEqual({ warnings: [], pageErrors: [] })
+}, 120_000)
+
+it('drives the complete opt-in Agent Team journey in real Web', async () => {
+  await installLocalBundle(false)
   scaffold = await launchWebScaffold({ harnessHome: HOME, profile: { packages: [{ dir: STAGED_BUNDLE, enabled: true }] } })
   browser = await chromium.launch({ headless: true, executablePath: CHROME })
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN' })
@@ -614,6 +800,73 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   expect(messagesCardBox).not.toBeNull()
   expect(workspaceTriggerBox!.y).toBeGreaterThan(tasksCardBox!.y)
   expect(workspaceTriggerBox!.y).toBeGreaterThan(messagesCardBox!.y)
+
+  const infoWorkspace = scaffold.ctx.workspaceRegistry.list()[0]!
+  const workspaceInfo = page.getByRole('button', { name: '工作区信息，team-workspace', exact: true })
+  const [workspaceInfoBox, workspaceInfoSelectorBox] = await Promise.all([
+    workspaceInfo.boundingBox(),
+    workspaceTrigger.boundingBox(),
+  ])
+  expect(workspaceInfoBox).not.toBeNull()
+  expect(workspaceInfoSelectorBox).not.toBeNull()
+  expect(Math.abs(workspaceInfoBox!.y - workspaceInfoSelectorBox!.y)).toBeLessThanOrEqual(2)
+  expect(workspaceInfoBox!.x).toBeGreaterThanOrEqual(workspaceInfoSelectorBox!.x + workspaceInfoSelectorBox!.width)
+  await expect.poll(() => workspaceInfo.getAttribute('aria-haspopup')).toBe('menu')
+  expect(await workspaceInfo.getAttribute('aria-current')).toBeNull()
+  await workspaceInfo.focus()
+  const workspaceInfoRing = await focusRing(page, 'button[aria-label="工作区信息，team-workspace"]')
+  expect(workspaceInfoRing?.focusVisible).toBe(true)
+  expect(workspaceInfoRing?.outlineStyle).not.toBe('none')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => workspaceInfo.getAttribute('aria-expanded')).toBe('true')
+  const workspaceInfoMenu = page.locator('body > [role="menu"]')
+  await workspaceInfoMenu.waitFor()
+  for (const value of ['team-workspace', infoWorkspace.id, infoWorkspace.path,
+    ...infoWorkspace.sessionIds, infoWorkspace.createdAt, infoWorkspace.updatedAt]) {
+    await expect.poll(async () => await workspaceInfoMenu.getByText(value, { exact: true }).count()).toBeGreaterThan(0)
+  }
+  await expect.poll(async () => await workspaceInfoMenu.getByText(`会话 ID（${infoWorkspace.sessionIds.length}）`, { exact: true }).count()).toBe(1)
+  expect(await workspaceInfoMenu.getByRole('menuitem').evaluateAll(items => items.every(item => (item as HTMLButtonElement).disabled))).toBe(true)
+  await expect.poll(() => workspaceTrigger.getAttribute('aria-current')).toBe('page')
+  await settleAnimations(page)
+  await page.screenshot({ path: join(UI04_SHOTS, 'workspace-info-menu.png'), fullPage: true })
+  await page.keyboard.press('Escape')
+  await workspaceInfoMenu.waitFor({ state: 'detached' })
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('工作区信息，team-workspace')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('[data-sidebar-collapsed="true"]').waitFor()
+  await foldRightSidebar()
+  await page.locator('[data-sidebar-opener="true"]').click()
+  await workspaceInfo.waitFor()
+  await workspaceInfo.click()
+  const narrowWorkspaceInfoMenu = page.locator('body > [role="menu"]')
+  await narrowWorkspaceInfoMenu.waitFor()
+  await settleAnimations(page)
+  const narrowWorkspaceInfoBox = await narrowWorkspaceInfoMenu.boundingBox()
+  expect(narrowWorkspaceInfoBox).not.toBeNull()
+  expect(narrowWorkspaceInfoBox!.x).toBeGreaterThanOrEqual(0)
+  expect(narrowWorkspaceInfoBox!.x + narrowWorkspaceInfoBox!.width).toBeLessThanOrEqual(390)
+  const narrowWorkspaceInfoContent = await narrowWorkspaceInfoMenu.evaluate(menu => ({
+    scrollWidth: menu.scrollWidth,
+    clientWidth: menu.clientWidth,
+    cells: [...menu.querySelectorAll<HTMLElement>('[class*="workspaceInfoLabel"], [class*="workspaceInfoValue"]')]
+      .map(cell => {
+        const rect = cell.getBoundingClientRect()
+        return { left: rect.left, right: rect.right }
+      }),
+  }))
+  expect(narrowWorkspaceInfoContent.scrollWidth).toBeLessThanOrEqual(narrowWorkspaceInfoContent.clientWidth)
+  for (const cell of narrowWorkspaceInfoContent.cells) {
+    expect(cell.left).toBeGreaterThanOrEqual(0)
+    expect(cell.right).toBeLessThanOrEqual(390)
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.screenshot({ path: join(UI04_SHOTS, 'workspace-info-menu-narrow.png'), fullPage: true })
+  await page.keyboard.press('Escape')
+  await narrowWorkspaceInfoMenu.waitFor({ state: 'detached' })
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await settleLayout(page)
 
   const builderRow = page.locator('[class*="agentRow"]').filter({ hasText: 'builder' }).first()
   await builderRow.hover()
@@ -972,14 +1225,54 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
   await page.getByRole('menuitem', { name: '编辑 Agent' }).waitFor()
   expect(await page.getByRole('menuitem', { name: '从全新上下文开始' }).count()).toBe(0)
+  await expect.poll(() => page.getByRole('menuitem', { name: '停止', exact: true }).count()).toBe(1)
+  await expect.poll(() => page.getByRole('menuitem', { name: '立即停止', exact: true }).count()).toBe(1)
+  expect(await page.getByRole('menuitem', { name: '继续', exact: true }).count()).toBe(0)
   await page.screenshot({ path: join(UI04_SHOTS, 'agent-row-menu-fresh-only.png'), fullPage: true })
   await page.keyboard.press('Escape')
   await expect.poll(() => page.locator('[role="menu"]').count()).toBe(0)
 
-  const memberWorkspace = scaffold.ctx.workspaceRegistry.list()[0]!
+  const memberWorkspace = infoWorkspace
   const memberStatuses = scaffold.ctx.agentTeam.members({ workspaceId: memberWorkspace.id })
   const builderMember = memberStatuses.find((status: { member: { handle: string } }) => status.member.handle === 'builder')!
   const builderAgent = scaffold.ctx.agents.get(builderMember.member.sessionId)!
+  const builderStopState = () => scaffold.ctx.agentTeam.members({ workspaceId: memberWorkspace.id })
+    .find(status => status.member.handle === 'builder')!.member.stopState
+
+  await builderRow.hover()
+  await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
+  await page.getByRole('menuitem', { name: '停止', exact: true }).click()
+  await expect.poll(() => builderStopState()?.phase).toBe('stopped')
+  const originalSessionId = scaffold.ctx.agentTeam.members({ workspaceId: memberWorkspace.id })
+    .find(status => status.member.handle === 'builder')!.member.sessionId
+  expect(originalSessionId).toBe(builderMember.member.sessionId)
+  expect(scaffold.ctx.agents.get(originalSessionId)).toBe(builderAgent)
+  await expect.poll(async () => await builderRow.getByRole('img', { name: '不可用', exact: true }).count()).toBe(1)
+  await builderRow.hover()
+  await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
+  await page.getByRole('menuitem', { name: '继续', exact: true }).waitFor()
+  expect(await page.getByRole('menuitem', { name: '重置', exact: true }).count()).toBe(0)
+  expect(await page.getByRole('menuitem', { name: '停止', exact: true }).count()).toBe(0)
+  await settleAnimations(page)
+  await page.screenshot({ path: join(UI04_SHOTS, 'agent-row-stopped-menu.png'), fullPage: true })
+  await page.getByRole('menuitem', { name: '继续', exact: true }).click()
+  await expect.poll(() => builderStopState()).toBeUndefined()
+  expect(scaffold.ctx.agents.get(originalSessionId)).toBe(builderAgent)
+
+  await builderRow.hover()
+  await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
+  await page.getByRole('menuitem', { name: '立即停止', exact: true }).click()
+  await expect.poll(() => builderStopState()?.phase).toBe('stopped')
+  expect(scaffold.ctx.agents.get(originalSessionId)).toBe(builderAgent)
+  await expect.poll(async () => await builderRow.getByRole('img', { name: '不可用', exact: true }).count()).toBe(1)
+  const stoppedSessionButton = builderRow.getByRole('button', { name: '打开 builder 的会话' })
+  expect(await stoppedSessionButton.isDisabled()).toBe(true)
+  await builderRow.hover()
+  await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
+  await page.getByRole('menuitem', { name: '继续', exact: true }).click()
+  await expect.poll(() => builderStopState()).toBeUndefined()
+  expect(scaffold.ctx.agents.get(originalSessionId)).toBe(builderAgent)
+  await expect.poll(() => stoppedSessionButton.isDisabled()).toBe(false)
 
   // Fixture seam, not an assertion change: the adjacent Harness scaffold's
   // fixture-less adapter reports route capacity on a top-level field the
@@ -1051,6 +1344,8 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
     && event.data.source.kind === 'user'
     && event.data.content.some(block => block.type === 'text' && block.text === 'member session hello')
   await expect.poll(() => builderAgent.session.snapshotEvents().some(isPlainMemberPrompt)).toBe(true)
+  await expect.poll(() => builderStopState()).toBeUndefined()
+  expect(scaffold.ctx.agents.get(originalSessionId)).toBe(builderAgent)
   await builderAgent.whenIdle()
   await expect.poll(() => page.locator('[class*="agentRow"]').count()).toBeGreaterThan(0)
   // The single positioning highlight sits on the selected Agent card; the
@@ -1780,7 +2075,7 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   }, { timeout: 10_000 }).toBe(0)
   await page.screenshot({ path: join(UI05_SHOTS, 'open-onto-unread-drained.png'), fullPage: true })
 
-  const replayedThread = scaffold.ctx.agentTeam.threadHistory({ workspaceId: workspace.id, taskRef: task.taskRef, limit: 100 })
+  const replayedThread = await scaffold.ctx.agentTeam.threadHistory({ workspaceId: workspace.id, taskRef: task.taskRef, limit: 100 })
   expect(JSON.stringify(replayedThread)).toContain('请 @reviewer 加入这个已有 Thread 并回复 Human @reviewer')
   expect(JSON.stringify(replayedThread)).toContain('reviewer 已读取邀请并回复 @human')
 
@@ -2895,7 +3190,7 @@ it('resets a supervised Member in place without a successor in real Web', async 
   expect(statusOf('builder')!.member.memberId).toBe(builderMember.memberId)
 
   // The Claims the Member held survive the reset untouched.
-  const viewAfter = scaffold.ctx.agentTeam.view({ workspaceId: ws.id })
+  const viewAfter = scaffold.ctx.agentTeam.view({ workspaceId: ws.id, direction: 'before', limit: 100 })
   const heldTask = viewAfter.items.find(item => (item.task as { taskRef?: string } | undefined)?.taskRef === task2.task!.taskRef)
   expect((heldTask?.claimOwners ?? []).some(owner => owner.memberId === builderMember.memberId)).toBe(true)
 

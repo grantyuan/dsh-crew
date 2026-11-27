@@ -1,5 +1,5 @@
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { AgentTeamChannelRef, AgentTeamMemberId, AgentTeamTaskRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamChannelRef, AgentTeamMemberId, AgentTeamMessageRef, AgentTeamTaskRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
 import type { SidebarRightNavigationParams, SidebarRightTabDefinition } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { TeamKey } from './locales.ts'
 import type { TeamThreadOrigin } from './navigation.ts'
@@ -7,7 +7,7 @@ import { parseTeamChannelAddress, parseTeamThreadAddress } from './team-address.
 
 /**
  * The Team's tab types in the shipped right Sidebar. Each page the Team owns —
- * Channel, Thread, Tasks, Message Center, session history — registers through
+ * Channel, Thread, Tasks, Topics, Message Center, session history — registers through
  * the Sidebar's public two-stage path: this file is stage one (what a type IS:
  * claims, chip copy, guide entries), the body adapter under
  * `sidebar.right.pane.tab` keyed by the same `id` is stage two.
@@ -18,12 +18,13 @@ import { parseTeamChannelAddress, parseTeamThreadAddress } from './team-address.
  * tabs — the multi-view the dock could only stack vertically. The list pages
  * are parameterless page types that deduplicate per pane; session history
  * carries its branded Member id as page params because each Member is its own
- * page.
+ * page. Agent message archives likewise carry their Member id.
  */
 
 export const TEAM_CHANNEL_KIND = 'team-channel'
 export const TEAM_THREAD_KIND = 'team-thread'
 export const TEAM_TASKS_KIND = 'team-tasks'
+export const TEAM_TOPICS_KIND = 'team-topics'
 export const TEAM_MESSAGES_KIND = 'team-message-center'
 export const TEAM_SESSION_HISTORY_KIND = 'team-session-history'
 
@@ -31,11 +32,12 @@ export const TEAM_SESSION_HISTORY_KIND = 'team-session-history'
 export const TEAM_CHANNEL_ID = `agent-team.${TEAM_CHANNEL_KIND}`
 export const TEAM_THREAD_ID = `agent-team.${TEAM_THREAD_KIND}`
 export const TEAM_TASKS_ID = `agent-team.${TEAM_TASKS_KIND}`
+export const TEAM_TOPICS_ID = `agent-team.${TEAM_TOPICS_KIND}`
 export const TEAM_MESSAGES_ID = `agent-team.${TEAM_MESSAGES_KIND}`
 export const TEAM_SESSION_HISTORY_ID = `agent-team.${TEAM_SESSION_HISTORY_KIND}`
 
 export const TEAM_TAB_IDS = [
-  TEAM_CHANNEL_ID, TEAM_THREAD_ID, TEAM_TASKS_ID, TEAM_MESSAGES_ID, TEAM_SESSION_HISTORY_ID,
+  TEAM_CHANNEL_ID, TEAM_THREAD_ID, TEAM_TASKS_ID, TEAM_TOPICS_ID, TEAM_MESSAGES_ID, TEAM_SESSION_HISTORY_ID,
 ] as const
 
 /** Navigation params a Thread address carries beside its own identity. */
@@ -46,6 +48,14 @@ export interface TeamResourceParams {
   readonly threadOrigin?: TeamThreadOrigin
   /** One-shot locate anchor from a Message Center 「定位」 open; the page owns its replay. */
   readonly focusSequence?: number
+  readonly locateMessageRef?: AgentTeamMessageRef
+  readonly locateMemberId?: AgentTeamMemberId
+}
+
+/** Navigation params for the Human Message Center or one Agent's incoming archive. */
+export interface TeamMessageCenterParams {
+  readonly memberId?: AgentTeamMemberId
+  readonly workspaceId?: WorkspaceId
 }
 
 /** Navigation params the session-history page needs: which Member, which Workspace. */
@@ -60,6 +70,7 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
     readonly team: TeamResourceParams
   }
   interface SidebarRightTabParamsMap {
+    readonly 'team-message-center': TeamMessageCenterParams
     readonly 'team-session-history': TeamSessionHistoryParams
   }
 }
@@ -68,7 +79,7 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
 export type TeamTabCopy = (key: TeamKey) => string
 
 /**
- * The five Team tab types. `title` and guide copy are thunks over the `team`
+ * The six Team tab types. `title` and guide copy are thunks over the `team`
  * dictionary; claims are exact-prefix checks through the address parser, so a
  * malformed `team` address opens nothing rather than mis-rendering.
  * @param t - the `team` copy lookup.
@@ -99,8 +110,15 @@ export function teamTabDefinitions(t: TeamTabCopy): readonly SidebarRightTabDefi
       guide: [{ id: 'agent-team-tasks', order: 40, title: () => t('tasksTitle'), description: () => t('tasksTitle') }],
     },
     {
+      id: TEAM_TOPICS_ID,
+      kind: TEAM_TOPICS_KIND,
+      title: () => t('topicsTitle'),
+      guide: [{ id: 'agent-team-topics', order: 45, title: () => t('topicsTitle'), description: () => t('topicsDescription') }],
+    },
+    {
       id: TEAM_MESSAGES_ID,
       kind: TEAM_MESSAGES_KIND,
+      multiple: true,
       title: () => t('messagesTitle'),
       guide: [{ id: 'agent-team-messages', order: 50, title: () => t('messagesTitle'), description: () => t('messagesTitle') }],
     },
@@ -125,8 +143,16 @@ export type TeamTabTarget =
     readonly taskNumber?: number
     readonly threadOrigin?: TeamThreadOrigin
     readonly focusSequence?: number
+    readonly locateMessageRef?: AgentTeamMessageRef
+    readonly locateMemberId?: AgentTeamMemberId
   }
-  | { readonly kind: typeof TEAM_TASKS_KIND | typeof TEAM_MESSAGES_KIND }
+  | { readonly kind: typeof TEAM_TASKS_KIND }
+  | { readonly kind: typeof TEAM_TOPICS_KIND }
+  | {
+    readonly kind: typeof TEAM_MESSAGES_KIND
+    readonly memberId?: AgentTeamMemberId
+    readonly workspaceId?: WorkspaceId
+  }
   | { readonly kind: typeof TEAM_SESSION_HISTORY_KIND; readonly memberId: AgentTeamMemberId; readonly workspaceId?: WorkspaceId }
 
 /**
@@ -162,12 +188,22 @@ export function teamTabTargetOf(input: {
         ...(params?.taskNumber === undefined ? {} : { taskNumber: params.taskNumber }),
         ...(params?.threadOrigin === undefined ? {} : { threadOrigin: params.threadOrigin }),
         ...(params?.focusSequence === undefined ? {} : { focusSequence: params.focusSequence }),
+        ...(params?.locateMessageRef === undefined ? {} : { locateMessageRef: params.locateMessageRef }),
+        ...(params?.locateMessageRef === undefined || params.locateMemberId === undefined ? {} : { locateMemberId: params.locateMemberId }),
       }
     }
     case TEAM_TASKS_KIND:
       return { kind: TEAM_TASKS_KIND as typeof TEAM_TASKS_KIND }
-    case TEAM_MESSAGES_KIND:
-      return { kind: TEAM_MESSAGES_KIND as typeof TEAM_MESSAGES_KIND }
+    case TEAM_TOPICS_KIND:
+      return { kind: TEAM_TOPICS_KIND as typeof TEAM_TOPICS_KIND }
+    case TEAM_MESSAGES_KIND: {
+      const params = input.params as TeamMessageCenterParams | undefined
+      return {
+        kind: TEAM_MESSAGES_KIND,
+        ...(params?.memberId === undefined ? {} : { memberId: params.memberId }),
+        ...(params?.workspaceId === undefined ? {} : { workspaceId: params.workspaceId }),
+      }
+    }
     case TEAM_SESSION_HISTORY_KIND: {
       const params = input.params as TeamSessionHistoryParams | undefined
       if (params?.memberId === undefined) return undefined

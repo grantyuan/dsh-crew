@@ -400,8 +400,8 @@
   color: var(--dsw-alias-label-primary);
 }
 .recurrenceChip:focus-visible {
-  border-color: var(--dsw-alias-brand-primary);
-  outline: none;
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 .recurrenceChip:disabled {
   cursor: default;
@@ -409,14 +409,14 @@
 }
 .recurrenceChipOn,
 .recurrenceChipOn:hover {
-  background: var(--dsw-alias-interactive-bg-selected);
+  background: var(--dsw-alias-interactive-bg-active);
   border-color: var(--dsw-alias-brand-primary);
   color: var(--dsw-alias-brand-primary);
 }
 /* A pressed chip's resting border is already brand, so border-color cannot
    signal focus; the ring carries it instead. */
 .recurrenceChipOn:focus-visible {
-  box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline: none;
 }
 .recurrenceChipOn:disabled {

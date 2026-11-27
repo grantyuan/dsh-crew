@@ -41,6 +41,34 @@ describe('Team right-Sidebar landing', () => {
     await b.runtime.dispose()
   })
 
+  it('opens the global Topics page and restores it after ordinary DSH mode', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', initialChannels: true })
+    const topics = await b.view.findByRole('button', { name: '主题总线 / Pub/Sub' })
+    expect(topics.getAttribute('aria-current')).toBeNull()
+    fireEvent.click(topics)
+    await waitFor(() => expect(b.openTab).toHaveBeenCalledWith('team-topics'))
+    await waitFor(() => expect(tabSurface(b.view.container, 'team-topics')).not.toBeNull())
+    expect(topics.getAttribute('aria-current')).toBe('page')
+    expect(storedNavigation()).toMatchObject({ mode: 'team', workspaceId: 'w1', topics: true })
+    expect(b.view.container.querySelector('[data-phase]')).toBeTruthy()
+    await waitFor(() => expect(b.topics).toHaveBeenCalledWith({ limit: 50 }))
+    await waitFor(() => expect(b.topicBroadcasts).toHaveBeenCalledWith({ limit: 50 }))
+    const directoryReads = b.topics.mock.calls.length
+    const broadcastReads = b.topicBroadcasts.mock.calls.length
+    b.wakeTopics()
+    await waitFor(() => expect(b.topics).toHaveBeenCalledTimes(directoryReads + 1))
+    await waitFor(() => expect(b.topicBroadcasts).toHaveBeenCalledTimes(broadcastReads + 1))
+
+    fireEvent.click(b.view.getByRole('button', { name: '对话' }))
+    await waitFor(() => expect(storedNavigation()).toMatchObject({ mode: 'conversation', workspaceId: 'w1', topics: true }))
+    expect(b.view.container.querySelector('[data-baseline-workspaces]')).not.toBeNull()
+    fireEvent.click(b.view.getByRole('button', { name: '团队' }))
+    await waitFor(() => expect(b.openTab).toHaveBeenLastCalledWith('team-topics'))
+    expect(b.teamTabs().filter(tab => tab.kind === 'team-topics')).toHaveLength(1)
+    await waitFor(() => expect(tabSurface(b.view.container, 'team-topics')).not.toBeNull())
+    await b.runtime.dispose()
+  })
+
   it('lands a Channel row by address, revealing on re-click, then a Thread row beside it', async () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', initialChannels: true })
     b.seedTasks([{ workspaceId: 'w1', row: { taskRef: 'task:1', threadRef: 'thread:1', channelRef: 'channel:engineering', taskNumber: 1, status: 'in_progress', resolution: 'open', subject: 'Ship the rollout', claimOwners: [], lastActivityAt: '2026-09-13T04:00:00.000Z' } }])

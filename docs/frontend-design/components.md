@@ -37,6 +37,12 @@ The card is the board's own three-line anatomy — number chip with the standing
 
 Open cards keep the selection checkbox and the multi-select bar keeps batch acceptance and closing. A lane highlights with the brand border only while the dragged card may legally land in it, and an empty lane says so instead of collapsing; container queries re-lay the grid — one lane, two at 520px, four at 1080px — instead of scrolling it sideways.
 
+## Topic page
+
+`TeamTopicsPage.tsx` is a global read surface with one destructive action. It reuses the shipped `Button`, `Input`, `Modal`, empty/error/loading classes, and `--dsw-alias-*` tokens. Filters form one responsive grid; the dialog is bounded by `min(640px, calc(100vw - 32px))`, and the page keeps descendant-only container queries so it never restyles its own query container.
+
+Broadcast bodies use a plain `<pre>` with wrapping and overflow safety, preserving HTML/Markdown literally. Directory and broadcast failures retry independently. The revocation dialog keeps the triggering button's label, handles Escape without committing, traps and restores focus, and never removes the subscription until the Host confirms.
+
 ## Count capsule
 `TeamCountBadge.tsx` over `countBadge.module.css .badge` is the one count capsule, and every count the Human reads wears it: the Channel feed's Thread entry and each Message center row. One hand-written copy per surface — which is what there was before they were shared — is exactly what let the feed's copy sit on a different line box from the center rows', with its digit a pixel away from theirs.
 

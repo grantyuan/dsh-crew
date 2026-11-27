@@ -11,7 +11,6 @@ import type {
   AgentTeamQueueEntryRef,
   AgentTeamRequestId,
   AgentTeamTaskRow,
-  AgentTeamTasks,
   AgentTeamView,
 } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -53,6 +52,8 @@ interface TeamAgentsPanelProps {
   readonly updateMember: TeamSidebarProps['updateMember']
   readonly loadPromptView: TeamSidebarProps['loadPromptView']
   readonly curateMemberPrompt: TeamSidebarProps['curateMemberPrompt']
+  readonly changeMemberStopState: TeamSidebarProps['changeMemberStopState']
+  readonly selectMessages: TeamSidebarProps['selectMessages']
   readonly recoverMember: TeamSidebarProps['recoverMember']
   readonly clearMemberContext: TeamSidebarProps['clearMemberContext']
   readonly compactMemberContext: TeamSidebarProps['compactMemberContext']
@@ -74,7 +75,7 @@ interface TeamAgentsPanelProps {
   readonly t: TeamSidebarProps['t']
 }
 
-export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, joinChannel, sendMessage, subscribeChanges, addMember, updateMember, loadPromptView, curateMemberPrompt, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, joinWorkspace, leaveWorkspace, loadChannels, loadModels, selectThread, memberSessionId, openMemberSession, onCreatingChange, t }: TeamAgentsPanelProps) {
+export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, joinChannel, sendMessage, subscribeChanges, addMember, updateMember, loadPromptView, curateMemberPrompt, changeMemberStopState, selectMessages, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, joinWorkspace, leaveWorkspace, loadChannels, loadModels, selectThread, memberSessionId, openMemberSession, onCreatingChange, t }: TeamAgentsPanelProps) {
   const [members, setMembers] = useState<readonly AgentTeamClientMemberStatus[]>([])
   const [queues, setQueues] = useState<readonly AgentTeamMemberTaskQueue[]>([])
   const [loading, setLoading] = useState(true)
@@ -363,7 +364,7 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
         <div className={css.agentList}>
           {orderedMembers.map(status => (
             <SortableRow key={status.member.memberId} drag={drag} orderKey={status.member.memberId}>
-              <AgentRow workspaceId={workspaceId} leaveWorkspace={leaveWorkspace} status={status} queueEntries={queueEntriesByMember.get(status.member.memberId) ?? EMPTY_ENTRIES} {...(memberSessionId === undefined ? {} : { current: status.member.sessionId === memberSessionId })} updateMember={updateMember} loadPromptView={loadPromptView} curateMemberPrompt={curateMemberPrompt} recoverMember={recoverMember} clearMemberContext={clearMemberContext} compactMemberContext={compactMemberContext} loadMemberInterrupts={loadMemberInterrupts} releaseMemberInterrupt={releaseMemberInterrupt} selectSessionHistory={selectSessionHistory} diagnoseMember={diagnoseMember} archiveMember={archiveMember} loadChannels={loadChannels} loadModels={loadModels} openMemberSession={openMemberSession} members={members} loadMemberTasks={loadMemberTasks} loadTasks={loadTasks} queueAssign={queueAssign} queueAmend={queueAmend} queueReassign={queueReassign} memberFreeDecide={memberFreeDecide} joinChannel={joinChannel} sendMessage={sendMessage} selectThread={selectThread} onUpdated={refresh} t={t} />
+              <AgentRow workspaceId={workspaceId} leaveWorkspace={leaveWorkspace} status={status} queueEntries={queueEntriesByMember.get(status.member.memberId) ?? EMPTY_ENTRIES} {...(memberSessionId === undefined ? {} : { current: status.member.sessionId === memberSessionId })} updateMember={updateMember} loadPromptView={loadPromptView} curateMemberPrompt={curateMemberPrompt} changeMemberStopState={changeMemberStopState} selectMessages={selectMessages} recoverMember={recoverMember} clearMemberContext={clearMemberContext} compactMemberContext={compactMemberContext} loadMemberInterrupts={loadMemberInterrupts} releaseMemberInterrupt={releaseMemberInterrupt} selectSessionHistory={selectSessionHistory} diagnoseMember={diagnoseMember} archiveMember={archiveMember} loadChannels={loadChannels} loadModels={loadModels} openMemberSession={openMemberSession} members={members} loadMemberTasks={loadMemberTasks} loadTasks={loadTasks} queueAssign={queueAssign} queueAmend={queueAmend} queueReassign={queueReassign} memberFreeDecide={memberFreeDecide} joinChannel={joinChannel} sendMessage={sendMessage} selectThread={selectThread} onUpdated={refresh} t={t} />
             </SortableRow>
           ))}
         </div>
@@ -385,7 +386,7 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
  * working-queue strip — the Task under way and the queued tail — whose click
  * opens the Task-queue dialog, the one surface that manages the queue.
  */
-function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, updateMember, loadPromptView, curateMemberPrompt, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, loadChannels, loadModels, openMemberSession, members, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, joinChannel, sendMessage, selectThread, onUpdated, t }: {
+function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, updateMember, loadPromptView, curateMemberPrompt, changeMemberStopState, selectMessages, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, loadChannels, loadModels, openMemberSession, members, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, joinChannel, sendMessage, selectThread, onUpdated, t }: {
   readonly workspaceId: WorkspaceId
   readonly leaveWorkspace: TeamSidebarProps['leaveWorkspace']
   readonly status: AgentTeamClientMemberStatus
@@ -396,6 +397,8 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
   readonly updateMember: TeamSidebarProps['updateMember']
   readonly loadPromptView: TeamSidebarProps['loadPromptView']
   readonly curateMemberPrompt: TeamSidebarProps['curateMemberPrompt']
+  readonly changeMemberStopState: TeamSidebarProps['changeMemberStopState']
+  readonly selectMessages: TeamSidebarProps['selectMessages']
   readonly recoverMember: TeamSidebarProps['recoverMember']
   readonly clearMemberContext: TeamSidebarProps['clearMemberContext']
   readonly compactMemberContext: TeamSidebarProps['compactMemberContext']
@@ -437,8 +440,25 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
   const [compactPending, setCompactPending] = useState(false)
   const [diagnosePending, setDiagnosePending] = useState(false)
   const [compactModel, setCompactModel] = useState<AgentTeamModelSelection | undefined>(undefined)
+  const [stopPending, setStopPending] = useState(false)
   const archiveRequest = useRef<ReturnType<typeof mintRequestId>>()
   const withdrawing = workspaceId !== status.member.workspaceId
+  const changeStopState = async (action: 'stop' | 'stop-now' | 'continue'): Promise<void> => {
+    if (stopPending) return
+    setStopPending(true)
+    setRowAlert(undefined)
+    try {
+      const result = await changeMemberStopState({ requestId: mintRequestId(), workspaceId: status.member.workspaceId, memberId: status.member.memberId, action })
+      if (!result.ok) throw new Error(result.error.message)
+      await onUpdated()
+      const released = result.value.releasedClaims.length
+      setRowAlert(released === 0 ? t('stopStateChanged') : t('stopClaimsReleased', { count: released }))
+    } catch (cause) {
+      setRowAlert(t('stopStateFailed', { message: cause instanceof Error ? cause.message : String(cause) }))
+    } finally {
+      setStopPending(false)
+    }
+  }
   // Both row actions ride the same runtime remote: the Host steers a live
   // session, rebuilds an orphaned composition, or re-runs a failed activation.
   const recover = async (): Promise<void> => {
@@ -600,7 +620,7 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
   return (
     <>
       <div className={css.agentRow} data-agent-row data-menu-open={menuOpen || undefined}>
-        <button type="button" className={css.agentSelect} aria-label={t('openAgentSession', { name: status.member.handle })} aria-current={current ? 'page' : undefined} disabled={status.availability !== 'active'} onClick={() => { openMemberSession(status.member.sessionId) }}>
+        <button type="button" className={css.agentSelect} aria-label={t('openAgentSession', { name: status.member.handle })} aria-current={current ? 'page' : undefined} disabled={status.availability !== 'active' || status.member.stopState !== undefined} onClick={() => { openMemberSession(status.member.sessionId) }}>
           <TeamMemberIdentity status={status} name={status.member.handle.replace(/^@/, '')} className={css.agentCopy} t={t} />
         </button>
         <span className={css.rowMenu}>
@@ -621,11 +641,18 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
                 { id: 'resume', label: t('resumeAgent'), icon: <IconPlayOutlineRegular /> },
                 { id: 'diagnose', label: t('analyzeAgent'), icon: <IconInspectOutlineRegular /> },
               ] : []),
-              ...(status.availability === 'unavailable' ? [{ id: 'restart', label: t('restartAgent'), icon: <IconRefreshOutlineRegular /> }] : []),
+              ...(status.member.stopState !== undefined ? [
+                { id: 'continue', label: t('continueAgent'), icon: <IconPlayOutlineRegular /> },
+                ...(status.member.stopState.phase === 'stopping' ? [{ id: 'stop-now', label: t('stopNowAgent'), icon: <IconCloseCircleFillRegular /> }] : []),
+              ] : status.member.state === 'enabled' ? [
+                { id: 'stop', label: t('stopAgent'), icon: <IconPauseOutlineRegular /> },
+                { id: 'stop-now', label: t('stopNowAgent'), icon: <IconCloseCircleFillRegular /> },
+              ] : []),
+              ...(status.availability === 'unavailable' && status.member.stopState === undefined ? [{ id: 'restart', label: t('restartAgent'), icon: <IconRefreshOutlineRegular /> }] : []),
               // Both context actions need a live Member Session: the Host
               // rollover replaces the active log, and compaction is scheduled
               // behind the active Agent's current activity.
-              ...(status.availability === 'active' ? [
+              ...(status.availability === 'active' && status.member.stopState === undefined ? [
                 { id: 'reset', label: t('resetAgent'), icon: <IconNewChatOutlineRegular /> },
                 { id: 'compact', label: t('compactAgent'), icon: <IconGaugeOutlineRegular /> },
               ] : []),
@@ -633,6 +660,7 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
               // lifecycle state, because archived logs survive suspensions
               // and renewals alike.
               { id: 'history', label: t('sessionHistory'), icon: <IconClockOutlineRegular /> },
+              { id: 'messages', label: t('agentMessages'), icon: <IconInspectOutlineRegular /> },
               // The Member's working queue: current Claims plus unclaimed
               // Channel work, each row navigable and reassignable.
               { id: 'tasks', label: t('agentTasks'), icon: <IconChecklistOutlineRegular /> },
@@ -647,12 +675,14 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
               else if (id === 'archive') setArchiving(true)
               else if (id === 'reset') setResetting(true)
               else if (id === 'history') selectSessionHistory(status.member.memberId)
+              else if (id === 'messages') selectMessages(status.member.memberId)
               else if (id === 'tasks') setTasksOpen(true)
               else if (id === 'interrupts') setInterruptsOpen(true)
               else if (id === 'compact') {
                 setCompactModel(undefined)
                 setCompacting(true)
               }
+              else if (id === 'stop' || id === 'stop-now' || id === 'continue') void changeStopState(id)
               else if (id === 'diagnose') void diagnose()
               else if (id === 'approveFree') void decideFree('granted')
               else if (id === 'denyFree') void decideFree('denied')
@@ -664,7 +694,7 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
         <AgentQueueStrip status={status} entries={queueEntries} onOpen={() => { setTasksOpen(true) }} t={t} />
         {freeDecisionNotice !== undefined && <div className={`${css.rowAlert} ${css.freeDecisionNotice}`} role="alert">{freeDecisionNotice.text}</div>}
       </div>
-      {!archiving && !resetting && !compacting && rowAlert !== undefined && <div className={css.rowAlert} role="alert">{rowAlert}</div>}
+      {!archiving && !resetting && !compacting && !stopPending && rowAlert !== undefined && <div className={css.rowAlert} role="alert">{rowAlert}</div>}
       {resetting && (
         <Modal
           open

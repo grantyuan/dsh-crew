@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { IconChevronDownOutlineRegular, IconFolderOpenRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular, IconFolderOpenRegular, IconInfoOutlineRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import css from './sidebar.module.css'
 
@@ -8,6 +8,9 @@ export interface TeamWorkspaceChoice {
   readonly workspaceId: WorkspaceId
   readonly title: string
   readonly path: string
+  readonly sessionIds: readonly string[]
+  readonly createdAt: string
+  readonly updatedAt: string
 }
 
 /**
@@ -35,9 +38,13 @@ export function TeamWorkspaceSelector({ workspaces, selectedId, current, onSelec
   /** The Team center shows the selected Workspace's overview (no Channel is open). */
   readonly current: boolean
   readonly onSelect: (workspaceId: WorkspaceId) => void
-  readonly t: (key: 'empty' | 'workspaceSelectorWithValue', params?: { title: string }) => string
+  readonly t: (key: 'empty' | 'workspaceSelectorWithValue' | 'workspaceInfo' | 'workspaceInfoWithValue'
+    | 'workspaceInfoName' | 'workspaceInfoId' | 'workspaceInfoPath' | 'workspaceInfoSessions'
+    | 'workspaceInfoSession' | 'workspaceInfoCreated' | 'workspaceInfoUpdated' | 'workspaceInfoNone',
+  params?: { title?: string; count?: number }) => string
 }) {
   const [open, setOpen] = useState(false)
+  const [infoOpen, setInfoOpen] = useState(false)
   // A portaled Menu list is laid out `visibility: hidden` and placed by the
   // primitive's own layout effect, so its `autoFocus` effect runs one render
   // too early: `focus()` on a hidden row is a no-op. The menu would then open
@@ -66,32 +73,78 @@ export function TeamWorkspaceSelector({ workspaces, selectedId, current, onSelec
     id: workspace.workspaceId,
     label: workspace.title,
   }))
+  const infoEntry = (id: string, label: string, value: string): MenuEntry => ({
+    id,
+    disabled: true,
+    label: <span className={css.workspaceInfoRow}>
+      <span className={css.workspaceInfoLabel}>{label}</span>
+      <span className={css.workspaceInfoValue}>{value}</span>
+    </span>,
+  })
+  const infoItems: MenuEntry[] = [
+    { type: 'label', id: 'workspace-info-heading', text: t('workspaceInfo') },
+    infoEntry('workspace-name', t('workspaceInfoName'), selected.title),
+    infoEntry('workspace-id', t('workspaceInfoId'), selected.workspaceId),
+    infoEntry('workspace-path', t('workspaceInfoPath'), selected.path),
+    { type: 'separator', id: 'workspace-sessions-separator' },
+    { type: 'label', id: 'workspace-sessions-heading', text: t('workspaceInfoSessions', { count: selected.sessionIds.length }) },
+    ...(selected.sessionIds.length === 0
+      ? [infoEntry('workspace-no-sessions', t('workspaceInfoSessions', { count: 0 }), t('workspaceInfoNone'))]
+      : selected.sessionIds.map((sessionId, index) => infoEntry(`workspace-session-${index}`, t('workspaceInfoSession'), sessionId))),
+    { type: 'separator', id: 'workspace-times-separator' },
+    infoEntry('workspace-created', t('workspaceInfoCreated'), selected.createdAt || t('workspaceInfoNone')),
+    infoEntry('workspace-updated', t('workspaceInfoUpdated'), selected.updatedAt || t('workspaceInfoNone')),
+  ]
   return (
-    <Menu
-      open={open}
-      portal
-      autoFocus
-      items={items}
-      selectedIds={[selected.workspaceId]}
-      onSelect={id => { setOpen(false); onSelect(id as WorkspaceId) }}
-      onClose={() => { setOpen(false) }}
-      anchor={(
-        <button
-          type="button"
-          className={css.workspaceTrigger}
-          data-team-workspace-trigger
-          aria-label={t('workspaceSelectorWithValue', { title: selected.title })}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-current={current ? 'page' : undefined}
-          title={`${selected.title} · ${selected.path}`}
-          onClick={() => { setOpen(value => !value) }}
-        >
-          <span className={css.workspaceIcon} aria-hidden="true"><IconFolderOpenRegular size={16} /></span>
-          <span className={css.workspaceValue}>{selected.title}</span>
-          <span className={`${css.workspaceChevron!} ${open ? css.workspaceChevronOpen! : ''}`} aria-hidden="true"><IconChevronDownOutlineRegular /></span>
-        </button>
-      )}
-    />
+    <div className={css.workspaceSelectorRow}>
+      <Menu
+        open={open}
+        portal
+        autoFocus
+        className={css.workspaceMenu}
+        items={items}
+        selectedIds={[selected.workspaceId]}
+        onSelect={id => { setOpen(false); onSelect(id as WorkspaceId) }}
+        onClose={() => { setOpen(false) }}
+        anchor={(
+          <button
+            type="button"
+            className={css.workspaceTrigger}
+            data-team-workspace-trigger
+            aria-label={t('workspaceSelectorWithValue', { title: selected.title })}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-current={current ? 'page' : undefined}
+            title={`${selected.title} · ${selected.path}`}
+            onClick={() => { setOpen(value => !value) }}
+          >
+            <span className={css.workspaceIcon} aria-hidden="true"><IconFolderOpenRegular size={16} /></span>
+            <span className={css.workspaceValue}>{selected.title}</span>
+            <span className={`${css.workspaceChevron!} ${open ? css.workspaceChevronOpen! : ''}`} aria-hidden="true"><IconChevronDownOutlineRegular /></span>
+          </button>
+        )}
+      />
+      <Menu
+        open={infoOpen}
+        portal
+        align="end"
+        items={infoItems}
+        listClassName={css.workspaceInfoMenu}
+        onClose={() => { setInfoOpen(false) }}
+        anchor={(
+          <button
+            type="button"
+            className={css.workspaceInfoButton}
+            aria-label={t('workspaceInfoWithValue', { title: selected.title })}
+            aria-haspopup="menu"
+            aria-expanded={infoOpen}
+            title={t('workspaceInfo')}
+            onClick={() => { setInfoOpen(value => !value) }}
+          >
+            <span aria-hidden="true"><IconInfoOutlineRegular size={16} /></span>
+          </button>
+        )}
+      />
+    </div>
   )
 }

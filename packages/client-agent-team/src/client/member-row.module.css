@@ -88,8 +88,8 @@
 }
 
 .workStatus[data-status='busy'] {
-  border-color: var(--dsw-alias-state-warning-primary, var(--dsw-alias-border-l2));
-  color: var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-secondary));
+  border-color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-border-l2));
+  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-secondary));
 }
 
 .workStatus[data-status='free'] {
@@ -102,9 +102,9 @@
    Human must decide), so the line's one accent voice marks it — while the
    hairline border keeps it a marked state, not an alarm. */
 .freeRequest {
-  border: 1px solid var(--dsw-alias-state-warning-primary, var(--dsw-alias-border-l2));
+  border: 1px solid var(--dsw-alias-state-warn-primary, var(--dsw-alias-border-l2));
   border-radius: var(--dsw-radius-sm, 6px);
-  color: var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-secondary));
+  color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-secondary));
   flex-shrink: 0;
   font-size: 10px;
   font-weight: 600;

@@ -343,7 +343,7 @@
 /* The edit dialog's textarea over the current body. */
 .messageEditArea {
   background: transparent;
-  border: 1px solid var(--dsw-alias-border-secondary, var(--dsw-alias-label-tertiary));
+  border: 1px solid var(--dsw-alias-border-l2, var(--dsw-alias-label-tertiary));
   border-radius: 8px;
   color: inherit;
   font: inherit;
@@ -482,7 +482,7 @@
    is fill plus outline — never color alone — and stills under reduced motion. */
 @keyframes messageFocusFlash {
   0%, 55% {
-    background: var(--dsw-alias-state-business-secondary, var(--dsw-alias-interactive-bg-hover));
+    background: var(--dsw-alias-state-business-tertiary, var(--dsw-alias-interactive-bg-hover));
     outline: 2px solid var(--dsw-alias-state-business-primary);
     outline-offset: 0;
   }

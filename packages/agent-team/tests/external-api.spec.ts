@@ -6,6 +6,13 @@ import type {
   AgentTeamInbox,
   AgentTeamMemberId,
   AgentTeamSendMessageResult,
+  AgentTeamTopicAckResult,
+  AgentTeamTopicCursor,
+  AgentTeamTopicListResult,
+  AgentTeamTopicPollResult,
+  AgentTeamTopicPublishResult,
+  AgentTeamTopicSubscribeResult,
+  AgentTeamTopicUnsubscribeResult,
   AgentTeamView,
   AgentTeamViewRequest,
 } from '../src/types.ts'
@@ -20,6 +27,12 @@ import type {
 
 const TOKEN = 'boot-secret'
 const alpha = 'workspace:alpha' as AgentTeamViewRequest['workspaceId']
+const elsewhere = 'workspace:elsewhere' as AgentTeamViewRequest['workspaceId']
+
+const workspaces = [
+  { workspaceId: alpha, path: '/work/alpha', title: 'Alpha', sessionIds: [], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z' },
+  { workspaceId: elsewhere, path: '/work/elsewhere', title: 'Elsewhere', sessionIds: [], createdAt: '', updatedAt: '' },
+]
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -36,6 +49,7 @@ function emptyInbox(): AgentTeamInbox {
 
 function stubCore(overrides: Partial<AgentTeamExternalCore> = {}): AgentTeamExternalCore {
   return {
+    workspacesForExternalClient: () => workspaces,
     addExternalMember: async () => ({
       receipt: { operationId: 'op:1', occurredAt: '2026-01-01T00:00:00Z', sequence: 1 },
       status: { member: { memberId: 'member:joined' as AgentTeamMemberId, handle: 'newcomer' }, availability: 'unavailable', presence: 'unavailable' },
@@ -48,8 +62,16 @@ function stubCore(overrides: Partial<AgentTeamExternalCore> = {}): AgentTeamExte
     sendMessageForMember: async () => ({ kind: 'committed' }) as AgentTeamSendMessageResult,
     replyForMember: async () => ({ kind: 'committed' }) as AgentTeamSendMessageResult,
     heartbeatForMember: async () => ({}) as never,
+    presenceForMember: () => ({}),
+    completeExternalMemberStop: async () => ({ kind: 'committed' }) as never,
     dmsForMember: () => ({ dms: [], hasMore: false }),
     dmForMember: async () => ({ receipt: {}, recipient: {}, relayed: true }) as never,
+    topicsForMember: () => ({ items: [] }) as AgentTeamTopicListResult,
+    subscribeTopicForMember: async () => ({ subscription: {}, active: true }) as AgentTeamTopicSubscribeResult,
+    unsubscribeTopicForMember: async () => ({ memberId: 'member:a' as AgentTeamMemberId, topic: 'software.release' as never, active: false }),
+    publishTopicForMember: async () => ({ receipt: {}, broadcast: {}, recipientCount: 0 }) as AgentTeamTopicPublishResult,
+    pollTopicEventsForMember: () => ({ cursor: 0 as AgentTeamTopicCursor, events: [], hasMore: false }),
+    ackTopicEventsForMember: async () => ({ throughSequence: 0 as AgentTeamTopicCursor }),
     jobMessageForJob: async (jobId: string) => ({ kind: 'recorded', jobId, deliveredTo: 'channel' }) as never,
     ...overrides,
   }
@@ -88,17 +110,28 @@ describe('external gateway — static client files', () => {
     const body = await response.text()
     expect(body).toContain(`http://127.0.0.1:${port}/agent-team/client/agent-team.mjs`)
     expect(body).toContain(`http://127.0.0.1:${port}/agent-team/client/SKILL.md`)
+    expect(body).toContain('install')
+    expect(body).toContain('Workspace path')
+    expect(body).toContain('/agent-team/workspaces')
+    expect(body).toContain('background')
+    expect(body).toContain('topic list')
   })
 
   it('serves the bundled client script and skill verbatim', async () => {
     const { port } = await startGateway(stubCore())
     const script = await get(port, '/agent-team/client/agent-team.mjs')
     expect(script.status).toBe(200)
-    expect(await script.text()).toContain('run_in_background')
+    const scriptBody = await script.text()
+    expect(scriptBody).toContain('run_in_background')
+    expect(scriptBody).toContain('--timeout 0')
+    expect(scriptBody).toContain('/agent-team/workspaces')
+    expect(scriptBody).toContain('topic events')
     const skill = await get(port, '/agent-team/client/SKILL.md')
     expect(skill.status).toBe(200)
     expect(skill.headers.get('content-type')).toContain('text/markdown')
-    expect(await skill.text()).toContain('agent-team-collaborator')
+    const skillBody = await skill.text()
+    expect(skillBody).toContain('agent-team-collaborator')
+    expect(skillBody).toContain('topic-events')
   })
 
   it('refuses unknown client files', async () => {
@@ -116,6 +149,215 @@ describe('external gateway — static client files', () => {
     // is the network's concern, not the listener's.
     const response = await get(port!, '/agent-team/client/SKILL.md')
     expect(response.status).toBe(200)
+  })
+})
+
+describe('external gateway — Topics', () => {
+  it('lists the global directory with bounded cursor pagination under the Member credential', async () => {
+    const result: AgentTeamTopicListResult = { items: [], nextCursor: 'opaque-next' }
+    const topicsForMember = vi.fn<AgentTeamExternalCore['topicsForMember']>(() => result)
+    const { port } = await startGateway(stubCore({ topicsForMember }))
+    expect((await get(port, `/agent-team/${alpha}/topics`)).status).toBe(401)
+    const response = await get(port, `/agent-team/${alpha}/topics?cursor=opaque-prev&limit=20`, memberHeaders('member:a'))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(result)
+    expect(topicsForMember).toHaveBeenCalledWith('member:a', { cursor: 'opaque-prev', limit: 20 })
+  })
+
+  it('subscribes and unsubscribes by authenticated Member rather than a body identity', async () => {
+    const subscribeTopicForMember = vi.fn<AgentTeamExternalCore['subscribeTopicForMember']>(async (_memberId, request) => ({
+      subscription: { memberId: 'member:a' as AgentTeamMemberId, handle: 'a', topic: request.topic, description: request.description, subscribedAt: '', updatedAt: '' },
+      active: true,
+    }))
+    const unsubscribeTopicForMember = vi.fn<AgentTeamExternalCore['unsubscribeTopicForMember']>(async () => ({
+      memberId: 'member:a' as AgentTeamMemberId, topic: 'software.release' as never, active: false,
+    }))
+    const { port } = await startGateway(stubCore({ subscribeTopicForMember, unsubscribeTopicForMember }))
+    const subscribed = await post(port, `/agent-team/${alpha}/topics/subscribe`, memberHeaders('member:a'), {
+      clientRequestId: 'sub-release', topic: 'software.release', description: 'adapt and test releases',
+      memberId: 'member:spoofed',
+    })
+    expect(subscribed.status).toBe(200)
+    expect(await subscribed.json()).toMatchObject({ subscription: { memberId: 'member:a', description: 'adapt and test releases' }, active: true })
+    expect(subscribeTopicForMember).toHaveBeenCalledWith('member:a', expect.objectContaining({
+      requestId: 'agent-team:http:member:a:sub-release', topic: 'software.release', description: 'adapt and test releases',
+    }))
+    expect(subscribeTopicForMember.mock.calls[0]![1]).not.toHaveProperty('memberId')
+    expect(subscribeTopicForMember.mock.calls[0]![1]).not.toHaveProperty('workspaceId')
+
+    const unsubscribed = await post(port, `/agent-team/${alpha}/topics/unsubscribe`, memberHeaders('member:a'), {
+      clientRequestId: 'unsub-release', topic: 'software.release',
+    })
+    expect(unsubscribed.status).toBe(200)
+    expect(await unsubscribed.json()).toMatchObject({ memberId: 'member:a', topic: 'software.release', active: false })
+    expect(unsubscribeTopicForMember).toHaveBeenCalledWith('member:a', expect.objectContaining({
+      requestId: 'agent-team:http:member:a:unsub-release', topic: 'software.release',
+    }))
+  })
+
+  it('publishes in a participating Workspace and returns the frozen recipient snapshot', async () => {
+    const publishTopicForMember = vi.fn<AgentTeamExternalCore['publishTopicForMember']>(async () => ({
+      receipt: { operationId: 'op:pub' as never, requestId: 'req' as never, sequence: 9, occurredAt: '' },
+      broadcast: {
+        broadcastId: 'broadcast:9' as never, sequence: 9, occurredAt: '', sourceWorkspaceId: alpha,
+        publisherMemberId: 'member:a' as AgentTeamMemberId, topic: 'software.release' as never,
+        body: 'v2 is ready', recipientMemberIds: ['member:a' as AgentTeamMemberId, 'member:b' as AgentTeamMemberId],
+      },
+      recipientCount: 2,
+    }))
+    const { port } = await startGateway(stubCore({ publishTopicForMember }))
+    const response = await post(port, `/agent-team/${alpha}/topics/publish`, memberHeaders('member:a'), {
+      clientRequestId: 'pub-v2', topic: 'software.release', body: 'v2 is ready', workspaceId: elsewhere,
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ recipientCount: 2, broadcast: { sequence: 9, body: 'v2 is ready' } })
+    expect(publishTopicForMember).toHaveBeenCalledWith('member:a', expect.objectContaining({
+      workspaceId: alpha, requestId: 'agent-team:http:member:a:pub-v2', topic: 'software.release', body: 'v2 is ready',
+    }))
+  })
+
+  it('polls durable broadcasts and acknowledges an exclusive high-water mark', async () => {
+    const events = [{
+      broadcast: {
+        broadcastId: 'broadcast:11' as never, sequence: 11, occurredAt: '', sourceWorkspaceId: alpha,
+        publisherMemberId: 'member:publisher' as AgentTeamMemberId, topic: 'software.release' as never,
+        body: 'v2', recipientMemberIds: ['member:a' as AgentTeamMemberId],
+      },
+      cursor: 11 as AgentTeamTopicCursor,
+    }]
+    const pollResult: AgentTeamTopicPollResult = { cursor: 8 as AgentTeamTopicCursor, nextCursor: 11 as AgentTeamTopicCursor, events, hasMore: false }
+    const pollTopicEventsForMember = vi.fn<AgentTeamExternalCore['pollTopicEventsForMember']>(() => pollResult)
+    const ackResult: AgentTeamTopicAckResult = { throughSequence: 11 as AgentTeamTopicCursor }
+    const ackTopicEventsForMember = vi.fn<AgentTeamExternalCore['ackTopicEventsForMember']>(async () => ackResult)
+    const { port } = await startGateway(stubCore({ pollTopicEventsForMember, ackTopicEventsForMember }))
+    const polled = await get(port, `/agent-team/${alpha}/topic-events?after=0&limit=10`, memberHeaders('member:a'))
+    expect(polled.status).toBe(200)
+    expect(await polled.json()).toEqual(pollResult)
+    expect(pollTopicEventsForMember).toHaveBeenCalledWith('member:a', { after: 0, limit: 10 })
+    const acknowledged = await post(port, `/agent-team/${alpha}/topic-events/ack`, memberHeaders('member:a'), {
+      clientRequestId: 'ack-11', throughSequence: 11, memberId: 'member:spoofed',
+    })
+    expect(acknowledged.status).toBe(200)
+    expect(await acknowledged.json()).toEqual(ackResult)
+    expect(ackTopicEventsForMember).toHaveBeenCalledWith('member:a', {
+      requestId: 'agent-team:http:member:a:ack-11', throughSequence: 11,
+    })
+  })
+
+  it('rejects malformed Topic fields before calling the Host', async () => {
+    const subscribeTopicForMember = vi.fn(stubCore().subscribeTopicForMember)
+    const pollTopicEventsForMember = vi.fn(stubCore().pollTopicEventsForMember)
+    const ackTopicEventsForMember = vi.fn(stubCore().ackTopicEventsForMember)
+    const { port } = await startGateway(stubCore({ subscribeTopicForMember, pollTopicEventsForMember, ackTopicEventsForMember }))
+    expect((await post(port, `/agent-team/${alpha}/topics/subscribe`, memberHeaders('member:a'), { topic: 'software.release' })).status).toBe(400)
+    expect((await post(port, `/agent-team/${alpha}/topics/subscribe`, memberHeaders('member:a'), { topic: 'software.release', description: 7 })).status).toBe(400)
+    expect((await get(port, `/agent-team/${alpha}/topic-events?after=-1`, memberHeaders('member:a'))).status).toBe(400)
+    expect((await get(port, `/agent-team/${alpha}/topic-events?after=1.5`, memberHeaders('member:a'))).status).toBe(400)
+    expect((await get(port, `/agent-team/${alpha}/topic-events?limit=0`, memberHeaders('member:a'))).status).toBe(400)
+    expect((await post(port, `/agent-team/${alpha}/topic-events/ack`, memberHeaders('member:a'), { throughSequence: -1 })).status).toBe(400)
+    expect(subscribeTopicForMember).not.toHaveBeenCalled()
+    expect(pollTopicEventsForMember).not.toHaveBeenCalled()
+    expect(ackTopicEventsForMember).not.toHaveBeenCalled()
+  })
+
+  it('maps Host refusal without allowing the body to select another Member', async () => {
+    const subscribeTopicForMember = vi.fn<AgentTeamExternalCore['subscribeTopicForMember']>(async () => { throw new Error('Member is stopped') })
+    const { port } = await startGateway(stubCore({ subscribeTopicForMember }))
+    const response = await post(port, `/agent-team/${alpha}/topics/subscribe`, memberHeaders('member:a'), {
+      topic: 'software.release', description: 'stopped caller',
+    })
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ error: { kind: 'refused', message: 'Member is stopped' } })
+    expect(subscribeTopicForMember).toHaveBeenCalledWith('member:a', expect.any(Object))
+  })
+})
+
+describe('external gateway — stop completion', () => {
+  it('exposes the durable stop episode to the authenticated Member', async () => {
+    const presenceForMember = vi.fn<AgentTeamExternalCore['presenceForMember']>(() => ({
+      stopState: { mode: 'graceful', phase: 'stopping', requestedBy: 'human', requestedAt: '2026-01-01T00:00:00.000Z' },
+      stopNotice: 'Finish the current task, then call stop-complete.',
+    }))
+    const core = { ...stubCore(), presenceForMember }
+    const { port } = await startGateway(core)
+    const response = await get(port, `/agent-team/${alpha}/presence`, memberHeaders('member:a'))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ stopState: { phase: 'stopping' }, stopNotice: 'Finish the current task, then call stop-complete.' })
+    expect(presenceForMember).toHaveBeenCalledWith('member:a', alpha)
+    expect((await get(port, `/agent-team/${alpha}/presence`)).status).toBe(401)
+  })
+
+  it('finalizes the captured graceful episode with the Member credential', async () => {
+    const completeExternalMemberStop = vi.fn<AgentTeamExternalCore['completeExternalMemberStop']>(async () => ({
+      kind: 'committed', member: { stopState: { phase: 'stopped' } },
+    } as never))
+    const core = { ...stubCore(), completeExternalMemberStop }
+    const { port } = await startGateway(core)
+    const response = await post(port, `/agent-team/${alpha}/stop-complete`, memberHeaders('member:a'), {
+      expectedRequestedAt: '2026-01-01T00:00:00.000Z',
+    })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ kind: 'committed', member: { stopState: { phase: 'stopped' } } })
+    expect(completeExternalMemberStop).toHaveBeenCalledWith('member:a', expect.objectContaining({
+      workspaceId: alpha, expectedRequestedAt: '2026-01-01T00:00:00.000Z',
+    }))
+    expect((await post(port, `/agent-team/${alpha}/stop-complete`, { 'content-type': 'application/json' }, {
+      expectedRequestedAt: '2026-01-01T00:00:00.000Z',
+    })).status).toBe(401)
+  })
+
+  it('rejects a missing or malformed stop episode identity', async () => {
+    const completeExternalMemberStop = vi.fn()
+    const core = { ...stubCore(), completeExternalMemberStop }
+    const { port } = await startGateway(core)
+    expect((await post(port, `/agent-team/${alpha}/stop-complete`, memberHeaders('member:a'), {})).status).toBe(400)
+    expect((await post(port, `/agent-team/${alpha}/stop-complete`, memberHeaders('member:a'), {
+      expectedRequestedAt: 7,
+    })).status).toBe(400)
+    expect(completeExternalMemberStop).not.toHaveBeenCalled()
+  })
+})
+
+describe('external gateway — Workspace discovery', () => {
+  it('lists every Workspace only with the boot token', async () => {
+    const { port } = await startGateway(stubCore())
+    expect((await get(port, '/agent-team/workspaces')).status).toBe(401)
+    expect((await get(port, '/agent-team/workspaces', { authorization: 'Bearer nope' })).status).toBe(401)
+    const response = await get(port, '/agent-team/workspaces', { authorization: `Bearer ${TOKEN}` })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ workspaces })
+  })
+
+  it('joins by Workspace path and returns the canonical identity', async () => {
+    const addExternalMember = vi.fn(stubCore().addExternalMember)
+    const { port } = await startGateway(stubCore({ addExternalMember }))
+    const response = await post(port, `/agent-team/${encodeURIComponent('/work/alpha')}/members`,
+      { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` }, { handle: 'path-member' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ workspaceId: alpha, workspacePath: '/work/alpha' })
+    expect(addExternalMember).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: alpha, handle: 'path-member' }))
+  })
+
+  it('resolves Workspace paths for authenticated member routes', async () => {
+    const inboxForMember = vi.fn(stubCore().inboxForMember)
+    const { port } = await startGateway(stubCore({ inboxForMember }))
+    const response = await get(port, `/agent-team/${encodeURIComponent('/work/alpha')}/inbox`, memberHeaders('member:a'))
+    expect(response.status).toBe(200)
+    expect(inboxForMember).toHaveBeenCalledWith('member:a', expect.objectContaining({ workspaceId: alpha }))
+  })
+
+  it('refuses unknown and ambiguous selectors', async () => {
+    const { port } = await startGateway(stubCore({
+      workspacesForExternalClient: () => [...workspaces, { ...workspaces[0]!, workspaceId: elsewhere }],
+    }))
+    const headers = { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` }
+    const unknown = await post(port, `/agent-team/${encodeURIComponent('/work/missing')}/members`, headers, { handle: 'nobody' })
+    expect(unknown.status).toBe(404)
+    expect(await unknown.json()).toMatchObject({ error: { kind: 'not-found' } })
+    const ambiguous = await post(port, `/agent-team/${encodeURIComponent('/work/alpha')}/members`, headers, { handle: 'nobody' })
+    expect(ambiguous.status).toBe(400)
+    expect(await ambiguous.json()).toMatchObject({ error: { kind: 'ambiguous-workspace' } })
   })
 })
 

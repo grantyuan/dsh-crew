@@ -41,6 +41,64 @@
   outline-offset: 1px;
 }
 
+.workspaceSelectorRow {
+  align-items: center;
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+.workspaceMenu {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.workspaceInfoButton {
+  align-items: center;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md, 12px);
+  box-sizing: border-box;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 30px;
+  height: 34px;
+  justify-content: center;
+  margin: 0 0 2px;
+  padding: 0;
+}
+.workspaceInfoButton:hover,
+.workspaceInfoButton:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.workspaceInfoButton:focus-visible {
+  border-color: var(--dsw-alias-brand-primary);
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+.workspaceInfoMenu {
+  max-width: calc(100vw - 24px);
+  min-width: min(360px, calc(100vw - 24px));
+  width: min(360px, calc(100vw - 24px));
+}
+.workspaceInfoRow {
+  align-items: flex-start;
+  display: flex;
+  gap: 12px;
+  white-space: normal;
+  width: 100%;
+}
+.workspaceInfoLabel {
+  color: var(--dsw-alias-label-tertiary);
+  flex: 0 0 76px;
+}
+.workspaceInfoValue {
+  color: var(--dsw-alias-label-primary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* The Workspace selector is a field, not a list row: it carries the bordered
    trigger shape the creation forms already use for a single choice, so the one
    line that states where the reader is does not read as the first entry of the
@@ -114,11 +172,12 @@
   margin: 8px;
 }
 
-/* The Team's cross-Workspace list pages — Tasks and Message Center — as twin
+/* The Team's cross-Workspace list pages — Tasks, Topics, and Message Center — as
    cards above the Workspace selector on the wide rail, page icons on the narrow
    rail. Each entry keeps its own class — they read as one family, not one
    control, and a reader addressing one by name never lands on the other. */
 .tasksCard,
+.topicsCard,
 .messagesCard {
   align-items: center;
   background: transparent;
@@ -175,17 +234,22 @@
 .tasksCard:hover,
 .tasksCard:focus-visible,
 .tasksCard[aria-current='page'],
+.topicsCard:hover,
+.topicsCard:focus-visible,
+.topicsCard[aria-current='page'],
 .messagesCard:hover,
 .messagesCard:focus-visible,
 .messagesCard[aria-current='page'] {
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .tasksCard:focus-visible,
+.topicsCard:focus-visible,
 .messagesCard:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
 .tasksCard > svg,
+.topicsCard > svg,
 .messagesCard > svg {
   color: var(--dsw-alias-label-tertiary);
   flex: 0 0 16px;
@@ -538,6 +602,7 @@
   align-items: center;
   background: transparent;
   border: 0;
+  border-radius: var(--dsw-radius-sm, 6px);
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
   display: flex;
@@ -546,6 +611,10 @@
   min-width: 0;
   padding: 0;
   text-align: left;
+}
+.queueRowMain:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 .queueRowMain strong {
   flex: none;

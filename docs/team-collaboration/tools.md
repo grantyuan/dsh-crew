@@ -100,6 +100,16 @@ The Host walks the Member through the queue: an assignment wakes the receiving M
 
 Every wake restates the routing discipline: review the whole queue before starting, propose merges or splits to the Leader and wait for confirmation (a split is `parentTaskRef` sub-tasks), and never adjust order or priorities yourself.
 
+## `team_topic`
+
+`team_topic` is the public cross-Workspace Pub/Sub bus. `list` returns Topic names, every current subscriber's Member identity and required description, and the latest broadcast metadata; it is readable without joining the source Workspace. `sub` creates or updates the caller's Member-global opt-in and receives only future broadcasts. `unsub` ends it without deleting earlier deliveries.
+
+`pub` requires `workspace` (or the caller's creation-Workspace default), `topic`, and a plain-text `body`; the caller must participate in that source Workspace. The Host freezes opted-in enabled or suspended Agent Members with a Session as recipients, including stopped Members and subscribers inside the source Workspace, while excluding inactive, archived, or removed Members, and returns the broadcast plus recipient count. A Member participating in several Workspaces still receives it once.
+
+`poll` returns chronological events after an optional `after` sequence, or resumes from the caller's durable cursor; `ack` advances that cursor through `throughSequence`. Delivery is at least once readable: a wake only asks the Member to poll, and offline, suspended, stopped, or failed-wake delivery remains durable. Acknowledging does not consume Thread Inbox or create Team work.
+
+Topic names are lowercase ASCII dot/hyphen segments up to 128 characters, descriptions up to 512 UTF-8 bytes, and bodies up to 8192 UTF-8 bytes. `list` and `poll` accept `limit` 1–100 (default 50); cursors are opaque and must be copied verbatim. Human cannot subscribe, publish, poll, or acknowledge through this Member tool.
+
 ## `team_supervise`
 
 `team_supervise` reads and repairs a fellow Member's health on the same evidence the periodic supervision pass acts on. `status` reports one Member's pass state — `healthy`, `settling`, or `stopped` — its presence, its recorded failure diagnostic, and how many times it errored inside the twenty-minute window; it is a read and writes no operation.

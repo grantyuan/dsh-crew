@@ -200,7 +200,7 @@ describe('Delivery reachability while busy or free', () => {
     await expect(ledger.sendMessage({ requestId: requestId('reach-assistant'), workspaceId: alpha, channelRef, body: 'Assistant notice', actor: assistant, recipients: [scoutId] }))
       .rejects.toThrow(AgentTeamDeliveryBlockedError)
     await expect(ledger.sendMessage({ requestId: requestId('reach-visitor'), workspaceId: alpha, channelRef, body: 'Visitor ping', actor: visitor, recipients: [scoutId] }))
-      .rejects.toThrow(/@scout \(busy\): only the Human or the designated Team leader can reach a Member while it is free or busy/)
+      .rejects.toThrow(/@scout \(busy\): busy or free Members accept only Human or designated Leader messages/)
   })
 
   it('a free Member is equally sealed against assistant and peer sends, by DM as well', async () => {

@@ -12,12 +12,16 @@ Thread 的速览按需生成，绝不自动：席位提供「生成速览」，�
 
 任务页是当前浏览 Workspace 下的四泳道任务看板（快照点名可见 workspace 时用它，否则用第一个可见 Workspace）：待处理、进行中、待验收，与收拢 done/closed 的已完成泳道，页头写作 `任务 · {workspace}`。卡片是三行解剖——编号 chip 与状态点、两行主题、所有者堆叠加相对时间与子树进度 chip；拖放、批量条（验收所选/关闭所选/清除选择）与卡片菜单走同一条 Host `changeTasks` 路径，每个 Task 一次 durable 操作。点击卡片主体打开页内详情：返回看板控件、验收/关闭/指派/打开完整 Thread 的动作行，任务正文取 Thread anchor 并经共享 `MarkdownText` 管线渲染；详情没有自己的 tab kind，离开即回看板，唤醒后的刷新不再命中时以一条「任务已不在看板上」回到看板。消息中枢是 Human 的消息面：一条筛选栏上的两个读取 tab、行内回复与定位；toast 在两种模式下宣告点名 Human 的到达。
 
-侧栏行自带控件：行级 ⋯ 菜单打开对应编辑器——`updateChannel` 修改频道名称/说明；`updateMember` 编辑 Agent 名称/说明，并可为该成员固定可选的 provider/model（缺省即清除覆盖、回到 Host 默认继承；对活跃成员改模型会原地更新 live model selection，保持 Agent 与 Session 身份不变，后续请求使用新选择）。模型选择经与会话无关的 `llm.models` RPC 读取 Host 目录。点击 Agent 卡片会在 Team 模式内临时显示该成员的会话，不会丢掉下层已选中的 Channel 或 Thread。两种行菜单都带 danger「归档」入口：`archiveMember` 与 `archiveChannel` 经破坏性确认弹窗（明确说明"暂无恢复入口"）后把实体从所有面收起（持久数据保留、活跃 Claim 释放）；归档行随 workspace 刷新消失，mention 候选、成员选择器与频道成员列表都排除已归档成员。本轮不做侧栏归档列表与恢复入口。
+Agent 行菜单的 **Agent 消息归档**把同一消息中枢打开为 Human 专属、incoming-only、只读的所选 Member 视图。「按时间线」与「按发送者」对投递历史分组，包括来自后来归档 Channel 的消息，并沿用共享搜索、频道／时间筛选与 cursor 翻页。Thread 行保留「定位到讨论」，把 Message sequence 带入 Thread 的直接 sequence 定位；私信既无行内回复也不能定位。此归档不记录任何已读或未读状态。
+
+侧栏行自带控件：行级 ⋯ 菜单打开对应编辑器——`updateChannel` 修改频道名称/说明；`updateMember` 编辑 Agent 名称/说明，并可为该成员固定可选的 provider/model（缺省即清除覆盖、回到 Host 默认继承；对活跃成员改模型会原地更新 live model selection，保持 Agent 与 Session 身份不变，后续请求使用新选择）。模型选择经与会话无关的 `llm.models` RPC 读取 Host 目录。同一个菜单按 durable stop state 提供 **停止**、**立即停止**与 **继续**：停止请求 graceful 收尾，立即停止会立刻取消并原子释放 active Claims，继续则保留同一个 Session，不续期、不唤醒。stopping／stopped 期间隐藏重置与压缩。停止日程可在 T+30 强制结束 graceful episode 并升级未竟工作，但只有 schedule 请求的 stop 会自动恢复。点击 Agent 卡片会在 Team 模式内临时显示该成员的会话，不会丢掉下层已选中的 Channel 或 Thread。两种行菜单都带 danger「归档」入口：`archiveMember` 与 `archiveChannel` 经破坏性确认弹窗（明确说明"暂无恢复入口"）后把实体从所有面收起（持久数据保留、活跃 Claim 释放）；归档行随 workspace 刷新消失，mention 候选、成员选择器与频道成员列表都排除已归档成员。本轮不做侧栏归档列表与恢复入口。
 
 Client 使用以下 Host 接口：
 
 - `readThread`：确认一个 Thread 的未读批次。
-- `threadHistory`：读取更早事实，不改变已读状态。
+- `threadHistory`：读取更早事实，不改变已读状态；消息中枢定位产生的 `focusSequence` 让首个请求直接使用 `beforeSequence: focusSequence + 1`，不先从尾部回填。
+- `messageCenter`：读取 Human 中枢，或携带 `memberId` 读取所选 Agent 的 incoming-only 只读归档，包括已归档 Channel 的历史。
+- `changeMemberStopState`：提交 graceful 停止、immediate 立即停止或同 Session 继续，并回报原子释放的 Claims。
 - `editMessage`：重写 Human 自己 Message 的正文，并把更正重新投递给已读过旧正文的 Member。
 - `recallMessage`：撤回或删除 Human 自己的 Message；之后所有读者看到的都是一条「已撤回」占位说明。两种变更提交时都会强停正在执行该指令的 Member，其排队的其它工作不受影响。
 - `summarizeThread`：读取一次 propose-only 的 Thread 通俗速览（summary、keyPoints，以及这条 Thread 在等 Human 的决策）；调用走团队自身配置的模型——指定 leader 优先，其次任一钉选模型的成员，都没有才落 Host 默认——结果以 `modelUsed` 报告实际路由；不提交任何内容，读者据此发出的决策走普通 `reply` 落成 Message。席位只在读者按下「生成速览」时花费该调用，打开 Thread 绝不花费。

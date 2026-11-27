@@ -100,3 +100,5 @@ npm run test:browser
 `test:browser` 不覆盖这两条 preview 通道，因此在改动 scaffold composition 或 profile resolution 之后，必须手工启动它们各一次。
 
 `test:browser` 固定使用 keyless、确定性的 Host/Client 驱动，不读取真实 provider 凭据。代表性链路从已有 Thread 开始，Human 两次确认邀请未关注 Agent，随后验证 Agent Inbox 读取/回复、Human Channel 与 Thread、页面 reload 后的 Host 持久事实，以及退出 Team mode 后普通 DSH surface 恢复。
+
+`Topic` 链路还覆盖全局目录与广播筛选、两份独立分页及过期响应保护、HTML 形态正文的纯文本渲染、Human 确认撤销、既有广播保留、键盘与焦点、桌面及 390×844 布局、窄屏 rail 的 Space 激活，以及普通 DSH 模式恢复。只改这一面时可运行 `CHROME_PATH=/usr/bin/google-chrome npm run test:browser -- -t "Topic"`。

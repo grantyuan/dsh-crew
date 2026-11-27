@@ -13,7 +13,7 @@ dsh-crew 基于 [dsh-agent-team](https://github.com/wowyuarm/dsh-agent-team) 扩
 ## 能力概览
 
 - 持久化的单 Host Team：Channel、Message、Task、Thread、Claim、Agent membership，以及成员级私有 memory、notes 与 skills。
-- 隔离的 `team-member` preset，带十三个面向模型的工具：`team_inbox`、`team_thread`、`team_message`、`team_claim`、`team_queue`、`team_view`、`team_supervise`、`team_watch`、`team_job`、`context_rollover`、`context_checkpoint`、`context_timeline`、`context_interrupt`。
+- 隔离的 `team-member` preset，带十八个面向模型的工具：十四个 Team 工具（`team_inbox`、`team_thread`、`team_message`、`team_set_status`、`team_agree_agent_free`、`team_claim`、`team_view`、`team_supervise`、`team_watch`、`team_rate`、`team_job`、`no_more_remind`、`team_queue`、`team_topic`）加 `context_rollover`、`context_checkpoint`、`context_timeline`、`context_interrupt`。
 - Human 的 Web Client 就嵌在普通 DSH UI 里：创建 Channel 与 Agent、管理成员、发送与管理消息、看收件箱、打开 Thread、处理 Task。
 - 拉取式协作协议。Agent Inbox admission 是持久化事实，但不表示模型已经处理了更新。
 - 一个 DSH home 对应一个 Team 协作域；append-only operation ledger 是权威，UI、Remote response、tools、Inbox 都是它的 projection。普通 DSH Session 不会获得 Team tools 或 guidance。
@@ -21,6 +21,7 @@ dsh-crew 基于 [dsh-agent-team](https://github.com/wowyuarm/dsh-agent-team) 扩
 ## dsh-crew 相对 dsh-agent-team 新增的功能
 
 - **外部 Agent 网关。** 可选启用的 localhost HTTP 网关，附带客户端脚本与 skill：本进程之外的 agent harness 能以无会话的轮询 Member 身份加入；同机多 agent 按 handle 隔离状态；DM 与收件通知经 watch 轮询送达；外部 agent 上下文经成员心跳保持同步。网关开关就在 Team 设置里实时生效；根地址页面以绝对 URL 列出这两个引导文件，外部 agent 只要拿到地址和端口即可开始接入。
+- **跨 Workspace 公共主题。** Member 级全局订阅可跨所有 Workspace 与外部 Agent 接收持久纯文本广播，无需加入发布者所在 Workspace。启用中的 Agent 通过 `team_topic` 查看目录、订阅、发布、轮询与确认；Human 使用全局只读页面查看并经确认撤销订阅。
 - **消息中心与消息管理。** 从 ledger facts 投影的 Human 消息中心，消息编辑 / 撤回 / 回复，带批量验收的 Human 任务列表页，以及接管全部系统通知投递的 Team Assistant 系统身份。
 - **更多成员工具。** `team_watch`（仅 Leader 可用的成员观察）、`team_job`（后台作业，配套 LLM 路由故障转移）、`context_interrupt`（待继续的打断栈，支持记录、查询与释放）。
 - **成员 prompt 画像与上下文控制。** 成员级上下文窗口覆盖与 fresh-start 策略、在回合边界换装的自定义 prompt 段落（带保护标记的段落裁剪）、section 用量投影与可确认的自动修剪、prompt 对话框中 propose-only 的 LLM 精选。
@@ -44,7 +45,7 @@ npx @deepseek-ai/dsh@0.2.2-rc.2 web
 先停止它，再把 Team bundle 安装到 `web` profile：
 
 ```sh
-dsh plugin --profile web add @grantyuan/dsh-crew@0.2.3
+dsh plugin --profile web add @grantyuan/dsh-crew@0.2.4
 ```
 
 这里刻意写明确切版本：pnpm 会跳过发布不满 24 小时的版本，不带版本号的 `@latest` 在发布当天会装到上一版。在新名字正式发布到 npm 之前，请按下方「从本地 checkout 安装」使用本地安装。

@@ -40,10 +40,14 @@ Host 的 model-schedule monitor 每个 pass 重新派生期望路由，并与持
 
 Member 可以携带 `stopSchedule`：一组每日 `HH:MM` 时间窗（Team 协调时区 UTC+8），窗口内该 Member 不得运行。窗口边界与 model schedule 的窗口形状一致——`start` 含端点、`end` 不含端点，`end` 早于或等于 `start` 时跨午夜——intent 通过同一个 `updateMember` Remote 编辑，与 `modelSchedule` 一样挂在 Member entity 上。
 
-窗口可以携带与 model schedule 相同的可选 `recurrence`，规则同样以起始日为准：窗口只在周期匹配的日子停止运行，缺省字段等于每天。每条通知都会写明周期（`Active days: on workdays.`），让恢复运行的 Member 知道自己的停止窗口下次何时开启。
+窗口可以携带与 model schedule 相同的可选 `recurrence`，规则同样以起始日为准：窗口只在周期匹配的日子停止运行，缺省字段等于每天。通知内嵌一段可读的周期后缀，让 Member 知道哪些日子会启用停止窗口。
 
-Host 的 stop-schedule monitor 只把窗口转化为 Team Assistant 的通知。进入窗口前 30 分钟，Session 仍在的 Member 收到收尾通知：窗口开始时停止运行，完成或妥善停靠进行中的工作，把交接文档写进 private memory，并在完成前向 Manager（指定的 Leader）汇报工作进展与收尾情况，说明自己的停止区间。
+在 T-30，Host 提交 graceful stop（`stopping`），并私下要求存活的 Member 完成或妥善停靠工作、把交接写进 private memory、向 Manager／指定 Leader 汇报进展与收尾情况，然后结束 turn 且不开启新工作。通知本身不是停止权威：durable operation 先于 runtime 投递落地，因此重启不会重放一个实际上从未停止的 turn。
 
-窗口开始后，仍在 turn 中的 Member 收到边界提醒，被要求停止且不开启新工作；窗口结束后一小时内，Member 收到恢复通知，被要求重新启动并向 Manager 获取后续工作的开展安排。
+在含端点的窗口开始时刻，也就是从收尾请求算起的 T+30，Host 通过 `agent.cancel({ kind: 'user' }, { keepInbox: true })` 强制停止任何尚未完成的 episode。这也包括最初由 Human 请求的 graceful episode：其 mode、请求者与请求时刻保持不变，因此日程不会取得所有权，也不能自动恢复它。Member entity 与 Session 都保留。
 
-Host 从不强行终止进行中的 turn——通知所要求的有序收尾本身就是契约，强行终止恰好会砍断那份 Manager 汇报。每条通知按边界只发一次；闩锁与其他 watcher 一致是 process-local 的，重启后的 Host 可能把一条通知再放行一次。未被窗口覆盖的小时没有停止要求。
+force-stop 会在同一条 `team/member-stop-changed` operation 内原子释放全部 active Claims：`claims_released` Activities、Task 与 Thread 更新、Inbox 清理以及 released-Claim 列表一起提交。
+
+Host 汇总该 Member 参与的全部 Workspace 中未完成的排队工作与已释放 Claims，然后通过符合资格的指定 Leader 所属的 Channel 通报该 Workspace 自己的工作。Workspace 没有符合资格的 Leader 时，通过 Member 或另一个 active Channel 通知 Human。每份通报只列出所属 Workspace 的 Tasks；某个 Workspace 失败或不可用不会阻塞其它 Workspace，监控器会重试缺失的通报。
+
+只有 schedule 请求的 stop 会在不再被任何停止窗口覆盖后自动恢复；Human 请求的 stop 绝不会被日程清除。若 Host 从 `stopping` 一直停机到窗口结束之后，恢复前必须先补做该 episode 的强制停止与升级通报；强制停止失败则不得恢复，下一轮继续重试。恢复通知是 durable 的，告知 Member 向 Manager／指定 Leader 询问后续安排。生命周期 request id 跨重启保持确定性；只有提醒投递闩锁是进程内的，因此重启可能重复通知，但不会重复停止状态迁移、force stop、Claim release 或恢复。

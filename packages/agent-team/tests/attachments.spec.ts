@@ -237,7 +237,7 @@ describe('Agent Team attachment remotes', () => {
     const cold = replayLedger(facility)
     expect(() => cold.validate()).not.toThrow()
     expect(cold.referencedAttachmentIds().has(uploaded.attachmentId)).toBe(true)
-    const history = ctx.agentTeam.threadHistory({ workspaceId: alpha, taskRef: sent.task!.taskRef })
+    const history = await ctx.agentTeam.threadHistory({ workspaceId: alpha, taskRef: sent.task!.taskRef })
     expect(history.facts.some(fact => fact.kind === 'message' && fact.message.attachments?.[0]?.name === 'design.png')).toBe(true)
   })
 
@@ -271,7 +271,7 @@ describe('Agent Team attachment remotes', () => {
     const cold = replayLedger(facility)
     expect(() => cold.validate()).not.toThrow()
     expect(cold.referencedAttachmentIds().has(uploaded.attachmentId)).toBe(true)
-    const history = ctx.agentTeam.threadHistory({ workspaceId: alpha, taskRef: started.task!.taskRef })
+    const history = await ctx.agentTeam.threadHistory({ workspaceId: alpha, taskRef: started.task!.taskRef })
     expect(history.facts.some(fact => fact.kind === 'message' && fact.message.attachments?.[0]?.name === 'reply.png')).toBe(true)
   })
 })
@@ -338,7 +338,7 @@ describe('agent-supplied attachment paths', () => {
     expect(replied.kind).toBe('committed')
     if (replied.kind !== 'committed') return
     expect(replied.message.attachments?.[0]?.mediaType).toBe('image/png')
-    const history = ctx.agentTeam.threadHistory({ workspaceId: alpha, taskRef: sent.task!.taskRef })
+    const history = await ctx.agentTeam.threadHistory({ workspaceId: alpha, taskRef: sent.task!.taskRef })
     expect(history.facts.filter(fact => fact.kind === 'message' && fact.message.attachments !== undefined)).toHaveLength(2)
 
     // One bad path rejects the whole send: no message, no cache writes.

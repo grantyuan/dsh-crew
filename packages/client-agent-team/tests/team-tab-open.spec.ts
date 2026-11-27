@@ -25,9 +25,13 @@ describe('openTeamTabFor', () => {
 
   it('lands a Thread face with its context params and the locate anchor when given', () => {
     const { sidebarRight, openResource } = recorder()
-    openTeamTabFor({ kind: 'thread', workspaceId: workspace, threadRef, channelRef, taskNumber: 7 }, sidebarRight, 42)
+    openTeamTabFor({ kind: 'thread', workspaceId: workspace, threadRef, channelRef, taskNumber: 7 }, sidebarRight, 42, 'message:42' as never)
     expect(openResource).toHaveBeenCalledWith(teamThreadAddress(workspace, threadRef), {
-      params: { channelRef, taskNumber: 7, focusSequence: 42 },
+      params: { channelRef, taskNumber: 7, focusSequence: 42, locateMessageRef: 'message:42' },
+    })
+    openTeamTabFor({ kind: 'thread', workspaceId: workspace, threadRef, memberId }, sidebarRight, 42, 'message:42' as never)
+    expect(openResource).toHaveBeenLastCalledWith(teamThreadAddress(workspace, threadRef), {
+      params: { focusSequence: 42, locateMessageRef: 'message:42', locateMemberId: memberId },
     })
     openTeamTabFor({ kind: 'thread', workspaceId: workspace, threadRef }, sidebarRight)
     expect(openResource).toHaveBeenLastCalledWith(teamThreadAddress(workspace, threadRef), { params: {} })
@@ -38,6 +42,8 @@ describe('openTeamTabFor', () => {
     openTeamTabFor({ kind: 'tasks' }, sidebarRight)
     openTeamTabFor({ kind: 'messages' }, sidebarRight)
     expect(openTab.mock.calls.map(call => call[0])).toEqual(['team-tasks', 'team-message-center'])
+    openTeamTabFor({ kind: 'messages', memberId, workspaceId: workspace }, sidebarRight)
+    expect(openTab).toHaveBeenLastCalledWith('team-message-center', { params: { memberId, workspaceId: workspace } })
     openTeamTabFor({ kind: 'sessionHistory', memberId, workspaceId: workspace }, sidebarRight)
     expect(openTab).toHaveBeenLastCalledWith('team-session-history', { params: { memberId, workspaceId: workspace } })
   })

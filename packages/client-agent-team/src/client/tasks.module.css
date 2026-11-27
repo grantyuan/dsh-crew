@@ -50,7 +50,7 @@
    lane header's accent bar consumes the variable. */
 .boardColumn {
   --lane-accent: var(--dsw-alias-label-tertiary);
-  background: color-mix(in srgb, var(--dsw-alias-surface-primary) 72%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 72%, transparent);
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-lg, 8px);
   display: grid;
@@ -290,7 +290,7 @@
 .batchBar {
   align-items: center;
   backdrop-filter: blur(8px);
-  background: color-mix(in srgb, var(--dsw-alias-surface-primary) 88%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 88%, transparent);
   border-radius: var(--dsw-radius-lg, 8px);
   bottom: 8px;
   column-gap: 8px;

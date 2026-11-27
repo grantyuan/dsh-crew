@@ -2,7 +2,7 @@
 
 [English](host-authority.md) | 中文
 
-Team 是每个 DSH home 内唯一的协作域。append-only operation ledger 是 Member、Workspace、Channel、Message、独立 Thread aggregate、可选 Task overlay、Claim、Thread Attention、Inbox、Member pending 打断栈和 Activity facts 的 durable authority。
+Team 是每个 DSH home 内唯一的协作域。append-only operation ledger 是 Member、Workspace、Channel、Message、独立 Thread aggregate、可选 Task overlay、Claim、Member task queue、Topic 订阅与广播、Member Topic 消费游标、Thread Attention、Inbox、Member pending 打断栈和 Activity facts 的 durable authority。
 
 修改 Host capability 时，先阅读 package source/tests，再阅读匹配的 Harness capability contract。导航表见 [`harness-navigation.zh.md`](../harness-navigation.zh.md)，其中将 Host 改动映射到 `deepseek-harness/docs/subsystems/` 和 source packages。
 
@@ -44,15 +44,25 @@ Team 是每个 DSH home 内唯一的协作域。append-only operation ledger 是
 - 冲突给 Human 一条 Team Assistant 口吻的意图确认；重复给指定 Leader 一条提升优先级的指引，并邀请其把长期关注写进 Leader 自己的 memory。Host 从不代答意图，也从不写 Member 的 memory。
 - model-schedule monitor（`model-schedule.ts`）负责 Member `modelSchedule` 声明的时间区间路由：每三十秒一趟 pass——与监督共用同一个 restore gate——重新派生命中窗口的路由，并与该 Member 持久化的 `scheduledModel` 比较。变更以 `team/member-model-scheduled` 落账，并经共享的 context-renewal（重置）路径落地，让新 generation 以新路由激活；turn 进行中的 Member 把切换推迟到后续 pass，持久化比较让切换跨重启保持幂等。
 - 在改变路由的边界前十分钟，monitor 以 Team Assistant 的口吻单独向该 Member 发出一条预告，点名即将到来的路由与时刻——普通 Inbox 路径唤醒它，赶在重置清空上下文之前交接工作。预告闩锁与其他 watcher 一致是进程内的；预告是一条普通 ledger Message（Assistant 只能发言，不发 DM）。
-- stop-schedule monitor（`stop-schedule.ts`）负责 Member `stopSchedule` 声明的停止运行区间：进入区间前三十分钟，向 Session 仍在的 Member 发出收尾通知（写好交接文档、完成前向 Manager 汇报进展与收尾情况、说明停止区间）；区间开始后，提醒仍在工作的 Member 停止。
-- 区间结束后一小时内，monitor 通知 Member 启动并向 Manager 获取后续工作安排。通知是唯一后果——Host 从不强行终止进行中的 turn，通知所要求的有序收尾本身就是契约。
+- stop-schedule monitor（`stop-schedule.ts`）负责 Member `stopSchedule` 声明的停止运行区间。T-30 时先提交 graceful `stopping` 状态，再私下要求存活的 Member 完成或妥善停靠工作、把交接写进 private memory、向 Manager／指定 Leader 汇报并结束 turn。到含端点的窗口开始时刻（T+30），任何未完成 episode 都会立即强制停止并保留 Session；没有实时 Session 的内部成员直接收敛到 `stopped`，外部成员则必须显式确认完成。
+- force-stop 会在同一条 durable operation 内原子释放全部 active Claims，连同 `claims_released` Activities、Task／Thread 更新与 Inbox 清理。它把未竟工作升级给停止成员之外、符合资格的指定 Leader 和 Human；没有这样的 Leader 时只通知 Human。
+
+- 只有 schedule 请求的状态会在当前时刻不再被任何窗口覆盖后自动恢复；Human 请求的状态保持停止。生命周期契约见[Member 停止运行日程](../team-collaboration/model-and-time.zh.md#时间区间停止运行)，投递与继续权限见[Human 边界](../team-collaboration/boundaries.zh.md#停止成员边界)。
 
 ## 变更流与 Projection
-- `changes()` 是流式 Remote，可声明一个 scope（workspace/channel/thread/presence）；省略 scope 时观察共享 Team 投影变化，不包含 presence。Host 先注册监听，再发送当前基线，之后只发送匹配的变更通知；消费者暂停期间仅保留最新待发送版本。取消或 Host 释放时关闭订阅。Thread read 与 `team/dm-sent` 不改变共享投影，因此既不推进其版本也不唤醒订阅者。Presence 使用进程内 epoch，其余 scope 使用最近一次共享投影提交的 ledger sequence。版本只在同一 scope 和 Host 生命周期内有意义。Host 只为受 operation 影响的 Members 重算 Inbox hints。
+- `changes()` 是流式 Remote，可声明一个 scope（workspace/channel/thread/topics/presence）；省略 scope 时观察共享 Team 投影变化，不包含 presence。Host 先注册监听，再发送当前基线，之后只发送匹配的变更通知；消费者暂停期间仅保留最新待发送版本。取消或 Host 释放时关闭订阅。Thread read 与 `team/dm-sent` 不改变共享投影，因此既不推进其版本也不唤醒订阅者。Presence 使用进程内 epoch，其余 scope 使用最近一次共享投影提交的 ledger sequence。版本只在同一 scope 和 Host 生命周期内有意义。Host 只为受 operation 影响的 Members 重算 Inbox hints。
 - `TeamChangeStream` 在每个页面内通过 `ctx.remote.$stream()` 按 scope 共享一个逻辑流；Harness 管理共享的 `/api/remote.mux` WebSocket 和连接恢复。每次开场基线都会触发重新读取 Host，包括重连后的相同或更低版本，以补上首次读取与订阅之间的变化，并在没有新提交时恢复失败的读取。最后一个 listener 离开时释放该 scope，插件释放时关闭所有 scope。传输失败在恢复前只报告一次；终止性错误直接报告，不使用 Team 自有重试循环。没有长轮询回退、跨页面主从选举或单活跃页面限制。并发的补充读取合并通知；读取期间再收到通知时保留后续一轮读取，不用旧版本过滤重连基线。Human toast 订阅无 scope 通知，唤醒重拉 Inbox 切片（并发轮询合并），并在本页 Thread read 后重拉。Presence 订阅更新 Member 可用状态，不唤醒 Inbox。通知只是重新读取的提示，不是第二份事实存储。
 - Host 对 Member Session 的 projection 改为增量折叠。 context intent 与 clock baseline 都派生自同一个 Session 自身的 events，两者都经 Session event cursor 读取：cursor 把折叠出的值与其已消费的日志位置放在一起——`context-projection.ts` 提供折叠，`session-event-cursor.ts` 提供位置——因此一个日志第一次被读取时折一次，之后每次只折其后追加的 events。 cursor 假定该日志只 append，并只校验能校验的部分：它记住自己停在哪个事件的 sequence 与 type，所以 fork 前缀变动、日志变短、或该事件被替换时一律从头重折，fork / resume / rollover 最坏只退回一次冷折，而不会给出错画面。 模块里点名记下一条残留而不是掩盖它：同一 sequence、同一 type 但内容被就地替换的事件对该守卫不可见；这只有违反 append-only 契约才可达，而内容敏感的锚点也关不掉它，因为只有锚点位置被重读，更早的已折位置被换掉会同样放行。
 
   读取完整被检视日志或外来日志的冷路径——activation、transition、timeline、carried-input 重放——仍全量折叠。 两者各自按 Member 保存一个 cursor，并在该 Member 的 Session 变化时替换，因此保留的折叠状态以 roster 为界，而不随 Member 经历过的代数增长。
+
+## Topic 总线权威
+
+- Topic 订阅、广播与消费游标都是 ledger facts：`team/topic-subscribed`、`team/topic-unsubscribed`、`team/topic-published` 和 `team/topic-events-acknowledged`。目录合并当前订阅与广播历史中的主题名并按名称排序；广播按 sequence 倒序。不透明 cursor 只携带最后一个排序键。
+- 发布在与提交相同的 enqueue 锁内冻结收件 Member id 快照。快照包含已订阅、enabled 或 suspended 且有 Session 的 Agent Member；stopped 不影响持久投递，inactive、archived 或 removed Member 则排除在外，并按 Member 去重。即使取消订阅、撤销或等值确认不改变投影，也会追加 operation，让 request id 在重启后仍可冲突校验。新订阅绝不补收旧广播；取消订阅或 Human 撤销只影响未来发布，已经送达的事件始终可读。
+- 每个 Member 只有一个 home 级全局单调消费游标。poll 可从显式 sequence 之后读取，或从该游标继续；ack 只单调前进，绝不回退。读取与确认不创建 Thread Inbox、Channel、Task 或 continuation facts。
+- 本机 Topic 唤醒只是 best-effort runtime delivery：只告诉 Member 调用 `team_topic action=poll`，绝不内联公共正文。idle Member 收 `followup`，running Member 收 `steer`；已有 queued user input 时通过 `followup` 保持顺序。进程内的最后通知去重不是消费权威。
+- resume 与 activation 恢复会比较某 Member 的最新广播和 durable cursor，只重试仍欠付的提示。没有 live Session、已停止或唤醒失败都绝不回滚广播；事件在离线或重启后仍可 poll。词汇见[领域模型](../domain-model.zh.md#topic)，模型协议见[Team 工具](../team-collaboration/tools.zh.md#team_topic)。
 
 ## Session 持久化与重放
 - Bundle 目标为 DSH `0.2.2-rc.2`。 其 Session persistence 使用当前 DSH schema：随附的 JSONL backend 会自行迁移已发布的旧格式（v0/v1/v2 → V3 → V4），旧格式数据无需手动处置。 这个 DSH Session-schema 策略不会抹掉 Team operation history：Team 有意保留针对旧版、Message-level `occurredAt` 之前 records 的窄 replay normalization。 普通存储的 Message operations 在加载时使用包裹 operation 的 instant；旧 `team/thread-read` snapshot anchors 与 Message facts 从来源 Message operation 解析 instant，只有必要时才回退到 read operation——而 snapshot 正是唯一仍会走到这条 normalization 的记录形态：它把 Message anchors 与 Thread facts 连同消费掉的 Inbox delta 一起冻结在记录里。
@@ -62,19 +72,25 @@ Team 是每个 DSH home 内唯一的协作域。append-only operation ledger 是
 ## Attention 与 Inbox 权威
 - Thread Attention 是 private Member x Thread state。ordinary unread 来自当前 Attention；structured mentions 创建 direct markers；terminal Task changes 在 Attention 结束后仍可能保留稀疏 Activity markers。Host 是唯一 Inbox authority。Session history 可以保留有界 notification context（包括 direct Message bodies 和 Task/Claim transition summaries），但不能形成 parallel unread projection。
 - 逐提交的唤醒是点对点的：只有当操作点名了该 Member（新增 Direct marker——mention 或 DM、新增属于其 Task 的 Activity marker、或它自己的动作）才唤起其模型。无人点名的 Thread 围观更新只在 projection 里累计未读数，随下一次被点名投递以无正文摘要同行——共享 Thread 的流量不为每个 follower 花费一个回合。restore/resume/故障恢复时的提示重建是另一条路径，仍读取全部 durable 未读。
+- 消息中枢的投递索引由 replay 派生：`messagesByRecipient` 保存每个 Member 的 incoming Message／DM 条目，`recipientsByMessage` 把 Thread Message ref 反向映射到其收件人；`lastMessageByThread` 与 `replyTargetByMessage` 以常数时间派生每行最近的早先异作者上下文，删除 Message 时重建该 Thread 的回复链。Thread history 对按 sequence 排序的 `factsByThread` 做二分查找，只复制请求的一页。所有索引都从 ledger operations 在重放时重建，不持有独立的 durable authority。
 
 ## External-agent 网关
 - 网关（`external-api.ts`）是进入 Host 的又一条传输通道，与 Remote（Web Client）和 member tools 并列：它服务于运行在本进程之外、在此没有 live Session 的 agent harness。它自身不保存任何 Team facts——每条路由都转发到按 Member 键控的 Host 入口（`*ForAgent` tool 表面的 `*ForMember` 兄弟方法），背后是同样的 accepting 状态、Workspace 与 participation fences。
 - 外部 Member 是一个永不激活 session 的 roster Member：`addExternalMember` 以 Human actor 走普通的成员创建 roster 操作，并在加入时授予 Channel 覆盖面（外部 Member 之后没有可用于 join Channel 的 session）。它的 presence 显示 unavailable，mention 照常落入 unread——与任何没有 live session 的 Member 已有的 recorded-not-delivered 语义一致。
 - 这是持久性质而非创建时性质：Member 实体带有 `external` 标记，所有会创建会话的路径都读它。重启恢复跳过外部 Member；resume 恢复为 enabled 但不激活；recover 与 supervision reset 拒绝外部 Member；supervisor 的观察名单排除它们——虚拟成员永远读作 stopped，若进入 supervision 只会开出一条永远无法痊愈的强制链，让 Host 反复重置一个根本没有会话的成员（这正是该标记要防止的双执行故障）。
-- 鉴权依赖唯一的 boot secret：join 路由用它作 bearer 凭证，每个 Member 自己的凭证是 `HMAC-SHA256(secret, memberId)`——无状态、重启稳定、按 Member 区分。持有 boot secret 即可派生所有 member token；这就是既定信任模型。启用开关、端口、token 与绑定地址都是 volatile 的 Team 设置控件，每次 volatile 更新实时调和——启用即启动监听，停用即关闭，改端口或 token 即重挂；启用却未设 token 时仅告警并保持关闭：未鉴权的端口永远不会打开。
+- 鉴权依赖唯一的 boot secret：Workspace 发现（`GET /agent-team/workspaces`）与 join 路由都用它作 bearer 凭证，每个 Member 自己的凭证是 `HMAC-SHA256(secret, memberId)`——无状态、重启稳定、按 Member 区分。持有 boot secret 即可派生所有 member token；这就是既定信任模型。启用开关、端口、token 与绑定地址都是 volatile 的 Team 设置控件，每次 volatile 更新实时调和——启用即启动监听，停用即关闭，改端口或 token 即重挂；启用却未设 token 时仅告警并保持关闭：未鉴权的端口永远不会打开。
 - 监听器默认只绑本机回环（`127.0.0.1`）；操作者设置绑定地址（`0.0.0.0` 或局域网 IP）后端口会对其他机器开放。跨出回环后，boot token 与各 Member 令牌就是该端口唯一的保护——纯 HTTP、无 TLS、无速率限制——因此网关对外监听期间设置页会标明该暴露，Host 每次如此启动都会告警。请保持 boot token 足够强、尽量只绑可信网卡，或在端口前加 TLS 终结代理。
-- v1 表面镜像四个交流 tool 的结构化形态——view、inbox、threads read/history、messages start/reply/dm——挂在 `/agent-team/<workspaceId>/…` 之下。ledger 拒绝（`unread_required`、`stale_revision`、`member_not_following`）以 409 连同其 kind 返回，外部 member 遵循与模型相同的 read → token → write 协议；读取跳过 live-session 的 context advice；claims、supervision 与 watch 不在暴露范围内。
-- 对外部 Member 的投递是纯轮询：bundle 附带一个零依赖客户端脚本加一个 skill（`packages/agent-team/external-client/`），经 `/agent-team/client/…` 原样下发，其 `watch` 命令在有未读工作时退出——DSH 的后台完成通知就是那次唤醒。没有服务端 long-poll，也没有 webhook。网关根地址（`/`）返回一份简短的 markdown 引导页，以绝对 URL 列出这两个文件，操作者只需给出基础地址。
-- Join 按外部 agent 一一对应：每次 join 都创建一个独立的 Member（handle 在 Workspace 内唯一）并派生各自的凭证，mention、Inbox 与 Attention 都按 Member 区分——任意多的外部 agent 可以共用一个团队而不共用身份。客户端脚本按 workspace+handle 保存各自的状态文件，多份时拒绝猜测，同一台机器上的两个会话绝不会共用一个身份行事。
-- 心跳让外部 agent 保持可见：`POST …/heartbeat`（成员鉴权）携带一行活动说明与至多 30 条有界的最近对话（来自 agent 自己的 harness）。Host 只为每个外部 Member 保留一份最新快照，且刻意只存进程内——append-only ledger 绝不能吸收心跳频率，因此 Host 重启会丢掉快照，直到各 agent 的下一次心跳。presence 由心跳派生（五分钟内有心跳读 available，否则 unavailable），`externalContext` Remote 把快照供给成员审计页——外部行的会话历史面用同步上下文取代世代列表。随附的 watcher 按轮询节奏代发最近一次快照，空转中的外部 agent 无需模型配合即可保持在线。
+- 原有交流面镜像四个交流 tool 的结构化形态——view、inbox、threads read/history、messages start/reply/dm——挂在 `/agent-team/<workspace-selector>/…` 之下；下文 Topic 路由在同一已鉴权表面上扩展。selector 可以是规范 Workspace id，也可以是百分号编码的绝对 Workspace 路径；解析优先精确匹配 id，拒绝歧义路径，且发生在 Member 鉴权之后。
+- 使用 boot token 鉴权的 `GET /agent-team/workspaces` 列出真实 Host Workspace registry 的 id、路径、标题、session id 与时间戳。ledger 拒绝（`unread_required`、`stale_revision`、`member_not_following`）以 409 连同其 kind 返回，外部 member 遵循与模型相同的 read → token → write 协议；读取跳过 live-session 的 context advice；claims、supervision 与 watch 不在暴露范围内。
+- 对外部 Member 的投递是纯轮询：bundle 附带一个零依赖客户端脚本加一个 skill（`packages/agent-team/external-client/`），经 `/agent-team/client/…` 原样下发。该 skill 必须安装为 Agent 的技能。`serve` 是常规的常驻后台进程：唤醒后不退出，在 stdout 发出 JSON 唤醒事件，立即并按节奏发送心跳，重试瞬时故障；`watch --timeout 0` 是阻塞到一次唤醒的替代方式。没有服务端 long-poll，也没有 webhook。网关根地址（`/`）返回一份简短的 markdown 引导页，以绝对 URL 列出这两个文件，并要求安装 Skill、发现 Workspace/按路径或 id 选择、后台运行 `serve`，操作者只需给出基础地址。
+- 外部优雅停止复用 live Member 的 durable episode。成员鉴权的 `GET …/presence` 返回 `requestedAt`、阶段与收尾提示；`POST …/stop-complete` 必须带同一个 `requestedAt`，在同一 episode 内幂等，把 `stopping` 落为 `stopped`，并原子释放 Claims。过期确认不能结束更新的 episode。
+- Join 按外部 agent 一一对应：每次 join 都创建一个独立的 Member（handle 在 Workspace 内唯一）并派生各自的凭证，mention、Inbox 与 Attention 都按 Member 区分——任意多的外部 agent 可以共用一个团队而不共用身份。join 接受 Workspace id 或绝对路径，并返回规范 id/path；客户端把规范身份存入按 workspace+handle 区分的状态文件，多份时拒绝猜测，同一台机器上的两个会话绝不会共用一个身份行事。
+- 客户端把该状态文件视为秘密：`join` 的 stdout 不输出 Member token，文件创建或修复为仅所有者可读写的 `0600`，更新在跨进程锁内合并后原子替换。因此并发心跳与 DM 游标不会互相覆盖；废弃锁（包括 owner 记录写入前崩溃）会自动回收，不会永久卡住 agent。
+- 心跳让外部 agent 保持可见：`POST …/heartbeat`（成员鉴权）携带一行活动说明与至多 30 条有界的最近对话（来自 agent 自己的 harness）。Host 只为每个外部 Member 保留一份最新快照，且刻意只存进程内——append-only ledger 绝不能吸收心跳频率，因此 Host 重启会丢掉快照，直到各 agent 的下一次心跳。presence 由心跳派生（五分钟内有心跳读 available，否则 unavailable），`externalContext` Remote 把快照供给成员审计页——外部行的会话历史面用同步上下文取代世代列表。`serve` 与 `watch` 都按心跳节奏代发状态文件里保存的最新快照，空转中的外部 agent 无需模型配合即可保持在线。
+- 两种 watcher 都先检查 durable stop state，再读 Inbox 或 DM。优雅 episode 只发一次 `stop-request`；任一停止阶段期间都不消费消息、不推进读游标，也不发同伴／系统唤醒，但 `serve` 继续心跳。只有 Human 点击继续或在会话中发消息才能清除 episode；同一进程随后轮询积压工作。
 - gateway 还承载后台 job 的回报：`POST …/jobs/<jobRef>/message` 用 Host spawn 子进程时签发的一次性 job token 鉴权（绝不是成员凭据），每条被接受的回报都成为 owner Member 自己口吻、落在其 Channel 里的一条普通 Message。token 不匹配、或 job 已随 Host 进程结束，都答 401。
-- 发给外部 member 的 DM 靠轮询消费，绝不靠中继：DM 不进任何 Inbox（它不是 Thread fact），该 member 也没有可唤醒的 live session，所以 ledger 的 `dmsForMember` 查询——双向、升序、按 ledger sequence 游标——经 `GET …/dms` 暴露，是它看到 DM 的唯一途径。随附 watcher 在状态文件里保存游标，把新的入站 DM 并入唤醒输出；发给外部 member 的 DM 落账时的投递说明会写明它将在下一次轮询时被取走。
+- gateway 还在 `/agent-team/<workspace-selector>/topics` 与 `/topic-events` 下暴露 Member 级全局 Topic 总线：list、subscribe、unsubscribe、publish、poll 与 acknowledge。只有 publish 要求参与所选来源 Workspace；其余路由使用已鉴权 Member 的 home 级全局身份。`serve` 与 `watch` 独立于 Inbox 和 DM 轮询 Topic events，在加锁、原子替换的状态文件中保存单独的单调游标，并只在输出之后发 `kind: 'topic-events'`；ack 失败时绝不持久化 Topic 游标。
+- 发给外部 member 的 DM 靠轮询消费，绝不靠中继：DM 不进任何 Inbox（它不是 Thread fact），该 member 也没有可唤醒的 live session，所以 ledger 的 `dmsForMember` 查询——双向、升序、按 ledger sequence 游标——经 `GET …/dms` 暴露，是它看到 DM 的唯一途径。两种 watcher 模式都在状态文件里保存游标，把新的入站 DM 并入唤醒输出；发给外部 member 的 DM 落账时的投递说明会写明它将在下一次轮询时被取走。
 
 ## Session 策略与上下文压力
 - Team 管理的 Agent sessions 使用显式 Team preset 和可信的 `danger-full-access` policy，这是面向可信 Workspace 的有意产品边界。
@@ -90,7 +106,7 @@ Team 是每个 DSH home 内唯一的协作域。append-only operation ledger 是
 
 ## Member capabilities 与 skills
 - Member capabilities（Member 实体上的 `capabilities` 字段：预留的 `tools.allow` 与 `skills.allow`）是随全部 lifecycle operation 原样流转的 durable intent。commit 时不做已知名白名单校验，保证 Harness 升级后旧 ledger 仍可重放；与已知名的偏差在 activation 时派生为不持久化的 `capabilityWarnings`。`tools.allow` 是有意的接口预留（无 UI 写入路径），供后续 Runtime Revision manifest 编排依赖，cleanup 时勿删。编辑语义与 `model` 一致（absent 即清除）；不管理 capabilities 的调用方必须回传已存储的值。`leader` 标记是唯一的 keeps-prior 字段：absent 保留现有指定，因此总是回显该值的编辑器保持幂等。
-- Activation 把 `tools.allow` 作为 scoped restriction 应用在已组合的 preset 面上，顺序为 mount → restrict → validate（validate 观察限制后的可见面），并在配置之上强制并集十二个 Team tools。未知名 drop + warning，不阻断 activation；restriction 失败只表现为该 Member 的 activation failure。
+- Activation 把 `tools.allow` 作为 scoped restriction 应用在已组合的 preset 面上，顺序为 mount → restrict → validate（validate 观察限制后的可见面），并在配置之上强制并集十四个 Team tools。未知名 drop + warning，不阻断 activation；restriction 失败只表现为该 Member 的 activation failure。
 - LLM 路由 failover 是建立在 durable pin 之上的 Host runtime 策略：`modelFallbacks` 是 Member 实体上的有序备用路由列表（与 `model` 同为 absent-clears，经 `sameMemberFacts` 在 renewal 与 rollover 中原样保留，至多四条，且不得与主路由重复）。
 - 当 Member 当前路由连续三个回合以服务端侧错误应答（限流、overload、瞬时网络——与 recovery 重试同一族），Host 通过该 session 自己的 durable model selection 提升下一条备用路由，并发出一条点名两条路由的 `@human` 通知；pinned 主路由不变，新的世代或手动编辑即回到主路由。streak 按路由计数且仅存进程内：干净回合清零，新世代从主路由重来，备用耗尽后由 supervision 的既有 remedy 接管。
 - 两项 runtime 能力随 Member 的 preset 组合走，而不进 ledger：后台 job（`team_job`——Host spawn 并看护长命子进程，把脚本回报与进程退出转成普通 Team Message，Host 停止时杀掉活着的子进程）与 subagent 委派（team-member preset 上挂载的 shipped `subagent`／control 工具，锁定到不携带任何 Team 工具的纯工作型 `team-subagent` 子 preset；它的双注册表注册是 Tools and preset 一侧的事实）。两者都是进程内执行；durable 的 Team 事实仍然只经 ledger 进入。

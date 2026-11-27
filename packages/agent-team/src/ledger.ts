@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type { SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import type { SmartTsdbArchiveMessage, SmartTsdbLedgerSnapshot, SmartTsdbThreadAuthorization, SmartTsdbThreadSnapshot } from './smart-tsdb-read-model.ts'
 import type {
   AgentTeamActivity,
   AgentTeamActivityMarker,
@@ -75,13 +76,13 @@ import type {
   AgentTeamMemberFreeDecidedOperation,
   AgentTeamMemberWorkStatus,
   AgentTeamQuestionAnalyzedOperation,
-  AgentTeamModelScheduleWindow,
   AgentTeamMemberPromptProfile,
   AgentTeamMemberRemovedOperation,
   AgentTeamMemberResumedOperation,
   AgentTeamMemberSessionRenewedOperation,
   AgentTeamMemberSessionRolledOverOperation,
   AgentTeamMemberSessionRestartedOperation,
+  AgentTeamMemberStopChangedOperation,
   AgentTeamMemberSuspendedOperation,
   AgentTeamMemberTaskQueue,
   AgentTeamMemberTasks,
@@ -101,7 +102,6 @@ import type {
   AgentTeamMessageCenter,
   AgentTeamMessageCenterMessages,
   AgentTeamMessageCenterRequest,
-  AgentTeamMessageCenterTopics,
   AgentTeamMessageContext,
   AgentTeamMessageProcessing,
   AgentTeamMessageProcessingEvidence,
@@ -135,6 +135,8 @@ import type {
   AgentTeamMessageAttachment,
   AgentTeamSendMessageRequest,
   AgentTeamSendMessageResult,
+  AgentTeamChangeMemberStopStateRequest,
+  AgentTeamChangeMemberStopStateResult,
   AgentTeamSetMemberStateRequest,
   AgentTeamSetMemberStatusRequest,
   AgentTeamSetMemberStatusResult,
@@ -177,6 +179,32 @@ import type {
   AgentTeamThreadObservationsRequest,
   AgentTeamThreadRef,
   AgentTeamThreadPromotedOperation,
+  AgentTeamTopicAckRequest,
+  AgentTeamTopicAckResult,
+  AgentTeamTopicBroadcast,
+  AgentTeamTopicBroadcastId,
+  AgentTeamTopicBroadcastsRequest,
+  AgentTeamTopicBroadcastsResult,
+  AgentTeamTopicCursor,
+  AgentTeamTopicEvent,
+  AgentTeamTopicEventsAcknowledgedOperation,
+  AgentTeamTopicListRequest,
+  AgentTeamTopicListResult,
+  AgentTeamTopicName,
+  AgentTeamTopicPollRequest,
+  AgentTeamTopicPollResult,
+  AgentTeamTopicPublishRequest,
+  AgentTeamTopicPublishResult,
+  AgentTeamTopicPublishedOperation,
+  AgentTeamTopicRevokeSubscriptionRequest,
+  AgentTeamTopicSubscribeRequest,
+  AgentTeamTopicSubscribeResult,
+  AgentTeamTopicSubscribedOperation,
+  AgentTeamTopicSubscription,
+  AgentTeamTopicSummary,
+  AgentTeamTopicUnsubscribeRequest,
+  AgentTeamTopicUnsubscribeResult,
+  AgentTeamTopicUnsubscribedOperation,
   AgentTeamPromoteThreadRequest,
   AgentTeamPromoteThreadResult,
   AgentTeamQueueEntry,
@@ -204,6 +232,7 @@ import { assertScheduleRecurrence } from './schedule-recurrence.ts'
 import { formatTeamTimestamp } from './time-format.ts'
 import { resolveBodyMentions, scanBodyHandles } from './mentions.ts'
 import type { AgentTeamBodyMentionCandidate } from './mentions.ts'
+import { decodeTopicCursor, encodeTopicCursor, parseTopicBody, parseTopicDescription, parseTopicLimit, parseTopicName, parseTopicSequence, topicCursor } from './topics.ts'
 
 /** Stable Human Member identity shared by every replay of one dshHome Team. */
 export const AGENT_TEAM_HUMAN_MEMBER_ID = 'member:human' as AgentTeamMemberId
@@ -298,6 +327,12 @@ export interface AgentTeamAuthorizedSetMemberStateRequest extends AgentTeamSetMe
   readonly actor: AgentTeamHumanActor
 }
 
+export interface AgentTeamAuthorizedChangeMemberStopStateRequest extends AgentTeamChangeMemberStopStateRequest {
+  readonly actor: AgentTeamHumanActor
+  readonly requestedBy?: 'human' | 'schedule'
+  readonly expectedRequestedAt?: string
+}
+
 /**
  * Ledger-authorized declared work-status change: the actor is the Member
  * itself — its own `team_set_status` call, or the Host's delivery automation
@@ -307,24 +342,14 @@ export interface AgentTeamAuthorizedSetMemberStatusRequest extends AgentTeamSetM
   readonly actor: AgentTeamMemberActor
 }
 
-/**
- * Ledger-authorized free request: the actor is the Member itself — the
- * self-declared half of the free-approval rule. The request never lands
- * `free` directly; it moves the declared status to `waiting` and stamps the
- * one pending mark a later decide operation resolves.
- */
+/** Ledger-authorized free request from the Member itself. */
 export interface AgentTeamAuthorizedRequestMemberFreeRequest {
   readonly requestId: AgentTeamRequestId
   readonly workspaceId: WorkspaceId
   readonly actor: AgentTeamMemberActor
 }
 
-/**
- * Ledger-authorized decision on one Member's pending free request: the
- * Human, or the Workspace's designated Leader Member (the
- * queue-administration branch). Granted commits `free`, denied commits
- * `idle`; the pending mark clears either way.
- */
+/** Ledger-authorized free decision from the Human or designated Leader. */
 export interface AgentTeamAuthorizedDecideMemberFreeRequest {
   readonly requestId: AgentTeamRequestId
   readonly workspaceId: WorkspaceId
@@ -604,6 +629,26 @@ export interface AgentTeamAuthorizedDmRequest extends AgentTeamDmRequest {
   readonly actor: AgentTeamMemberActor
 }
 
+export interface AgentTeamAuthorizedTopicSubscribeRequest extends AgentTeamTopicSubscribeRequest {
+  readonly actor: AgentTeamMemberActor
+}
+
+export interface AgentTeamAuthorizedTopicUnsubscribeRequest extends AgentTeamTopicUnsubscribeRequest {
+  readonly actor: AgentTeamMemberActor
+}
+
+export interface AgentTeamAuthorizedTopicPublishRequest extends AgentTeamTopicPublishRequest {
+  readonly actor: AgentTeamMemberActor
+}
+
+export interface AgentTeamAuthorizedTopicAckRequest extends AgentTeamTopicAckRequest {
+  readonly actor: AgentTeamMemberActor
+}
+
+export interface AgentTeamAuthorizedTopicRevokeSubscriptionRequest extends AgentTeamTopicRevokeSubscriptionRequest {
+  readonly actor: AgentTeamHumanActor
+}
+
 export interface AgentTeamAuthorizedWatchMemberRequest extends AgentTeamWatchMemberRequest {
   readonly actor: AgentTeamMemberActor
 }
@@ -689,6 +734,13 @@ interface PreparedRead extends PreparedReadReceipt {
   readonly earlierFactCount: number
 }
 
+interface AgentTeamRecipientMessage {
+  readonly kind: 'message' | 'dm'
+  readonly ref: AgentTeamMessageRef | AgentTeamOperationId
+  readonly sequence: number
+  readonly occurredAt: string
+}
+
 interface Projection {
   readonly byRequest: Map<AgentTeamRequestId, AgentTeamOperation>
   readonly byOperation: Map<AgentTeamOperationId, AgentTeamOperation>
@@ -711,9 +763,16 @@ interface Projection {
   readonly channelRefByThread: Map<AgentTeamThreadRef, AgentTeamChannelRef>
   /** Structured mention refs per Message, derived from the originating send operations. */
   readonly mentionsByMessage: Map<AgentTeamMessageRef, readonly AgentTeamMemberId[]>
+  /** Historical delivered Messages and DMs per recipient, in ledger order; independent of later reads and unfollows. */
+  readonly messagesByRecipient: Map<AgentTeamMemberId, AgentTeamRecipientMessage[]>
+  /** Reverse delivery index used to render actual archive recipients and remove deleted Message facts. */
+  readonly recipientsByMessage: Map<AgentTeamMessageRef, readonly AgentTeamMemberId[]>
   readonly messageCountByThread: Map<AgentTeamThreadRef, number>
   /** Ref index over the Message facts, written by `appendMessageFact` alone. */
   readonly messagesByRef: Map<AgentTeamMessageRef, AgentTeamMessage>
+  /** Latest Message per Thread and each Message's nearest earlier other-author target. */
+  readonly lastMessageByThread: Map<AgentTeamThreadRef, AgentTeamMessageRef>
+  readonly replyTargetByMessage: Map<AgentTeamMessageRef, AgentTeamMessageRef>
   readonly attentionByThread: Map<AgentTeamThreadRef, Set<AgentTeamMemberId>>
   /** Latest retired Session id per Member, from the most recent renewal or rollover record. */
   readonly previousSessions: Map<AgentTeamMemberId, SessionId>
@@ -748,6 +807,15 @@ interface Projection {
   readonly queueByTask: Map<AgentTeamTaskRef, AgentTeamMemberId>
   /** The durable question analyses, keyed by the analyzed Human Message. */
   readonly questionAnalysesByMessage: Map<AgentTeamMessageRef, AgentTeamQuestionAnalyzedOperation>
+  /** Current Member-global Topic subscriptions, derived from the operation log. */
+  readonly topicSubscriptions: Map<AgentTeamTopicName, Map<AgentTeamMemberId, AgentTeamTopicSubscription>>
+  /** Immutable Topic broadcasts and their per-topic ledger ordering. */
+  readonly topicBroadcasts: Map<AgentTeamTopicBroadcastId, AgentTeamTopicBroadcast>
+  readonly topicBroadcastIdsByName: Map<AgentTeamTopicName, readonly AgentTeamTopicBroadcastId[]>
+  /** Frozen recipient deliveries per Member, independent of later unsubscribe. */
+  readonly memberTopicBroadcasts: Map<AgentTeamMemberId, readonly AgentTeamTopicBroadcast[]>
+  /** Private monotonic Topic consumption cursor per Member. */
+  readonly topicCursors: Map<AgentTeamMemberId, AgentTeamTopicCursor>
 }
 
 /** Minimal replay-time Attention observation; the read projection adds the current Task ref. */
@@ -761,13 +829,15 @@ function emptyProjection(): Projection {
   return { byRequest: new Map(), byOperation: new Map(), ordered: [], channels: new Map(), members: new Map(), participations: new Map(), memberships: new Map(),
     claims: new Map(), tasks: new Map(), threads: new Map(), attention: new Map(), directMarkers: new Map(), activityMarkers: new Map(),
     orderedFacts: [], factsByThread: new Map(), channelRefByThread: new Map(), mentionsByMessage: new Map(), messageCountByThread: new Map(),
-    messagesByRef: new Map(),
+    messagesByRef: new Map(), lastMessageByThread: new Map(), replyTargetByMessage: new Map(),
+    messagesByRecipient: new Map(), recipientsByMessage: new Map(),
     attentionByThread: new Map(), previousSessions: new Map(), rolloverSeeds: new Map(),
     interrupts: new Map(), interruptsByMember: new Map(),
     anchorByThread: new Map(), taskNumberByTask: new Map(), taskCountByChannel: new Map(), attentionThreadsByMember: new Map(),
     threadsByWriter: new Map(),
     directMarkersByMember: new Map(), activityMarkersByMember: new Map(), observationsByThread: new Map(),
-    watches: new Map(), watchByPair: new Map(), queues: new Map(), queueByTask: new Map(), questionAnalysesByMessage: new Map() }
+    watches: new Map(), watchByPair: new Map(), queues: new Map(), queueByTask: new Map(), questionAnalysesByMessage: new Map(),
+    topicSubscriptions: new Map(), topicBroadcasts: new Map(), topicBroadcastIdsByName: new Map(), memberTopicBroadcasts: new Map(), topicCursors: new Map<AgentTeamMemberId, AgentTeamTopicCursor>() }
 }
 
 /**
@@ -844,11 +914,6 @@ function boundedMatchExcerpt(body: string, needle: string): string {
     if (trimmed.toLowerCase().includes(needle)) return trimmed.length > 120 ? `${trimmed.slice(0, 119)}…` : trimmed
   }
   return boundedInboxPreview(body)
-}
-
-/** Open standings a live Claim can hold: work in flight, or finished and awaiting acceptance. */
-function isOpenTaskStatus(status: AgentTeamTask['status']): boolean {
-  return status === 'in_progress' || status === 'in_review'
 }
 
 /**
@@ -1374,6 +1439,69 @@ export class AgentTeamLedger {
     })
   }
 
+  memberStopEpisodeSequence(memberId: AgentTeamMemberId, requestedAt: string): number | undefined {
+    let episodeStart: number | undefined
+    for (let index = this.state.ordered.length - 1; index >= 0; index -= 1) {
+      const operation = this.state.ordered[index]!
+      if (operation.kind !== 'team/member-stop-changed' || operation.data.member.memberId !== memberId) continue
+      const operationRequestedAt = operation.data.member.stopState?.requestedAt
+      if (operationRequestedAt === requestedAt) {
+        episodeStart = operation.sequence
+        continue
+      }
+      if (episodeStart !== undefined) return episodeStart
+      if (operationRequestedAt === undefined) return undefined
+    }
+    return episodeStart
+  }
+
+  changeMemberStopState(request: AgentTeamAuthorizedChangeMemberStopStateRequest): Promise<AgentTeamLedgerResult<AgentTeamChangeMemberStopStateResult>> {
+    return this.enqueue(async () => {
+      const existing = this.state.byRequest.get(request.requestId)
+      if (existing !== undefined) {
+        this.assertSameMemberStopState(existing, request)
+        return this.resolved(this.memberStopResult(existing))
+      }
+      this.assertHumanActor(request.actor)
+      this.assertActorForWorkspace(request.actor, request.workspaceId)
+      const member = this.requireMember(request.memberId)
+      if (member.state !== 'enabled') throw new Error(`Agent Member '${member.memberId}' is ${member.state}`)
+      if (!this.participatesIn(member.memberId, request.workspaceId)) throw new Error('Member cannot mutate another Workspace')
+      const requestedBy = request.requestedBy ?? 'human'
+      const previous = member.stopState
+      if (request.expectedRequestedAt !== undefined && previous?.requestedAt !== request.expectedRequestedAt) this.throwRequestCollision(request.requestId)
+      if (previous?.phase === 'stopped' && request.action === 'stop') throw new Error(`Agent Member '${member.handle}' is already stopped`)
+      const humanTakesOverSchedule = request.action === 'stop-now' && requestedBy === 'human'
+        && previous?.phase === 'stopping' && previous.requestedBy === 'schedule'
+      const stopState = request.action === 'continue' ? undefined : Object.freeze({
+        mode: humanTakesOverSchedule ? 'immediate' as const : previous?.mode ?? (request.action === 'stop-now' ? 'immediate' as const : 'graceful' as const),
+        phase: request.action === 'stop' ? 'stopping' as const : 'stopped' as const,
+        requestedBy: humanTakesOverSchedule ? 'human' as const : previous?.requestedBy ?? requestedBy,
+        requestedAt: humanTakesOverSchedule
+          ? this.nextStopEpisodeRequestedAt(previous.requestedAt)
+          : previous?.requestedAt ?? this.nextStopEpisodeRequestedAt(this.latestStopEpisodeRequestedAt(member.memberId)),
+      })
+      const sequence = this.nextSequence()
+      const releasedClaims = stopState?.phase === 'stopped'
+        ? [...this.state.claims.values()].filter(claim => claim.owner === member.memberId && claim.state === 'active')
+          .map(claim => Object.freeze({ ...claim, state: 'released' as const }))
+        : []
+      const projectedClaims = new Map(this.state.claims)
+      for (const claim of releasedClaims) projectedClaims.set(claim.claimRef, claim)
+      const activities = this.releaseSummaries(releasedClaims, member.memberId, sequence)
+      const threads = this.threadsForActivities(activities)
+      const tasks = this.tasksForClaims(releasedClaims, projectedClaims)
+      const inbox = this.removeMemberThreadInbox(member.memberId, new Set(threads.map(thread => thread.threadRef)))
+      const next = Object.freeze({ ...member, ...(stopState === undefined ? { stopState: undefined } : { stopState }) })
+      if (!this.assertValidMemberStopTransition(member, next)) throw new Error('invalid Member stop transition')
+      const operation: AgentTeamMemberStopChangedOperation = Object.freeze({ ...this.operationBase(request, sequence), kind: 'team/member-stop-changed', data: Object.freeze({ member: next, claims: Object.freeze(releasedClaims), activities, tasks, threads, inbox }) })
+      await this.table.put(operation.operationId, operation)
+      this.apply(operation)
+      this.confirmations.clear()
+      return this.committed(this.memberStopResult(operation))
+    })
+  }
+
   suspendMember(request: AgentTeamAuthorizedSetMemberStateRequest): Promise<AgentTeamLedgerResult<AgentTeamDurableMemberResult>> {
     return this.setMemberState(request, 'suspended')
   }
@@ -1519,15 +1647,7 @@ export class AgentTeamLedger {
     })
   }
 
-  /**
-   * Declare one Member's request for `free`. The free-approval rule replaces
-   * the direct `free` commit: the request itself never lands `free` — it
-   * moves the declared status to `waiting` and stamps the Member's one
-   * pending `freeRequest` mark, and only the following decide operation may
-   * grant it. The actor is the Member itself; a request is refused while one
-   * is already pending or the Member is already `free`. An exact retry
-   * resolves to the recorded outcome.
-   */
+  /** Move the declaring Member to `waiting` and record its one pending free request. */
   requestMemberFree(request: AgentTeamAuthorizedRequestMemberFreeRequest): Promise<AgentTeamLedgerResult<AgentTeamRequestMemberFreeResult>> {
     return this.enqueue(async () => {
       const existing = this.state.byRequest.get(request.requestId)
@@ -1554,15 +1674,7 @@ export class AgentTeamLedger {
     })
   }
 
-  /**
-   * Decide one Member's pending free request. The authority is the Human or
-   * the Workspace's designated Leader (the queue-administration branch):
-   * granted commits the `free` status, denied commits `idle`, and either way
-   * the pending `freeRequest` mark clears so the Member can ask again.
-   * A designated Leader may decide its own pending request by design — the
-   * Human is the appeal path. Refused when the Member carries no pending
-   * request. An exact retry resolves to the recorded outcome.
-   */
+  /** Resolve a pending free request as `free` or `idle` and clear its pending mark. */
   decideMemberFree(request: AgentTeamAuthorizedDecideMemberFreeRequest): Promise<AgentTeamLedgerResult<AgentTeamDecideMemberFreeResult>> {
     return this.enqueue(async () => {
       const existing = this.state.byRequest.get(request.requestId)
@@ -1578,11 +1690,6 @@ export class AgentTeamLedger {
       if (request.actor.kind === 'human') {
         this.assertHumanActor(request.actor)
       } else {
-        // The dedicated authority line, not the watch-leader borrow: enabled
-        // (assertActorForWorkspace), participating in the deciding Workspace,
-        // and `leader === true` — the target's own participation is checked
-        // below for both branches, since the request may live in a joined
-        // Workspace rather than the Leader's default one.
         const authorized = this.assertActorForWorkspace(request.actor, request.workspaceId)
         if (this.requireMember(authorized.memberId).leader !== true) {
           throw new Error('only the Human or the designated Team leader can decide a Member\'s free request')
@@ -1962,9 +2069,14 @@ export class AgentTeamLedger {
   private operationWorkspaces(operation: AgentTeamOperation): readonly WorkspaceId[] {
     switch (operation.kind) {
       case 'team/initialized':
+      case 'team/topic-subscribed':
+      case 'team/topic-unsubscribed':
+      case 'team/topic-published':
+      case 'team/topic-events-acknowledged':
         return []
       case 'team/member-added':
       case 'team/member-suspended':
+      case 'team/member-stop-changed':
       case 'team/member-resumed':
       case 'team/member-session-restarted':
       case 'team/member-context-cleared':
@@ -3025,6 +3137,250 @@ export class AgentTeamLedger {
     })
   }
 
+  subscribeTopic(request: AgentTeamAuthorizedTopicSubscribeRequest): Promise<AgentTeamLedgerResult<AgentTeamTopicSubscribeResult>> {
+    return this.enqueue(async () => {
+      const existing = this.state.byRequest.get(request.requestId)
+      if (existing !== undefined) {
+        this.assertSameTopicSubscription(existing, request)
+        if (existing.kind !== 'team/topic-subscribed') throw new Error(`requestId collision for Topic subscription: '${request.requestId}'`)
+        return this.resolved(this.topicSubscriptionResult(existing))
+      }
+      const member = this.assertMemberActor(request.actor)
+      const topic = parseTopicName(request.topic)
+      const description = parseTopicDescription(request.description)
+      const operation: AgentTeamTopicSubscribedOperation = Object.freeze({
+        ...this.operationBase(request, this.nextSequence()), kind: 'team/topic-subscribed',
+        data: Object.freeze({ memberId: member.memberId, topic, description }),
+      })
+      await this.table.put(operation.operationId, operation)
+      this.apply(operation)
+      return this.committed(this.topicSubscriptionResult(operation))
+    })
+  }
+
+  unsubscribeTopic(request: AgentTeamAuthorizedTopicUnsubscribeRequest): Promise<AgentTeamLedgerResult<AgentTeamTopicUnsubscribeResult>> {
+    return this.enqueue(async () => {
+      const existing = this.state.byRequest.get(request.requestId)
+      if (existing !== undefined) {
+        this.assertSameTopicSubscription(existing, request)
+        if (existing.kind !== 'team/topic-unsubscribed') throw new Error(`requestId collision for Topic subscription: '${request.requestId}'`)
+        return this.resolved(this.topicUnsubscriptionResult(existing))
+      }
+      const member = this.assertMemberActor(request.actor)
+      const topic = parseTopicName(request.topic)
+      const operation: AgentTeamTopicUnsubscribedOperation = Object.freeze({
+        ...this.operationBase(request, this.nextSequence()), kind: 'team/topic-unsubscribed',
+        data: Object.freeze({ memberId: member.memberId, topic }),
+      })
+      await this.table.put(operation.operationId, operation)
+      this.apply(operation)
+      return this.committed(this.topicUnsubscriptionResult(operation))
+    })
+  }
+
+  revokeTopicSubscription(request: AgentTeamAuthorizedTopicRevokeSubscriptionRequest): Promise<AgentTeamLedgerResult<AgentTeamTopicUnsubscribeResult>> {
+    return this.enqueue(async () => {
+      const existing = this.state.byRequest.get(request.requestId)
+      if (existing !== undefined) {
+        this.assertSameTopicRevocation(existing, request)
+        if (existing.kind !== 'team/topic-unsubscribed') throw new Error(`requestId collision for Topic revocation: '${request.requestId}'`)
+        return this.resolved(this.topicUnsubscriptionResult(existing))
+      }
+      this.assertHumanActor(request.actor)
+      this.requireMember(request.memberId)
+      const topic = parseTopicName(request.topic)
+      const operation: AgentTeamTopicUnsubscribedOperation = Object.freeze({
+        ...this.operationBase(request, this.nextSequence()), kind: 'team/topic-unsubscribed',
+        data: Object.freeze({ memberId: request.memberId, topic }),
+      })
+      await this.table.put(operation.operationId, operation)
+      this.apply(operation)
+      return this.committed(this.topicUnsubscriptionResult(operation))
+    })
+  }
+
+  publishTopic(request: AgentTeamAuthorizedTopicPublishRequest): Promise<AgentTeamLedgerResult<AgentTeamTopicPublishResult>> {
+    return this.enqueue(async () => {
+      const existing = this.state.byRequest.get(request.requestId)
+      if (existing !== undefined) {
+        this.assertSameTopicPublication(existing, request)
+        if (existing.kind !== 'team/topic-published') throw new Error(`requestId collision for Topic publication: '${request.requestId}'`)
+        return this.resolved(this.topicPublicationResult(existing))
+      }
+      const member = this.assertActorForWorkspace(request.actor, request.workspaceId)
+      if (member.kind !== 'member') throw new Error('agent-team Topic publish requires Member authority')
+      const topic = parseTopicName(request.topic)
+      const body = parseTopicBody(request.body)
+      const recipientMemberIds = [...(this.state.topicSubscriptions.get(topic)?.values() ?? [])]
+        .filter(subscription => {
+          const recipient = this.state.members.get(subscription.memberId)
+          return (recipient?.state === 'enabled' || recipient?.state === 'suspended') && recipient.sessionId !== undefined
+        })
+        .map(subscription => subscription.memberId)
+      const operation: AgentTeamTopicPublishedOperation = Object.freeze({
+        ...this.operationBase(request, this.nextSequence()), kind: 'team/topic-published',
+        data: Object.freeze({ sourceWorkspaceId: request.workspaceId, publisherMemberId: member.memberId,
+          topic, body, recipientMemberIds: Object.freeze(recipientMemberIds) }),
+      })
+      await this.table.put(operation.operationId, operation)
+      this.apply(operation)
+      return this.committed(this.topicPublicationResult(operation))
+    })
+  }
+
+  ackTopicEvents(request: AgentTeamAuthorizedTopicAckRequest): Promise<AgentTeamLedgerResult<AgentTeamTopicAckResult>> {
+    return this.enqueue(async () => {
+      const existing = this.state.byRequest.get(request.requestId)
+      if (existing !== undefined) {
+        this.assertSameTopicAcknowledgement(existing, request)
+        if (existing.kind !== 'team/topic-events-acknowledged') throw new Error(`requestId collision for Topic acknowledgement: '${request.requestId}'`)
+        return this.resolved(this.topicAcknowledgementResult(existing))
+      }
+      const member = this.assertMemberActor(request.actor)
+      const throughSequence = parseTopicSequence(request.throughSequence)
+      if (throughSequence > this.currentSequence()) throw new Error(`Topic acknowledgement sequence exceeds ledger tail ${this.currentSequence()}`)
+      const current = this.state.topicCursors.get(member.memberId) ?? topicCursor(0)
+      if (throughSequence < current) throw new Error('Topic acknowledgement cursor cannot move backwards')
+      const operation: AgentTeamTopicEventsAcknowledgedOperation = Object.freeze({
+        ...this.operationBase(request, this.nextSequence()), kind: 'team/topic-events-acknowledged',
+        data: Object.freeze({ memberId: member.memberId, throughSequence }),
+      })
+      await this.table.put(operation.operationId, operation)
+      this.apply(operation)
+      return this.committed(this.topicAcknowledgementResult(operation))
+    })
+  }
+
+  pollTopicEvents(actor: AgentTeamMemberActor, request: AgentTeamTopicPollRequest = {}): AgentTeamTopicPollResult {
+    const member = this.requireMember(actor.memberId)
+    if (member.handle !== actor.handle) throw new Error('agent-team operation lacks Member identity authority')
+    const after = parseTopicSequence(request.after ?? 0)
+    if (after > this.currentSequence()) throw new Error(`Topic cursor exceeds ledger tail ${this.currentSequence()}`)
+    const limit = parseTopicLimit(request.limit)
+    const cursor = this.state.topicCursors.get(actor.memberId) ?? topicCursor(0)
+    const start = Math.max(after, cursor)
+    const deliveries = this.state.memberTopicBroadcasts.get(actor.memberId) ?? []
+    const events = deliveries
+      .filter(broadcast => broadcast.sequence > start)
+      .slice(0, limit)
+      .map(broadcast => Object.freeze({ broadcast, cursor: topicCursor(broadcast.sequence) }))
+    const last = events.at(-1)
+    return Object.freeze({ cursor, ...(last === undefined ? {} : { nextCursor: last.cursor }), events: Object.freeze(events), hasMore: last !== undefined && last.broadcast.sequence < (deliveries.at(-1)?.sequence ?? 0) })
+  }
+
+  topics(request: AgentTeamTopicListRequest = {}): AgentTeamTopicListResult {
+    const limit = parseTopicLimit(request.limit)
+    const cursor = decodeTopicCursor<{ topic?: unknown }>(request.cursor)
+    if (cursor !== undefined && (typeof cursor !== 'object' || cursor === null || Array.isArray(cursor) || typeof cursor.topic !== 'string')) {
+      throw new Error('Invalid Topic pagination cursor')
+    }
+    const after = cursor?.topic as string | undefined
+    if (after !== undefined) parseTopicName(after)
+    const names = new Set<AgentTeamTopicName>(this.state.topicSubscriptions.keys())
+    for (const broadcast of this.state.topicBroadcasts.values()) names.add(broadcast.topic)
+    const ordered = [...names].sort().filter(name => after === undefined || name > after)
+    const selected = ordered.slice(0, limit)
+    const items = selected.map(name => {
+      const subscriptions = [...(this.state.topicSubscriptions.get(name)?.values() ?? [])].flatMap(subscription => {
+        const member = this.state.members.get(subscription.memberId)
+        return member?.state === 'enabled' ? [Object.freeze({ ...subscription, handle: member.handle })] : []
+      })
+      const latest = (this.state.topicBroadcastIdsByName.get(name) ?? []).at(-1)
+      const broadcast = latest === undefined ? undefined : this.state.topicBroadcasts.get(latest)
+      return Object.freeze({ topic: name, subscriptions: Object.freeze(subscriptions), ...(broadcast === undefined ? {} : { latestBroadcast: broadcast }) })
+    })
+    const next = items.at(-1)?.topic
+    return Object.freeze({ items: Object.freeze(items), ...(ordered.length > selected.length && next !== undefined ? { nextCursor: encodeTopicCursor({ topic: next }) } : {}) })
+  }
+
+  topicBroadcasts(request: AgentTeamTopicBroadcastsRequest = {}): AgentTeamTopicBroadcastsResult {
+    const limit = parseTopicLimit(request.limit)
+    const topic = request.topic === undefined ? undefined : parseTopicName(request.topic)
+    if (request.recipientMemberId !== undefined) this.requireMember(request.recipientMemberId)
+    const from = request.from === undefined ? undefined : this.topicBoundaryTime(request.from, 'from')
+    const to = request.to === undefined ? undefined : this.topicBoundaryTime(request.to, 'to')
+    if (from !== undefined && to !== undefined && from > to) throw new Error('Topic broadcast from time must not exceed to time')
+    const cursor = decodeTopicCursor<{ sequence?: unknown }>(request.cursor)
+    if (cursor !== undefined && (typeof cursor !== 'object' || cursor === null || Array.isArray(cursor) || typeof cursor.sequence !== 'number')) {
+      throw new Error('Invalid Topic pagination cursor')
+    }
+    const after = cursor === undefined ? Number.POSITIVE_INFINITY : parseTopicSequence(cursor.sequence as number)
+    const items = [...this.state.topicBroadcasts.values()]
+      .filter(broadcast => broadcast.sequence < after
+        && (topic === undefined || broadcast.topic === topic)
+        && (request.recipientMemberId === undefined || broadcast.recipientMemberIds.includes(request.recipientMemberId))
+        && (request.sourceWorkspaceId === undefined || broadcast.sourceWorkspaceId === request.sourceWorkspaceId)
+        && (from === undefined || broadcast.occurredAt >= from)
+        && (to === undefined || broadcast.occurredAt <= to))
+      .sort((left, right) => right.sequence - left.sequence)
+    const selected = items.slice(0, limit)
+    const next = selected.at(-1)?.sequence
+    return Object.freeze({ items: Object.freeze(selected), hasMore: items.length > selected.length,
+      ...(items.length > selected.length && next !== undefined ? { nextCursor: encodeTopicCursor({ sequence: next }) } : {}) })
+  }
+
+  private topicBoundaryTime(value: string, name: string): string {
+    const parsed = Date.parse(value)
+    if (!Number.isFinite(parsed)) throw new Error(`Invalid Topic broadcast ${name} time`)
+    return new Date(parsed).toISOString()
+  }
+
+  private assertSameTopicSubscription(existing: AgentTeamOperation, request: AgentTeamAuthorizedTopicSubscribeRequest | AgentTeamAuthorizedTopicUnsubscribeRequest): void {
+    if (existing.kind !== 'team/topic-subscribed' && existing.kind !== 'team/topic-unsubscribed') throw new Error(`requestId collision for Topic subscription: '${request.requestId}'`)
+    if (existing.actor.kind !== 'member' || existing.actor.memberId !== request.actor.memberId || existing.actor.handle !== request.actor.handle || existing.data.memberId !== request.actor.memberId || existing.data.topic !== request.topic) {
+      throw new Error(`requestId collision for Topic subscription: '${request.requestId}'`)
+    }
+    if (existing.kind === 'team/topic-subscribed' && (!('description' in request) || existing.data.description !== request.description)) throw new Error(`requestId collision for Topic subscription: '${request.requestId}'`)
+  }
+
+  private assertSameTopicRevocation(existing: AgentTeamOperation, request: AgentTeamAuthorizedTopicRevokeSubscriptionRequest): void {
+    if (existing.kind !== 'team/topic-unsubscribed' || existing.actor.kind !== 'human' || existing.actor.memberId !== request.actor.memberId || existing.data.memberId !== request.memberId || existing.data.topic !== request.topic) {
+      throw new Error(`requestId collision for Topic revocation: '${request.requestId}'`)
+    }
+  }
+
+  private assertSameTopicPublication(existing: AgentTeamOperation, request: AgentTeamAuthorizedTopicPublishRequest): void {
+    if (existing.kind !== 'team/topic-published' || existing.actor.kind !== 'member' || existing.actor.memberId !== request.actor.memberId || existing.actor.handle !== request.actor.handle
+      || existing.data.sourceWorkspaceId !== request.workspaceId || existing.data.publisherMemberId !== request.actor.memberId || existing.data.topic !== request.topic || existing.data.body !== request.body) {
+      throw new Error(`requestId collision for Topic publication: '${request.requestId}'`)
+    }
+  }
+
+  private assertSameTopicAcknowledgement(existing: AgentTeamOperation, request: AgentTeamAuthorizedTopicAckRequest): void {
+    if (existing.kind !== 'team/topic-events-acknowledged' || existing.actor.kind !== 'member' || existing.actor.memberId !== request.actor.memberId || existing.actor.handle !== request.actor.handle
+      || existing.data.memberId !== request.actor.memberId || existing.data.throughSequence !== request.throughSequence) {
+      throw new Error(`requestId collision for Topic acknowledgement: '${request.requestId}'`)
+    }
+  }
+
+  private topicSubscriptionResult(operation: AgentTeamTopicSubscribedOperation): AgentTeamTopicSubscribeResult {
+    const member = this.requireMember(operation.data.memberId)
+    return Object.freeze({ receipt: this.receipt(operation), subscription: Object.freeze({
+      memberId: operation.data.memberId, handle: member.handle, topic: operation.data.topic,
+      description: operation.data.description, subscribedAt: operation.occurredAt, updatedAt: operation.occurredAt,
+    }), active: member.state === 'enabled' })
+  }
+
+  private topicUnsubscriptionResult(operation: AgentTeamTopicUnsubscribedOperation): AgentTeamTopicUnsubscribeResult {
+    return Object.freeze({ receipt: this.receipt(operation), memberId: operation.data.memberId, topic: operation.data.topic, active: false })
+  }
+
+  private topicPublicationResult(operation: AgentTeamTopicPublishedOperation): AgentTeamTopicPublishResult {
+    const broadcast = this.topicBroadcast(operation)
+    return Object.freeze({ receipt: this.receipt(operation), broadcast, recipientCount: broadcast.recipientMemberIds.length })
+  }
+
+  private topicAcknowledgementResult(operation: AgentTeamTopicEventsAcknowledgedOperation): AgentTeamTopicAckResult {
+    return Object.freeze({ receipt: this.receipt(operation), throughSequence: topicCursor(operation.data.throughSequence) })
+  }
+
+  private topicBroadcast(operation: AgentTeamTopicPublishedOperation): AgentTeamTopicBroadcast {
+    return Object.freeze({ broadcastId: operation.operationId as unknown as AgentTeamTopicBroadcastId, sequence: operation.sequence,
+      occurredAt: operation.occurredAt, sourceWorkspaceId: operation.data.sourceWorkspaceId,
+      publisherMemberId: operation.data.publisherMemberId, topic: operation.data.topic, body: operation.data.body,
+      recipientMemberIds: Object.freeze([...operation.data.recipientMemberIds]) })
+  }
+
   /**
    * Append one Member-to-Member direct message as an audit-only operation.
    * A DM is pure delivery: no Channel, Thread, revision, attention, or
@@ -3631,19 +3987,88 @@ export class AgentTeamLedger {
     return referenced
   }
 
-  threadHistory(actor: AgentTeamHumanActor | AgentTeamMemberActor, request: AgentTeamThreadHistoryRequest): AgentTeamThreadHistory {
+  /** Durable head used only as the rebuildable read model's lag fence. */
+  currentSequence(): number {
+    return this.state.ordered.at(-1)?.sequence ?? 0
+  }
+
+  /** Stable ownership identity prevents a shared smart-tsdb database from serving another ledger. */
+  readModelIdentity(): string {
+    return this.initialization().operationId
+  }
+
+  /** Complete normalized discussion projection for an atomic smart-tsdb rebuild. */
+  smartTsdbSnapshot(): SmartTsdbLedgerSnapshot {
+    const threads: SmartTsdbThreadSnapshot[] = []
+    const archiveMessages: SmartTsdbArchiveMessage[] = []
+    for (const thread of this.state.threads.values()) {
+      const channelRef = this.channelRefForThread(thread.threadRef)
+      if (channelRef === undefined) continue
+      const channel = this.state.channels.get(channelRef)
+      if (channel === undefined) continue
+      const anchor = this.threadAnchor(thread.threadRef)
+      const task = thread.taskRef === undefined ? undefined : this.state.tasks.get(thread.taskRef)
+      threads.push({ workspaceId: channel.workspaceId, channel, thread,
+        ...(task === undefined ? {} : { task }),
+        claims: task === undefined ? [] : this.claimsForTask(task.taskRef), anchor,
+        anchorMentions: this.state.mentionsByMessage.get(anchor.messageRef) ?? [],
+      })
+      for (const fact of this.threadFacts(thread.threadRef)) {
+        if (fact.kind !== 'message') continue
+        const message = fact.message
+        archiveMessages.push({ workspaceId: channel.workspaceId, channelRef, channelName: channel.name,
+          threadRef: thread.threadRef, threadSubject: boundedAnchorPreview(anchor),
+          ...(task === undefined ? {} : { taskRef: task.taskRef }), messageRef: message.messageRef,
+          sequence: fact.sequence, occurredAt: fact.occurredAt, sender: message.sender,
+          senderName: this.memberActor(message.sender).name,
+          recipients: this.state.recipientsByMessage.get(message.messageRef) ?? [], body: message.body, via: 'thread',
+        })
+      }
+    }
+    for (const operation of this.state.ordered) {
+      if (operation.kind !== 'team/dm-sent') continue
+      const data = operation.data
+      archiveMessages.push({ workspaceId: data.workspaceId, dmOperationId: operation.operationId,
+        sequence: operation.sequence, occurredAt: operation.occurredAt, sender: data.senderMemberId,
+        senderName: this.memberActor(data.senderMemberId).name, recipients: [data.recipientMemberId], body: data.body, via: 'dm',
+      })
+    }
+    const members = new Map<AgentTeamMemberId, string>([
+      [this.initialization().data.humanMemberId, this.humanHandle],
+      [AGENT_TEAM_ASSISTANT_MEMBER_ID, AGENT_TEAM_ASSISTANT_HANDLE],
+      ...Array.from(this.state.members.values(), member => [member.memberId, member.handle] as const),
+    ])
+    return { threads, facts: [...this.state.orderedFacts], members: [...members].map(([memberId, name]) => ({ memberId, name })), archiveMessages }
+  }
+
+  threadHistoryAuthorization(actor: AgentTeamHumanActor | AgentTeamMemberActor, request: AgentTeamThreadHistoryRequest): SmartTsdbThreadAuthorization {
     const authorized = this.assertActorForWorkspace(actor, request.workspaceId)
     const { task, thread } = this.threadContextForActor(authorized, request.workspaceId, request)
     const limit = request.limit ?? 20
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('history limit must be an integer between 1 and 100')
     const before = request.beforeSequence ?? this.currentTail(thread.threadRef) + 1
     if (!Number.isInteger(before) || before < 1) throw new Error('beforeSequence must be a positive integer')
-    const all = this.threadFacts(thread.threadRef).filter(fact => fact.sequence < before)
-    const facts = all.slice(-limit)
+    return { workspaceId: request.workspaceId, threadRef: thread.threadRef,
+      ...(task === undefined ? {} : { taskRef: task.taskRef }) }
+  }
+
+  threadHistory(actor: AgentTeamHumanActor | AgentTeamMemberActor, request: AgentTeamThreadHistoryRequest): AgentTeamThreadHistory {
+    const authorized = this.assertActorForWorkspace(actor, request.workspaceId)
+    const locateMessageRef = request.locateMessageRef
+    const { task, thread } = locateMessageRef === undefined
+      ? this.threadContextForActor(authorized, request.workspaceId, request)
+      : this.threadContextForMessageLocate(authorized, request.workspaceId, { ...request, locateMessageRef })
+    const limit = request.limit ?? 20
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('history limit must be an integer between 1 and 100')
+    const before = request.beforeSequence ?? this.currentTail(thread.threadRef) + 1
+    if (!Number.isInteger(before) || before < 1) throw new Error('beforeSequence must be a positive integer')
+    const all = this.threadFacts(thread.threadRef)
+    const end = this.firstFactAtOrAfter(all, before)
+    const facts = all.slice(Math.max(0, end - limit), end)
     const anchor = this.threadAnchor(thread.threadRef)
     return Object.freeze({ ...(task === undefined ? {} : { task }), thread, anchor, anchorMentions: this.state.mentionsByMessage.get(anchor.messageRef) ?? [],
       claims: task === undefined ? Object.freeze([]) : this.claimsForTask(task.taskRef), facts: Object.freeze(facts),
-      cursor: facts.length === 0 ? before : facts[0]!.sequence, hasMore: all.length > facts.length })
+      cursor: facts.length === 0 ? before : facts[0]!.sequence, hasMore: end > facts.length })
   }
 
 
@@ -3662,25 +4087,37 @@ export class AgentTeamLedger {
     if (!Number.isInteger(cursor) || cursor < 1) throw new Error('message center cursor must be a positive integer')
     const direction = request.direction ?? 'all'
     if (direction !== 'received' && direction !== 'sent' && direction !== 'all') throw new Error('message center direction must be received, sent, or all')
+    if (request.memberId !== undefined) {
+      if (actor.kind !== 'human') throw new Error('only the Human can read an Agent message archive')
+      if (request.view !== 'messages') throw new Error('memberId requires the messages view')
+      if (request.direction !== undefined && request.direction !== 'received') throw new Error('Agent message archives are incoming-only')
+      const target = this.state.members.get(request.memberId)
+      if (target === undefined || target.state !== 'enabled' || !this.participatesIn(target.memberId, request.workspaceId)) {
+        throw new Error(`Agent Member '${request.memberId}' is not an enabled Agent Member in Workspace '${request.workspaceId}'`)
+      }
+    }
     const needle = request.query?.trim().toLowerCase() || undefined
     const since = this.messageCenterInstant(request.since, 'since')
     const until = this.messageCenterInstant(request.until, 'until')
-    // An archived Channel stays reachable only through the explicit opt-in every
-    // other Team surface uses; a filter naming one fails loudly instead of
-    // silently answering an empty page.
+    const selectedArchive = request.memberId !== undefined
+    // A Member's incoming history survives Channel archival; ordinary Center views still require the explicit opt-in.
     const channelFilter = request.channelRef === undefined ? undefined
-      : (request.includeArchived === true ? this.requireChannel(request.workspaceId, request.channelRef) : this.requireActiveChannel(request.workspaceId, request.channelRef)).channelRef
+      : (request.includeArchived === true || selectedArchive ? this.requireChannel(request.workspaceId, request.channelRef) : this.requireActiveChannel(request.workspaceId, request.channelRef)).channelRef
     const visibleChannels = new Map<AgentTeamChannelRef, AgentTeamChannel>()
     for (const channel of this.state.channels.values()) {
       if (channel.workspaceId !== request.workspaceId) continue
       if (channelFilter !== undefined && channel.channelRef !== channelFilter) continue
-      if (channel.state === 'archived' && request.includeArchived !== true) continue
+      if (!selectedArchive && channel.state === 'archived' && request.includeArchived !== true) continue
       if (authorized.kind === 'member' && !this.isChannelMember(channel.channelRef, authorized.memberId)) continue
       visibleChannels.set(channel.channelRef, channel)
     }
     const taskNumbers = this.taskNumbers(request.workspaceId)
     const humanMemberId = this.initialization().data.humanMemberId
     const memberId = authorized.memberId
+    if (request.memberId !== undefined) {
+      return this.agentMessageCenter(request, request.memberId, visibleChannels, taskNumbers, humanMemberId,
+        needle, since, until, cursor, limit)
+    }
     if (request.view === 'topics') {
       const rows: AgentTeamTopicRow[] = []
       for (const thread of this.state.threads.values()) {
@@ -3727,8 +4164,47 @@ export class AgentTeamLedger {
         ...(page.length === 0 ? {} : { cursor: page.at(-1)!.newestSequence }) })
     }
     const rows: AgentTeamMessageRow[] = []
-    for (const fact of this.state.orderedFacts) {
-      if (fact.kind !== 'message') continue
+    let factIndex = this.state.orderedFacts.length - 1
+    let operationIndex = this.state.ordered.length - 1
+    while (rows.length <= limit) {
+      let fact = this.state.orderedFacts[factIndex]
+      while (fact !== undefined && (fact.kind !== 'message' || fact.sequence >= cursor)) {
+        factIndex -= 1
+        fact = this.state.orderedFacts[factIndex]
+      }
+      let operation = this.state.ordered[operationIndex]
+      while (operation !== undefined && (operation.kind !== 'team/dm-sent'
+        || operation.data.workspaceId !== request.workspaceId || operation.sequence >= cursor)) {
+        operationIndex -= 1
+        operation = this.state.ordered[operationIndex]
+      }
+      if (fact === undefined && operation === undefined) break
+      if (operation !== undefined && (fact === undefined || operation.sequence > fact.sequence)) {
+        operationIndex -= 1
+        const data = operation.data
+        const sent = data.senderMemberId === memberId
+        if (sent || data.recipientMemberId === memberId) {
+          if ((direction === 'all' || direction === (sent ? 'sent' : 'received'))
+            && this.messageCenterInRange(since, until, operation.occurredAt)) {
+            const partner = this.memberActor(sent ? data.recipientMemberId : data.senderMemberId)
+            let matchExcerpt: string | undefined
+            if (needle !== undefined) {
+              if (data.body.toLowerCase().includes(needle)) matchExcerpt = boundedMatchExcerpt(data.body, needle)
+              else if (!partner.name.toLowerCase().includes(needle)) continue
+            }
+            rows.push(Object.freeze({
+              workspaceId: request.workspaceId, sequence: operation.sequence, occurredAt: operation.occurredAt,
+              sender: this.memberActor(data.senderMemberId), recipients: Object.freeze([partner]),
+              excerpt: boundedInboxPreview(data.body), direction: sent ? 'sent' : 'received', via: 'dm',
+              dmOperationId: operation.operationId, dmPartner: partner,
+              ...(matchExcerpt === undefined ? {} : { matchExcerpt }),
+            }))
+          }
+        }
+        continue
+      }
+      factIndex -= 1
+      if (fact === undefined || fact.kind !== 'message') continue
       const message = fact.message
       const channel = visibleChannels.get(message.channelRef)
       if (channel === undefined) continue
@@ -3743,10 +4219,11 @@ export class AgentTeamLedger {
       const matchExcerpt = this.messageCenterBodyMatch(message, threadSubject, needle)
       if (needle !== undefined && matchExcerpt === undefined) continue
       const task = anchor.taskRef === undefined ? undefined : this.state.tasks.get(anchor.taskRef)
-      const replyContext = message.sequence === anchor.sequence ? undefined : this.messageReplyContext(this.threadFacts(message.threadRef), message, anchor)
+      const replyContext = message.sequence === anchor.sequence ? undefined : this.messageReplyContext(message, anchor)
       rows.push(Object.freeze({
         workspaceId: request.workspaceId, channelRef: message.channelRef, channelName: channel.name,
         threadRef: message.threadRef, threadSubject,
+        archived: channel.state === 'archived',
         ...(task === undefined ? {} : { taskRef: task.taskRef }),
         ...(task === undefined ? {} : { taskNumber: taskNumbers.get(task.taskRef) ?? 0 }),
         messageRef: message.messageRef, sequence: fact.sequence, occurredAt: fact.occurredAt,
@@ -3758,34 +4235,75 @@ export class AgentTeamLedger {
         ...(matchExcerpt === undefined ? {} : { matchExcerpt }),
       }))
     }
-    // A direct Message lives in no Channel and no Thread, so it can only be
-    // found in the operation stream; it is kept here for Agent readers, since
-    // the ledger refuses a Human on both sides of a DM.
-    for (const operation of this.state.ordered) {
-      if (operation.kind !== 'team/dm-sent') continue
-      const data = operation.data
-      if (data.workspaceId !== request.workspaceId) continue
-      const sent = data.senderMemberId === memberId
-      if (!sent && data.recipientMemberId !== memberId) continue
-      if (direction !== 'all' && direction !== (sent ? 'sent' : 'received')) continue
-      if (!this.messageCenterInRange(since, until, operation.occurredAt)) continue
-      const partner = this.memberActor(sent ? data.recipientMemberId : data.senderMemberId)
-      let matchExcerpt: string | undefined
-      if (needle !== undefined) {
-        if (data.body.toLowerCase().includes(needle)) matchExcerpt = boundedMatchExcerpt(data.body, needle)
-        else if (!partner.name.toLowerCase().includes(needle)) continue
+    const page = rows.slice(0, limit)
+    return Object.freeze({ view: 'messages', humanMemberId, messages: Object.freeze(page), hasMore: rows.length > page.length,
+      ...(page.length === 0 ? {} : { cursor: page.at(-1)!.sequence }) })
+  }
+
+  /** Bounded newest-first read over the replay-derived recipient index, shared by Thread Messages and DMs. */
+  private agentMessageCenter(
+    request: AgentTeamMessageCenterRequest,
+    memberId: AgentTeamMemberId,
+    visibleChannels: ReadonlyMap<AgentTeamChannelRef, AgentTeamChannel>,
+    taskNumbers: ReadonlyMap<AgentTeamTaskRef, number>,
+    humanMemberId: AgentTeamMemberId,
+    needle: string | undefined,
+    since: number | undefined,
+    until: number | undefined,
+    cursor: number,
+    limit: number,
+  ): AgentTeamMessageCenterMessages {
+    const rows: AgentTeamMessageRow[] = []
+    const entries = this.state.messagesByRecipient.get(memberId) ?? []
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index]!
+      if (entry.sequence >= cursor || !this.messageCenterInRange(since, until, entry.occurredAt)) continue
+      if (entry.kind === 'message') {
+        const message = this.state.messagesByRef.get(entry.ref as AgentTeamMessageRef)
+        if (message === undefined) continue
+        const channel = visibleChannels.get(message.channelRef)
+        if (channel === undefined) continue
+        const anchor = this.threadAnchor(message.threadRef)
+        const threadSubject = boundedAnchorPreview(anchor)
+        const matchExcerpt = this.messageCenterBodyMatch(message, threadSubject, needle)
+        if (needle !== undefined && matchExcerpt === undefined) continue
+        const task = anchor.taskRef === undefined ? undefined : this.state.tasks.get(anchor.taskRef)
+        const replyContext = message.sequence === anchor.sequence ? undefined : this.messageReplyContext(message, anchor)
+        rows.push(Object.freeze({
+          workspaceId: request.workspaceId, channelRef: message.channelRef, channelName: channel.name,
+          threadRef: message.threadRef, threadSubject,
+          archived: channel.state === 'archived',
+          ...(task === undefined ? {} : { taskRef: task.taskRef }),
+          ...(task === undefined ? {} : { taskNumber: taskNumbers.get(task.taskRef) ?? 0 }),
+          messageRef: message.messageRef, sequence: entry.sequence, occurredAt: entry.occurredAt,
+          sender: this.memberActor(message.sender),
+          recipients: Object.freeze((this.state.recipientsByMessage.get(message.messageRef) ?? []).map(recipient => this.memberActor(recipient))),
+          excerpt: this.messageExcerpt(message), direction: 'received', via: 'thread',
+          ...(replyContext === undefined ? {} : { replyContext }),
+          ...(matchExcerpt === undefined ? {} : { matchExcerpt }),
+        }))
+      } else {
+        const operation = this.state.byOperation.get(entry.ref as AgentTeamOperationId)
+        if (operation?.kind !== 'team/dm-sent' || operation.data.workspaceId !== request.workspaceId) continue
+        const data = operation.data
+        const partner = this.memberActor(data.senderMemberId)
+        let matchExcerpt: string | undefined
+        if (needle !== undefined) {
+          if (data.body.toLowerCase().includes(needle)) matchExcerpt = boundedMatchExcerpt(data.body, needle)
+          else if (!partner.name.toLowerCase().includes(needle)) continue
+        }
+        rows.push(Object.freeze({
+          workspaceId: request.workspaceId, sequence: entry.sequence, occurredAt: entry.occurredAt,
+          sender: partner, recipients: Object.freeze([this.memberActor(memberId)]),
+          excerpt: boundedInboxPreview(data.body), direction: 'received', via: 'dm',
+          dmOperationId: operation.operationId, dmPartner: partner,
+          ...(matchExcerpt === undefined ? {} : { matchExcerpt }),
+        }))
       }
-      rows.push(Object.freeze({
-        workspaceId: request.workspaceId, sequence: operation.sequence, occurredAt: operation.occurredAt,
-        sender: this.memberActor(data.senderMemberId), recipients: Object.freeze([partner]),
-        excerpt: boundedInboxPreview(data.body), direction: sent ? 'sent' : 'received', via: 'dm',
-        dmOperationId: operation.operationId, dmPartner: partner,
-        ...(matchExcerpt === undefined ? {} : { matchExcerpt }),
-      }))
+      if (rows.length > limit) break
     }
-    const ordered = rows.sort((left, right) => right.sequence - left.sequence).filter(row => row.sequence < cursor)
-    const page = ordered.slice(0, limit)
-    return Object.freeze({ view: 'messages', humanMemberId, messages: Object.freeze(page), hasMore: ordered.length > page.length,
+    const page = rows.slice(0, limit)
+    return Object.freeze({ view: 'messages', humanMemberId, memberId, messages: Object.freeze(page), hasMore: rows.length > page.length,
       ...(page.length === 0 ? {} : { cursor: page.at(-1)!.sequence }) })
   }
 
@@ -3808,11 +4326,11 @@ export class AgentTeamLedger {
   private messageCenterTopicMatch(anchor: AgentTeamMessage, facts: readonly AgentTeamThreadFact[], needle: string | undefined): string | undefined {
     if (needle === undefined) return undefined
     const subject = boundedAnchorPreview(anchor)
-    if (anchor.body.toLowerCase().includes(needle)) return subject
+    if (anchor.recalledAt === undefined && anchor.body.toLowerCase().includes(needle)) return subject
     for (const fact of facts) {
       if (fact.kind !== 'message') continue
-      if (fact.message.body.toLowerCase().includes(needle)) return boundedMatchExcerpt(fact.message.body, needle)
-      if (this.memberActor(fact.message.sender).name.toLowerCase().includes(needle)) return boundedMatchExcerpt(fact.message.body, needle)
+      if (fact.message.recalledAt === undefined && fact.message.body.toLowerCase().includes(needle)) return boundedMatchExcerpt(fact.message.body, needle)
+      if (this.memberActor(fact.message.sender).name.toLowerCase().includes(needle)) return this.messageExcerpt(fact.message)
     }
     return undefined
   }
@@ -3820,8 +4338,8 @@ export class AgentTeamLedger {
   /** The search hit on one Message: its body, its sender, or the Thread subject it lives under. */
   private messageCenterBodyMatch(message: AgentTeamMessage, threadSubject: string, needle: string | undefined): string | undefined {
     if (needle === undefined) return undefined
-    if (message.body.toLowerCase().includes(needle)) return boundedMatchExcerpt(message.body, needle)
-    if (this.memberActor(message.sender).name.toLowerCase().includes(needle)) return boundedMatchExcerpt(message.body, needle)
+    if (message.recalledAt === undefined && message.body.toLowerCase().includes(needle)) return boundedMatchExcerpt(message.body, needle)
+    if (this.memberActor(message.sender).name.toLowerCase().includes(needle)) return this.messageExcerpt(message)
     return threadSubject.toLowerCase().includes(needle) ? threadSubject : undefined
   }
 
@@ -3836,14 +4354,9 @@ export class AgentTeamLedger {
    * falls back to the Thread's opening line: a derived relation, labelled as
    * one, never a claimed exact target.
    */
-  private messageReplyContext(facts: readonly AgentTeamThreadFact[], message: AgentTeamMessage, anchor: AgentTeamMessage): AgentTeamMessageContext {
-    let previous: AgentTeamMessage | undefined
-    for (const fact of facts) {
-      if (fact.kind !== 'message') continue
-      if (fact.sequence >= message.sequence) break
-      if (fact.message.sender === message.sender) continue
-      previous = fact.message
-    }
+  private messageReplyContext(message: AgentTeamMessage, anchor: AgentTeamMessage): AgentTeamMessageContext {
+    const targetRef = this.state.replyTargetByMessage.get(message.messageRef)
+    const previous = targetRef === undefined ? undefined : this.state.messagesByRef.get(targetRef)
     const context = previous ?? anchor
     return Object.freeze({ relation: previous === undefined ? 'thread-anchor' : 'previous-in-thread',
       sender: this.memberActor(context.sender),
@@ -4285,14 +4798,10 @@ export class AgentTeamLedger {
       case 'team/member-interrupt-resolved':
         return this.memberWorkspaceScopes(operation.data.memberId)
       case 'team/member-status-changed':
-        // The declared status is visible on every panel that lists the Member,
-        // but it moves no shared Thread projection.
-        return this.memberWorkspaceScopes(operation.data.memberId)
       case 'team/member-free-requested':
       case 'team/member-free-decided':
-        // The pending free request and its decision are member-level facts
-        // for the panels that list the Member; neither moves a Thread
-        // projection.
+        // The declared status and pending free request are visible on every
+        // panel that lists the Member, but move no shared Thread projection.
         return this.memberWorkspaceScopes(operation.data.memberId)
       case 'team/member-archived':
         return this.withReleasedActivityScopes(
@@ -4300,6 +4809,8 @@ export class AgentTeamLedger {
           operation.data.tasks,
           operation.data.activities,
         )
+      case 'team/member-stop-changed':
+        return this.withReleasedActivityScopes(this.memberWorkspaceScopes(operation.data.member.memberId), operation.data.tasks, operation.data.activities)
       case 'team/member-workspace-joined':
         return [{ kind: 'workspace', workspaceId: operation.data.workspaceId }]
       case 'team/member-workspace-left':
@@ -4338,17 +4849,11 @@ export class AgentTeamLedger {
       case 'team/claim-created':
       case 'team/claim-done':
       case 'team/claim-released':
+        // Claim transitions change the Task's standing and therefore the
+        // Members panel's workspace-scoped queue projection.
+        return [{ kind: 'workspace', workspaceId: operation.data.workspaceId }, { kind: 'channel', channelRef: operation.data.task.channelRef }, { kind: 'thread', threadRef: operation.data.thread.threadRef }]
       case 'team/task-changed':
-        // Claim transitions and Task edits also move the Workspace-scoped
-        // queue projection: an entry's standing derives from the Task's own
-        // Claims, and a resolution change retires its queue entries. The
-        // Members panel's always-visible queue strip reads that projection,
-        // so it must wake with the Channel and Thread scopes.
-        return [
-          { kind: 'workspace', workspaceId: operation.data.workspaceId },
-          { kind: 'channel', channelRef: operation.data.task.channelRef },
-          { kind: 'thread', threadRef: operation.data.thread.threadRef },
-        ]
+        return [{ kind: 'channel', channelRef: operation.data.task.channelRef }, { kind: 'thread', threadRef: operation.data.thread.threadRef }]
       case 'team/queue-assigned':
       case 'team/queue-amended':
       case 'team/queue-reassigned':
@@ -4362,8 +4867,13 @@ export class AgentTeamLedger {
         // visible to other participants changes, so nobody is woken.
         return []
       case 'team/dm-sent':
-        // A DM changes no shared projection: delivery is a session-level
-        // runtime effect, so no change waiter has anything to refetch.
+        // DMs are durable archive deliveries even though they create no Thread.
+        return [{ kind: 'workspace', workspaceId: operation.data.workspaceId }]
+      case 'team/topic-published':
+      case 'team/topic-subscribed':
+      case 'team/topic-unsubscribed':
+        return [{ kind: 'topics' }]
+      case 'team/topic-events-acknowledged':
         return []
       case 'team/member-watch-started':
       case 'team/member-watch-stopped':
@@ -4378,6 +4888,8 @@ export class AgentTeamLedger {
 
   /** Members whose Inbox projection may have changed; the Host notifies only live ones. */
   affectedMembersOf(operation: AgentTeamOperation): readonly AgentTeamMemberId[] {
+    if (operation.kind === 'team/topic-subscribed' || operation.kind === 'team/topic-unsubscribed'
+      || operation.kind === 'team/topic-published' || operation.kind === 'team/topic-events-acknowledged') return []
     const members = new Set<AgentTeamMemberId>()
     const delta = this.attentionDelta(operation)
     if (delta !== undefined) {
@@ -4440,6 +4952,7 @@ export class AgentTeamLedger {
       case 'team/channel-archived':
       case 'team/member-removed':
       case 'team/member-archived':
+      case 'team/member-stop-changed':
       case 'team/member-workspace-left':
         return operation.data.activities.map(activity => activity.threadRef)
       case 'team/initialized':
@@ -4463,6 +4976,10 @@ export class AgentTeamLedger {
       case 'team/channel-member-added':
       case 'team/thread-read':
       case 'team/dm-sent':
+      case 'team/topic-subscribed':
+      case 'team/topic-unsubscribed':
+      case 'team/topic-published':
+      case 'team/topic-events-acknowledged':
       case 'team/member-interrupt-recorded':
       case 'team/member-interrupt-resolved':
       case 'team/member-watch-started':
@@ -4560,6 +5077,15 @@ export class AgentTeamLedger {
       const expected = operation.kind === 'team/member-suspended' ? 'enabled' : 'suspended'
       const next = operation.kind === 'team/member-suspended' ? 'suspended' : 'enabled'
       if (prior === undefined || prior.state !== expected || operation.data.member.state !== next || !this.sameMemberIdentity(prior, operation.data.member)) throw new Error('invalid Member lifecycle transition')
+      return
+    }
+    if (operation.kind === 'team/member-stop-changed') {
+      assertHuman()
+      const prior = projection.members.get(operation.data.member.memberId)
+      const next = operation.data.member
+      if (prior === undefined || prior.state !== 'enabled' || next.state !== 'enabled' || !this.assertValidMemberStopTransition(prior, next)) throw new Error('invalid Member stop transition')
+      const threadRefs = next.stopState?.phase === 'stopped' ? new Set(operation.data.threads.map(thread => thread.threadRef)) : new Set<AgentTeamThreadRef>()
+      this.validateReleaseCleanup(operation.data, projection, prior.memberId, threadRefs, operation.sequence, refs)
       return
     }
     if (operation.kind === 'team/member-session-restarted') {
@@ -4721,12 +5247,6 @@ export class AgentTeamLedger {
       return
     }
     if (operation.kind === 'team/member-free-requested') {
-      // The request actor is the Member itself. Every commit guard replays
-      // against the same projection: one pending request per Member, an
-      // already-free Member needs no request, the recorded previous must
-      // match the declared state at that instant, and the request stamp is
-      // the committing operation's own instant (like a queue entry's addedAt
-      // stamp).
       const member = assertMember()
       if (member.memberId !== operation.data.memberId) throw new Error('invalid Member free request')
       if (!this.participatesInFrom(projection, operation.data.memberId, operation.data.workspaceId)) throw new Error('invalid Member free request')
@@ -4737,11 +5257,6 @@ export class AgentTeamLedger {
       return
     }
     if (operation.kind === 'team/member-free-decided') {
-      // The deciding authority mirrors the commit branch: the Human, or an
-      // enabled Leader Member participating in the Workspace. The decision
-      // binds to the one pending request the projection carries (the stamp
-      // echo), the recorded previous must match the declared state at that
-      // instant, and the move touches exactly workStatus and freeRequest.
       if (operation.actor.kind === 'human') assertHuman()
       else if (!this.participatesInFrom(projection, operation.actor.memberId, operation.data.workspaceId)
         || assertMember().leader !== true) throw new Error('invalid Member free decision')
@@ -5074,6 +5589,41 @@ export class AgentTeamLedger {
       }
       return
     }
+    if (operation.kind === 'team/topic-subscribed' || operation.kind === 'team/topic-unsubscribed') {
+      const { memberId, topic } = operation.data
+      const member = projection.members.get(memberId)
+      if (operation.actor.kind === 'member') {
+        const actor = assertMember()
+        if (actor.memberId !== memberId) throw new Error('Topic subscription actor must match its Member')
+      } else {
+        assertHuman()
+        if (operation.kind !== 'team/topic-unsubscribed' || member === undefined || memberId === humanMemberId || memberId === AGENT_TEAM_ASSISTANT_MEMBER_ID) throw new Error('invalid Topic subscription revocation')
+      }
+      if (member === undefined || (operation.kind === 'team/topic-subscribed' && member.state !== 'enabled')) throw new Error('invalid Topic subscription target')
+      if (operation.kind === 'team/topic-unsubscribed' && operation.actor.kind === 'member' && member.state !== 'enabled') throw new Error('invalid Topic unsubscription authority')
+      return
+    }
+    if (operation.kind === 'team/topic-published') {
+      const publisher = assertMember()
+      if (publisher.stopState?.phase === 'stopped' || !this.participatesInFrom(projection, publisher.memberId, operation.data.sourceWorkspaceId)
+        || operation.data.publisherMemberId !== publisher.memberId) throw new Error('invalid Topic publisher authority')
+      const expectedRecipients = [...(projection.topicSubscriptions.get(operation.data.topic)?.values() ?? [])]
+        .filter(subscription => {
+          const member = projection.members.get(subscription.memberId)
+          return (member?.state === 'enabled' || member?.state === 'suspended') && member.sessionId !== undefined
+        })
+        .map(subscription => subscription.memberId)
+      if (!this.sameList(operation.data.recipientMemberIds, expectedRecipients)) throw new Error('invalid Topic recipient snapshot')
+      this.addRef(refs, operation.operationId as unknown as AgentTeamTopicBroadcastId)
+      return
+    }
+    if (operation.kind === 'team/topic-events-acknowledged') {
+      const member = assertMember()
+      const current = projection.topicCursors.get(member.memberId) ?? 0
+      if (member.memberId !== operation.data.memberId || operation.data.throughSequence < current
+        || operation.data.throughSequence >= operation.sequence) throw new Error('invalid Topic acknowledgement cursor')
+      return
+    }
     if (operation.kind === 'team/member-watch-started') {
       // A watch is leadership authority, not membership authority: only the
       // Workspace's own leader may place one, and only over an Agent Member it
@@ -5295,7 +5845,7 @@ export class AgentTeamLedger {
   private validateReleaseCleanup(
     data: AgentTeamChannelMemberRemovedOperation['data'] | AgentTeamMemberRemovedOperation['data']
       | AgentTeamMemberArchivedOperation['data'] | AgentTeamChannelArchivedOperation['data']
-      | AgentTeamMemberWorkspaceLeftOperation['data'],
+      | AgentTeamMemberWorkspaceLeftOperation['data'] | AgentTeamMemberStopChangedOperation['data'],
     projection: Projection,
     memberId: AgentTeamMemberId | undefined,
     threadRefs: ReadonlySet<AgentTeamThreadRef>,
@@ -5506,9 +6056,10 @@ export class AgentTeamLedger {
       for (const channelRef of operation.data.channelRefs) this.addMembership(target, channelRef, operation.data.member.memberId)
       return
     }
-    if (operation.kind === 'team/member-suspended' || operation.kind === 'team/member-resumed') {
+    if (operation.kind === 'team/member-suspended' || operation.kind === 'team/member-resumed' || operation.kind === 'team/member-stop-changed') {
       target.members.set(operation.data.member.memberId, operation.data.member)
       if (operation.kind === 'team/member-suspended') this.retireWatchesFor(target, operation.data.member.memberId)
+      if (operation.kind === 'team/member-stop-changed') this.applyReleaseSnapshot(target, operation, operation.data, operation.occurredAt)
       return
     }
     if (operation.kind === 'team/member-session-restarted') {
@@ -5585,14 +6136,16 @@ export class AgentTeamLedger {
     }
     if (operation.kind === 'team/member-free-requested') {
       const member = target.members.get(operation.data.memberId)
-      if (member !== undefined) target.members.set(operation.data.memberId, Object.freeze({ ...member, workStatus: 'waiting', freeRequest: { requestedAt: operation.data.requestedAt } }))
+      if (member !== undefined) {
+        target.members.set(operation.data.memberId, Object.freeze({
+          ...member, workStatus: 'waiting', freeRequest: { requestedAt: operation.data.requestedAt },
+        }))
+      }
       return
     }
     if (operation.kind === 'team/member-free-decided') {
       const member = target.members.get(operation.data.memberId)
       if (member !== undefined) {
-        // The mark clears as an omitted field, matching the stored shape of
-        // Members that never carried one.
         const { freeRequest: _pending, ...withoutPendingRequest } = member
         target.members.set(operation.data.memberId, Object.freeze({
           ...withoutPendingRequest,
@@ -5674,8 +6227,9 @@ export class AgentTeamLedger {
     }
     if (operation.kind === 'team/message-sent' || operation.kind === 'team/thread-replied') {
       const { message, mentions } = operation.data
+      const recipients = this.deliveredMessageRecipients(target, operation)
       target.mentionsByMessage.set(message.messageRef, Object.freeze([...mentions]))
-      this.appendMessageFact(target, message, mentions, message.occurredAt ?? operation.occurredAt)
+      this.appendMessageFact(target, message, mentions, recipients, message.occurredAt ?? operation.occurredAt)
       if (operation.data.task !== undefined) target.tasks.set(operation.data.task.taskRef, operation.data.task)
       target.threads.set(operation.data.thread.threadRef, operation.data.thread)
       if (message.topLevel) {
@@ -5733,9 +6287,41 @@ export class AgentTeamLedger {
       this.applyInboxDelta(target, operation.data.inbox)
       return
     }
+    if (operation.kind === 'team/topic-subscribed') {
+      const subscriptions = target.topicSubscriptions.get(operation.data.topic) ?? new Map<AgentTeamMemberId, AgentTeamTopicSubscription>()
+      const previous = subscriptions.get(operation.data.memberId)
+      const member = target.members.get(operation.data.memberId)
+      if (member === undefined) throw new Error('Topic subscription has no Member')
+      subscriptions.set(operation.data.memberId, Object.freeze({ memberId: operation.data.memberId,
+        handle: member.handle, topic: operation.data.topic, description: operation.data.description,
+        subscribedAt: previous?.subscribedAt ?? operation.occurredAt, updatedAt: operation.occurredAt }))
+      target.topicSubscriptions.set(operation.data.topic, subscriptions)
+      return
+    }
+    if (operation.kind === 'team/topic-unsubscribed') {
+      const subscriptions = target.topicSubscriptions.get(operation.data.topic)
+      subscriptions?.delete(operation.data.memberId)
+      if (subscriptions?.size === 0) target.topicSubscriptions.delete(operation.data.topic)
+      return
+    }
+    if (operation.kind === 'team/topic-published') {
+      const broadcast = this.topicBroadcast(operation)
+      target.topicBroadcasts.set(broadcast.broadcastId, broadcast)
+      const broadcasts = target.topicBroadcastIdsByName.get(broadcast.topic) ?? []
+      target.topicBroadcastIdsByName.set(broadcast.topic, Object.freeze([...broadcasts, broadcast.broadcastId]))
+      for (const memberId of broadcast.recipientMemberIds) {
+        const deliveries = target.memberTopicBroadcasts.get(memberId) ?? []
+        target.memberTopicBroadcasts.set(memberId, Object.freeze([...deliveries, broadcast]))
+      }
+      return
+    }
+    if (operation.kind === 'team/topic-events-acknowledged') {
+      target.topicCursors.set(operation.data.memberId, topicCursor(operation.data.throughSequence))
+      return
+    }
     if (operation.kind === 'team/dm-sent') {
-      // Audit-only: delivery is a transient runtime effect, so the durable
-      // projection deliberately does not change.
+      this.indexRecipientMessage(target, Object.freeze({ kind: 'dm', ref: operation.operationId,
+        sequence: operation.sequence, occurredAt: operation.occurredAt }), [operation.data.recipientMemberId])
       return
     }
     if (operation.kind === 'team/member-watch-started') {
@@ -5915,12 +6501,39 @@ export class AgentTeamLedger {
   }
 
   /** Facts arrive in ledger sequence order, so global and per-thread lists stay sorted by append only. */
+  /** Delivery at the instant before this operation applies: mentions plus existing/new followers, never the author. */
+  private deliveredMessageRecipients(
+    target: Projection,
+    operation: AgentTeamMessageSentOperation | AgentTeamThreadRepliedOperation,
+  ): readonly AgentTeamMemberId[] {
+    const { message, mentions, inbox } = operation.data
+    const recipients = new Set<AgentTeamMemberId>(mentions)
+    for (const memberId of target.attentionByThread.get(message.threadRef) ?? []) recipients.add(memberId)
+    for (const attention of inbox.attention.set) {
+      if (attention.threadRef === message.threadRef) recipients.add(attention.memberId)
+    }
+    recipients.delete(message.sender)
+    return Object.freeze([...recipients].sort())
+  }
+
+  private indexRecipientMessage(target: Pick<Projection, 'messagesByRecipient' | 'recipientsByMessage'>, entry: AgentTeamRecipientMessage, recipients: readonly AgentTeamMemberId[]): void {
+    for (const memberId of recipients) {
+      const messages = target.messagesByRecipient.get(memberId) ?? []
+      messages.push(entry)
+      target.messagesByRecipient.set(memberId, messages)
+    }
+    if (entry.kind === 'message') target.recipientsByMessage.set(entry.ref as AgentTeamMessageRef, Object.freeze([...recipients]))
+  }
+
   private appendMessageFact(
-    target: Pick<Projection, 'orderedFacts' | 'factsByThread' | 'messageCountByThread' | 'messagesByRef' | 'threadsByWriter'>,
+    target: Pick<Projection, 'orderedFacts' | 'factsByThread' | 'messageCountByThread' | 'messagesByRef' | 'lastMessageByThread' | 'replyTargetByMessage' | 'messagesByRecipient' | 'recipientsByMessage' | 'threadsByWriter'>,
     message: AgentTeamMessage,
     mentions: readonly AgentTeamMemberId[],
+    recipients: readonly AgentTeamMemberId[],
     occurredAt: string,
   ): void {
+    this.indexRecipientMessage(target, Object.freeze({ kind: 'message', ref: message.messageRef,
+      sequence: message.sequence, occurredAt }), recipients)
     const fact: AgentTeamThreadFact = Object.freeze({ kind: 'message', sequence: message.sequence, message, mentions, occurredAt })
     target.orderedFacts.push(fact)
     const facts = target.factsByThread.get(message.threadRef) ?? []
@@ -5930,11 +6543,38 @@ export class AgentTeamLedger {
     // The ref index is written in this same step, so it is exactly the set of
     // replayed Messages: a validator lookup can never reach a later record.
     target.messagesByRef.set(message.messageRef, message)
+    const previousRef = target.lastMessageByThread.get(message.threadRef)
+    const previous = previousRef === undefined ? undefined : target.messagesByRef.get(previousRef)
+    const replyTargetRef = previous === undefined ? undefined
+      : previous.sender === message.sender ? target.replyTargetByMessage.get(previousRef!) : previousRef
+    if (replyTargetRef !== undefined) target.replyTargetByMessage.set(message.messageRef, replyTargetRef)
+    target.lastMessageByThread.set(message.threadRef, message.messageRef)
     // Participation is indexed per writer as the fact lands, so the Human
     // recent slice asks who wrote where without scanning the whole ledger.
     const written = target.threadsByWriter.get(message.sender) ?? new Set<AgentTeamThreadRef>()
     written.add(message.threadRef)
     target.threadsByWriter.set(message.sender, written)
+  }
+
+  private reindexMessageReplies(
+    target: Pick<Projection, 'factsByThread' | 'messagesByRef' | 'lastMessageByThread' | 'replyTargetByMessage'>,
+    threadRef: AgentTeamThreadRef,
+  ): void {
+    target.lastMessageByThread.delete(threadRef)
+    let previousRef: AgentTeamMessageRef | undefined
+    for (const fact of target.factsByThread.get(threadRef) ?? []) {
+      if (fact.kind !== 'message') continue
+      const message = fact.message
+      target.replyTargetByMessage.delete(message.messageRef)
+      const previous = previousRef === undefined ? undefined : target.messagesByRef.get(previousRef)
+      if (previous !== undefined && previousRef !== undefined) {
+        const replyTargetRef = previous.sender === message.sender
+          ? target.replyTargetByMessage.get(previousRef) : previousRef
+        if (replyTargetRef !== undefined) target.replyTargetByMessage.set(message.messageRef, replyTargetRef)
+      }
+      target.lastMessageByThread.set(threadRef, message.messageRef)
+      previousRef = message.messageRef
+    }
   }
 
   private appendActivityFact(target: Pick<Projection, 'orderedFacts' | 'factsByThread'>, activity: AgentTeamActivity, occurredAt: string): void {
@@ -5965,7 +6605,7 @@ export class AgentTeamLedger {
 
   /** Erase one Message fact from every timeline surface; the ledger record itself stays for audit. */
   private removeMessageFact(
-    target: Pick<Projection, 'orderedFacts' | 'factsByThread' | 'messageCountByThread' | 'messagesByRef' | 'mentionsByMessage'>,
+    target: Pick<Projection, 'orderedFacts' | 'factsByThread' | 'messageCountByThread' | 'messagesByRef' | 'lastMessageByThread' | 'replyTargetByMessage' | 'mentionsByMessage' | 'messagesByRecipient' | 'recipientsByMessage'>,
     message: AgentTeamMessage,
   ): void {
     const facts = target.factsByThread.get(message.threadRef) ?? []
@@ -5982,6 +6622,14 @@ export class AgentTeamLedger {
     target.messageCountByThread.set(message.threadRef, Math.max(0, (target.messageCountByThread.get(message.threadRef) ?? 1) - 1))
     target.messagesByRef.delete(message.messageRef)
     target.mentionsByMessage.delete(message.messageRef)
+    for (const memberId of target.recipientsByMessage.get(message.messageRef) ?? []) {
+      const remaining = (target.messagesByRecipient.get(memberId) ?? []).filter(entry => entry.ref !== message.messageRef)
+      if (remaining.length === 0) target.messagesByRecipient.delete(memberId)
+      else target.messagesByRecipient.set(memberId, remaining)
+    }
+    target.recipientsByMessage.delete(message.messageRef)
+    target.replyTargetByMessage.delete(message.messageRef)
+    this.reindexMessageReplies(target, message.threadRef)
   }
 
   /** Display ordinals are a per-Channel creation counter; the workspace filter happens at read time. */
@@ -6256,6 +6904,17 @@ export class AgentTeamLedger {
   private visibleToFollower(fact: AgentTeamThreadFact, memberId: AgentTeamMemberId): boolean {
     const sender = fact.kind === 'message' ? fact.message.sender : fact.activity.actor
     return sender !== memberId
+  }
+
+  private firstFactAtOrAfter(facts: readonly AgentTeamThreadFact[], sequence: number): number {
+    let low = 0
+    let high = facts.length
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if (facts[middle]!.sequence < sequence) low = middle + 1
+      else high = middle
+    }
+    return low
   }
 
   private threadFacts(threadRef: AgentTeamThreadRef): readonly AgentTeamThreadFact[] {
@@ -6737,7 +7396,7 @@ export class AgentTeamLedger {
 
   private assertMemberActor(actor: AgentTeamMemberActor): AgentTeamAgentMember {
     const member = this.requireMember(actor.memberId)
-    if (member.state !== 'enabled' || member.handle !== actor.handle) throw new Error('agent-team operation lacks enabled Member authority')
+    if (member.state !== 'enabled' || member.stopState?.phase === 'stopped' || member.handle !== actor.handle) throw new Error('agent-team operation lacks enabled Member authority')
     return member
   }
 
@@ -6757,22 +7416,29 @@ export class AgentTeamLedger {
       if (senderMemberId !== undefined && memberId === senderMemberId) return false
       const member = this.state.members.get(memberId)
       if (member === undefined || member.state !== 'enabled') return false
-      const status = agentTeamWorkStatusOf(member)
-      return status === 'busy' || status === 'free'
+      return member.stopState !== undefined || agentTeamWorkStatusOf(member) === 'busy' || agentTeamWorkStatusOf(member) === 'free'
     })
     if (blocked.length === 0) return
+    const stopped = blocked.filter(memberId => this.state.members.get(memberId)?.stopState !== undefined)
+    if (stopped.length > 0) {
+      const named = stopped.map(memberId => {
+        const member = this.state.members.get(memberId)!
+        return `@${member.handle} (${member.stopState?.phase})`
+      }).join(', ')
+      throw new AgentTeamDeliveryBlockedError(`${named}: stopped Members cannot accept work. Continue the Member or choose another recipient.`)
+    }
     if (senderMemberId !== undefined && senderMemberId === this.designatedLeaderIdIn(workspaceId)) return
     const named = blocked.map(memberId => {
       const member = this.state.members.get(memberId)
       return member === undefined ? memberId : `@${member.handle} (${agentTeamWorkStatusOf(member)})`
     }).join(', ')
-    throw new AgentTeamDeliveryBlockedError(`${named}: only the Human or the designated Team leader can reach a Member while it is free or busy. Address a reachable Member, or wait until it declares idle or waiting.`)
+    throw new AgentTeamDeliveryBlockedError(`${named}: busy or free Members accept only Human or designated Leader messages.`)
   }
 
   /** The enabled designated leader of one Workspace, per the ledger projection. */
   private designatedLeaderIdIn(workspaceId: WorkspaceId): AgentTeamMemberId | undefined {
     for (const member of this.state.members.values()) {
-      if (member.state === 'enabled' && member.leader === true && this.participatesIn(member.memberId, workspaceId)) return member.memberId
+      if (member.state === 'enabled' && member.stopState === undefined && member.leader === true && this.participatesIn(member.memberId, workspaceId)) return member.memberId
     }
     return undefined
   }
@@ -6862,10 +7528,37 @@ export class AgentTeamLedger {
     return resolved
   }
 
+  private threadContextForMessageLocate(
+    actor: AgentTeamHumanActor | AgentTeamMemberActor,
+    workspaceId: WorkspaceId,
+    request: AgentTeamThreadHistoryRequest & { readonly locateMessageRef: AgentTeamMessageRef },
+  ): { readonly task?: AgentTeamTask; readonly thread: AgentTeamThread; readonly channelRef: AgentTeamChannelRef } {
+    this.assertHumanActor(actor)
+    const context = this.threadContextFrom(this.state, workspaceId, request, { allowArchived: true })
+    const message = this.state.messagesByRef.get(request.locateMessageRef)
+    if (message === undefined) throw new Error(`unknown Message ref '${request.locateMessageRef}'`)
+    if (message.threadRef !== context.thread.threadRef || message.channelRef !== context.channelRef) {
+      throw new Error(`Message '${request.locateMessageRef}' does not belong to Thread '${context.thread.threadRef}'`)
+    }
+    if (message.recalledAt !== undefined) throw new Error(`Message '${request.locateMessageRef}' was recalled`)
+    const humanMemberId = this.initialization().data.humanMemberId
+    if (request.locateMemberId !== undefined) {
+      const target = this.state.members.get(request.locateMemberId)
+      if (target === undefined || target.state !== 'enabled' || !this.participatesIn(target.memberId, workspaceId)
+        || !(this.state.recipientsByMessage.get(message.messageRef) ?? []).includes(target.memberId)) {
+        throw new Error(`Message '${request.locateMessageRef}' is not available in the selected Agent archive`)
+      }
+    } else if (message.sender !== humanMemberId && !(this.state.mentionsByMessage.get(message.messageRef) ?? []).includes(humanMemberId)) {
+      throw new Error(`Message '${request.locateMessageRef}' is not available in the Human Message Center`)
+    }
+    return context
+  }
+
   private threadContextFrom(
     projection: Projection,
     workspaceId: WorkspaceId,
     request: { threadRef?: AgentTeamThreadRef | undefined; taskRef?: AgentTeamTaskRef | undefined },
+    options: { readonly allowArchived?: boolean } = {},
   ): { readonly task?: AgentTeamTask; readonly thread: AgentTeamThread; readonly channelRef: AgentTeamChannelRef } {
     if (request.threadRef === undefined && request.taskRef === undefined) throw new Error('Thread addressing requires threadRef or taskRef')
     let thread: AgentTeamThread | undefined
@@ -6894,7 +7587,9 @@ export class AgentTeamLedger {
     // unreachable by ref, for reads as for writes. Replay stays honest —
     // operations predating the archival resolve against the then-active
     // Channel because replay applies in sequence.
-    if (projection.channels.get(channelRef)?.state === 'archived') {
+    // Only an exact Message Center locate capability may bypass this guard;
+    // every bare ref-addressed read and every mutation still rejects archival.
+    if (options.allowArchived !== true && projection.channels.get(channelRef)?.state === 'archived') {
       throw new Error(`Channel '${channelRef}' is archived and no longer accepts Team work`)
     }
     if (task !== undefined && task.channelRef !== channelRef) throw new Error(`Task '${task.taskRef}' does not belong to Thread '${thread.threadRef}'`)
@@ -7004,6 +7699,19 @@ export class AgentTeamLedger {
   /** Every Workspace the Member participates in: the default first, then the rest sorted. */
   workspacesOf(memberId: AgentTeamMemberId): readonly WorkspaceId[] {
     return Object.freeze(this.workspacesOfFrom(this.state, memberId))
+  }
+
+  private participatedInAt(memberId: AgentTeamMemberId, workspaceId: WorkspaceId, sequence: number): boolean {
+    for (let index = this.state.ordered.length - 1; index >= 0; index -= 1) {
+      const operation = this.state.ordered[index]!
+      if (operation.sequence > sequence) continue
+      if (operation.kind === 'team/member-added' && operation.data.member.memberId === memberId) return operation.data.member.workspaceId === workspaceId
+      if (operation.kind === 'team/member-workspace-joined'
+        && operation.data.memberId === memberId && operation.data.workspaceId === workspaceId) return true
+      if (operation.kind === 'team/member-workspace-left'
+        && operation.data.memberId === memberId && operation.data.workspaceId === workspaceId) return false
+    }
+    return false
   }
 
   private workspacesOfFrom(projection: Projection, memberId: AgentTeamMemberId): WorkspaceId[] {
@@ -7844,6 +8552,36 @@ export class AgentTeamLedger {
     return left.kind === right.kind && left.memberId === right.memberId && left.handle === right.handle
   }
 
+  private latestStopEpisodeRequestedAt(memberId: AgentTeamMemberId): string | undefined {
+    for (let index = this.state.ordered.length - 1; index >= 0; index -= 1) {
+      const operation = this.state.ordered[index]!
+      if (operation.kind === 'team/member-stop-changed'
+        && operation.data.member.memberId === memberId
+        && operation.data.member.stopState !== undefined) return operation.data.member.stopState.requestedAt
+    }
+    return undefined
+  }
+
+  private nextStopEpisodeRequestedAt(previousRequestedAt?: string): string {
+    const requestedAt = this.createOccurredAt()
+    return previousRequestedAt === undefined || Date.parse(requestedAt) > Date.parse(previousRequestedAt)
+      ? requestedAt
+      : new Date(Date.parse(previousRequestedAt) + 1).toISOString()
+  }
+
+  private assertValidMemberStopTransition(prior: AgentTeamAgentMember, next: AgentTeamAgentMember): boolean {
+    const { stopState: before, ...priorFacts } = prior
+    const { stopState: after, ...nextFacts } = next
+    if (!isDeepStrictEqual(priorFacts, nextFacts)) return false
+    if (after === undefined || before === undefined) return true
+    if (before.phase === 'stopping' && before.requestedBy === 'schedule'
+      && after.mode === 'immediate' && after.phase === 'stopped' && after.requestedBy === 'human'
+      && after.requestedAt !== before.requestedAt) return true
+    if (before.mode !== after.mode || before.requestedBy !== after.requestedBy || before.requestedAt !== after.requestedAt) return false
+    if (before.phase === 'stopped') return after.phase === 'stopped'
+    return after.phase === 'stopping' || after.phase === 'stopped'
+  }
+
   private sameList<T>(left: readonly T[], right: readonly T[]): boolean {
     return left.length === right.length && left.every((value, index) => value === right[index])
   }
@@ -7885,6 +8623,20 @@ export class AgentTeamLedger {
 
   private memberResult(operation: AgentTeamMemberAddedOperation | AgentTeamMemberSuspendedOperation | AgentTeamMemberResumedOperation | AgentTeamMemberSessionRestartedOperation | AgentTeamMemberSessionRenewedOperation | AgentTeamMemberSessionRolledOverOperation | AgentTeamMemberUpdatedOperation | AgentTeamMemberModelScheduledOperation | AgentTeamMemberCapabilityChangedOperation): AgentTeamDurableMemberResult {
     return Object.freeze({ receipt: this.receipt(operation), member: operation.data.member })
+  }
+
+  private memberStopResult(operation: AgentTeamMemberStopChangedOperation): AgentTeamChangeMemberStopStateResult {
+    return Object.freeze({ receipt: this.receipt(operation), member: operation.data.member, releasedClaims: operation.data.claims })
+  }
+
+  private assertSameMemberStopState(operation: AgentTeamOperation, request: AgentTeamAuthorizedChangeMemberStopStateRequest): asserts operation is AgentTeamMemberStopChangedOperation {
+    if (operation.kind !== 'team/member-stop-changed' || operation.data.member.memberId !== request.memberId
+      || !this.participatedInAt(operation.data.member.memberId, request.workspaceId, operation.sequence) || operation.actor.kind !== 'human'
+      || operation.actor.memberId !== request.actor.memberId || operation.requestId !== request.requestId) this.throwRequestCollision(request.requestId)
+    const expected = request.action === 'continue' ? undefined : request.action === 'stop' ? 'stopping' : 'stopped'
+    if ((operation.data.member.stopState?.phase) !== expected
+      || operation.data.member.stopState?.requestedBy !== (request.requestedBy ?? 'human')
+      || (request.expectedRequestedAt !== undefined && operation.data.member.stopState?.requestedAt !== request.expectedRequestedAt)) this.throwRequestCollision(request.requestId)
   }
 
   private memberStatusResult(operation: AgentTeamMemberStatusChangedOperation): AgentTeamSetMemberStatusResult {

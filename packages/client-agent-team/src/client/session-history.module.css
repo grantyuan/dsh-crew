@@ -71,7 +71,7 @@
 }
 
 .generationRow[data-selected] {
-  background: var(--dsw-alias-interactive-bg-selected, var(--dsw-alias-interactive-bg-hover));
+  background: var(--dsw-alias-interactive-bg-active);
 }
 
 .generationRow:disabled {
@@ -114,17 +114,17 @@
 
 .entry[data-role="system"],
 .entry[data-role="notice"] {
-  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-l1));
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-1));
 }
 
 .entry[data-role="team"] {
-  background: var(--dsw-alias-bg-l1);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 /* Outcome rows the message surface never carried: the role badge carries the
    alarm, the row keeps a quiet tint so a failed turn reads apart from prose. */
 .entry[data-role="error"] {
-  background: var(--dsw-alias-bg-l1);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .entry[data-role="error"] .entryRole {
@@ -132,7 +132,7 @@
 }
 
 .entry[data-role="warning"] {
-  background: var(--dsw-alias-bg-l1);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .entry[data-role="warning"] .entryRole {
@@ -179,7 +179,7 @@
 
 .entryPre {
   color: var(--dsw-alias-label-primary);
-  font-family: var(--dsw-font-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
   line-height: 18px;
   margin: 0;
@@ -257,7 +257,7 @@
 }
 
 .externalNote {
-  background: var(--dsw-alias-fill-l1, rgba(127, 127, 127, 0.08));
+  background: var(--dsw-alias-interactive-bg-hover);
   border-radius: 8px;
   display: flex;
   font-size: 13px;

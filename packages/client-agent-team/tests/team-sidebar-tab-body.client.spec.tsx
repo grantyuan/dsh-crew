@@ -2,12 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { AgentTeamChannelRef, AgentTeamInbox, AgentTeamMemberId, AgentTeamThreadRef, AgentTeamView } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamChannelRef, AgentTeamInbox, AgentTeamMemberId, AgentTeamMessageCenterRequest, AgentTeamThreadRef, AgentTeamView } from '@grantyuan/dsh-crew/types'
 import type { TeamKey } from '../src/client/locales.ts'
 import { zh } from '../src/client/locales.ts'
 import { TeamDraftStore } from '../src/client/drafts.ts'
 import { teamChannelAddress, teamThreadAddress } from '../src/client/team-address.ts'
-import { TEAM_CHANNEL_KIND, TEAM_SESSION_HISTORY_KIND, TEAM_THREAD_KIND } from '../src/client/team-tab-types.ts'
+import { TEAM_CHANNEL_KIND, TEAM_MESSAGES_KIND, TEAM_SESSION_HISTORY_KIND, TEAM_THREAD_KIND, TEAM_TOPICS_KIND } from '../src/client/team-tab-types.ts'
 import { TeamSidebarTabBody } from '../src/client/TeamSidebarTabBody.tsx'
 import type { TeamSidebarTabBodyProps } from '../src/client/slots.ts'
 
@@ -46,7 +46,12 @@ function bodyProps(tab: { readonly kind: string; readonly address: string; reado
     loadMembers: vi.fn(async () => ({ ok: true as const, value: [] })),
     loadInbox: vi.fn(async () => ({ ok: true as const, value: EMPTY_INBOX })),
     loadTasks: vi.fn(async () => ({ ok: true as const, value: { tasks: [], taskNumbers: [] } })),
-    loadMessageCenter: vi.fn(async () => ({ ok: true as const, value: { topics: [], messages: [] } })),
+    topics: vi.fn(async () => ({ ok: true as const, value: { items: [] } })),
+    topicBroadcasts: vi.fn(async () => ({ ok: true as const, value: { items: [], hasMore: false } })),
+    revokeTopicSubscription: vi.fn(async () => ({ ok: true as const, value: { active: false } })),
+    loadMessageCenter: vi.fn(async (request: AgentTeamMessageCenterRequest) => ({ ok: true as const, value: request.view === 'topics'
+      ? { view: 'topics' as const, humanMemberId: 'member:human', topics: [], hasMore: false }
+      : { view: 'messages' as const, humanMemberId: 'member:human', ...(request.memberId === undefined ? {} : { memberId: request.memberId }), messages: [], hasMore: false } })),
     readThread: vi.fn(async () => ({ ok: false as const, error: { message: 'bench' } })),
     loadThreadHistory: vi.fn(async () => ({ ok: false as const, error: { message: 'bench' } })),
     threadObservations: vi.fn(async () => ({ ok: true as const, value: { observations: [] } })),
@@ -131,6 +136,28 @@ describe('Team sidebar tab body', () => {
     // The context the open carried rides the supplemental view read, not the
     // history request — same precedence the dock's tab gave it.
     await waitFor(() => expect(remotes.loadChannels).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w1', threadRef: 'thread:9', channelRef: 'channel:a' })))
+  })
+
+  it('renders the global Topics page without forwarding the current Workspace', async () => {
+    const { props, remotes } = bodyProps({ kind: TEAM_TOPICS_KIND, address: 'sidebar://page/team-topics' })
+    const { container } = render(<TeamSidebarTabBody {...(props as unknown as TeamSidebarTabBodyProps)} />)
+    await waitFor(() => expect(remotes.topics).toHaveBeenCalledWith({ limit: 50 }))
+    await waitFor(() => expect(remotes.topicBroadcasts).toHaveBeenCalledWith({ limit: 50 }))
+    expect(container.querySelector('[data-team-topics]')).not.toBeNull()
+    expect(container.querySelector('[data-team-welcome]')).toBeNull()
+  })
+
+  it('renders a parameterized Agent Message Center from its own params', async () => {
+    const { props, remotes } = bodyProps({ kind: TEAM_MESSAGES_KIND, address: 'sidebar://page/team-message-center', params: { memberId: 'member:iris', workspaceId: 'w1' } })
+    remotes.loadMessageCenter.mockImplementation(async request => ({ ok: true as const, value: request.view === 'topics'
+      ? { view: 'topics' as const, humanMemberId: 'member:human', topics: [], hasMore: false }
+      : { view: 'messages' as const, humanMemberId: 'member:human', ...(request.memberId === undefined ? {} : { memberId: request.memberId }), messages: [], hasMore: false } }))
+    const { container } = render(<TeamSidebarTabBody {...(props as unknown as TeamSidebarTabBodyProps)} />)
+    await waitFor(() => expect(remotes.loadMessageCenter).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId: 'w1', view: 'messages', memberId: 'member:iris', direction: 'received',
+    })))
+    expect(container.querySelector('[data-team-messages]')).not.toBeNull()
+    expect(container.querySelector('[data-team-welcome]')).toBeNull()
   })
 
   it('opens a Member session history from its page params, and welcomes without them', async () => {

@@ -4,13 +4,15 @@ English | [中文](sidebar-browser.zh.md)
 
 The Workspace is one selector line, not a list. Channels and Agents below it belong to exactly one Workspace; collapsing it into a single trigger makes the sidebar read as "you are in X, and here is X's content" and returns the rows a low-frequency switch was holding.
 
-Nothing is hidden by that collapse — Workspace rows carry no unread mark of their own, and the sidebar carries no cross-Workspace unread summary at all: the two global cards above the selector (Tasks and the Message center) are destinations, not counters, so waiting work is read where it lives — the Channel feed's unread capsules and the Message center's rows — while a Message addressed to the Human reaches the toast outside the sidebar.
+Nothing is hidden by that collapse — Workspace rows carry no unread mark of their own, and the sidebar carries no cross-Workspace unread summary at all: the three global cards above the selector (Tasks, Topics, and the Message center) are destinations, not counters, so waiting work is read where it lives — the Channel feed's unread capsules and the Message center's rows — while a Message addressed to the Human reaches the toast outside the sidebar.
 
 When there is no Workspace to state — an empty roster, or a selection the roster no longer carries — the browser says so in the selector's own seat instead of rendering a dead field.
 
 The trigger is the bordered single-choice field shape the creation forms already use (`.workspaceTrigger`, 12px radius, 34px line, `aria-haspopup="menu"` plus `aria-expanded`), so the line that says where the reader is does not read as the first entry of the Channels list; it carries the selected folder tint permanently because it is always showing a selection, states the selection as its own text with the full path on `title`, and opens the public `Menu` with the current Workspace checked.
 
 The control's accessible name states both what the field is and which Workspace it shows (`工作区，Alpha`), because that value is invisible to a reader who cannot see the field.
+
+An adjacent information button opens a second public `Menu` for the selected Workspace. Its read-only rows show the title, canonical Workspace ID, absolute path, every Session ID, and creation/update times; empty values say 无 rather than disappearing. The button names the Workspace in its accessible label, supports keyboard opening and Escape, and never carries `aria-current="page"` or changes the selection.
 
 That menu is the only way to switch Workspaces, so it takes focus on open: a portaled list is placed a frame after it mounts, so the selector focuses the opened row once that list is on screen, and keeps `autoFocus` on the primitive for what the primitive owns — arrow-key movement between rows, which indexes from the focused row, and Escape's return to the trigger.
 
@@ -28,6 +30,14 @@ When a Member rolls over to a fresh context through `context_rollover`, the Agen
 
 Live Members (active availability) also get two context actions in the row menu: 重置 (reset) renews the Member Session through `clearMemberContext` behind a destructive confirm and rebinds an embedded seat to the renewed Session, and 压缩 (compact) schedules one context compaction through `compactMemberContext`, optionally pinning the summarization LLM in the same model picker the editors use — the dialog acknowledges at schedule time, because the Host runs the reduction behind the Member's current activity.
 
+Neither action is offered while durable `stopState` exists.
+
+The same menu owns stop control through `changeMemberStopState`: an enabled Member without `stopState` offers 停止 and 立即停止; one already stopping or stopped offers 继续, with 立即停止 additionally available while `stopping`. Stop is graceful and retains Claims only while winding down; reaching `stopped` atomically releases all active Claims. Stop now cancels immediately and releases them at once. Continue preserves the same Session without renewal or wake and does not re-claim released Tasks.
+
+The Host result reports either success or the number of Claims released, and the roster rereads the durable state rather than showing an optimistic transition. A stopped Member's session selector is disabled too; a Human Message may still recover the Member under the stop rules, but the roster is not a way to open that Session directly. Session history, 已暂停任务, Agent message archive, Tasks, interrupts, and Archive stay available independently of stop state.
+
+Agent message archive opens the read-only selected-Agent view of the [Message center](message-center.md#selected-agent-message-archive), scoped to this Member rather than the Human's own message identity.
+
 Every row additionally carries 历史会话: it takes over the conversation seat with the Member's read-only session-history audit page — Session generations listed newest-first (the live one marked) and a bounded cursor-paged transcript of the selected generation through `memberSessions` and `memberSessionTranscript`, rendered as authored Markdown per lane. It never activates or writes a Session, so archived logs stay browsable.
 
 Every row also carries 已暂停任务: a dialog over the Member's durable pending-interrupt stack through `memberInterrupts` — newest-first entries with the Host's restorable verdict (an anchor the lineage walk cannot prove today reads as unverified, never as optimistically returnable) and a 释放 control per entry through `resolveMemberInterrupt`. The stack reads for every lifecycle state because it is a ledger read; `resumed` closes stay the Host's own and are never offered here.
@@ -36,9 +46,9 @@ The Agent row's second line is the Member's working-queue strip: the Task under 
 
 The whole line is one button that opens the same 任务队列 dialog the row menu offers; it carries no queue writes of its own, and an empty queue renders nothing. The strip reads the `memberTasks` projection alongside the roster on every panel refresh, so it is as live as the row itself — Claim transitions wake the workspace scope precisely because the strip makes queue standings a workspace-scope read.
 
-The narrow rail's four icon buttons read top-down Tasks (`IconChecklistOutlineRegular`) → Message center (`IconBrowseOutlineRegular`) → Channels (`IconListPenOutlineRegular`) → Agents (`IconAgentPresetOutlineRegular`); no two faces share a glyph, and the Channels/Agents glyphs do not reuse the Task or Member icons.
+The narrow rail's five icon buttons read top-down Tasks (`IconChecklistOutlineRegular`) → Topics (`IconShareOutlineRegular`) → Message center (`IconBrowseOutlineRegular`) → Channels (`IconListPenOutlineRegular`) → Agents (`IconAgentPresetOutlineRegular`); no two faces share a glyph, and the Channels/Agents glyphs do not reuse the Task, Topic, or Member icons.
 
-Every rail icon requests the sidebar's expansion; the Tasks and Message center icons are also destinations — they open their pages (see [Message center](message-center.md)) — while the Channels/Agents icons reveal their section and focus its header once wide.
+Every rail icon requests the sidebar's expansion; Tasks, Topics, and Message center are also destinations — they open their global pages — while Channels/Agents reveal their section and focus its header once wide. Topics suppresses automatic Workspace selection while active, and its wide card and narrow icon carry `aria-current="page"` only while their page stands without an embedded Member Session.
 
 Agent creation carries no Channel page and the Agent editor carries no membership section: Channel membership is managed from the Channel side (create-dialog initial members, Channel editor member rows, and the member-management dialog); a Channel-less Member stays reachable through its DM view.
 
@@ -53,6 +63,12 @@ The embedded Member Session input surface is the shipped composer itself, unmodi
 Team mode stands the sidebar's global chrome down the same way: the shipped New Session button and the global panel rail — today the Plugins entry `ui-plugin-manager` contributes to `sidebar.panellist` — address the profile rather than the Team, so both hide while `html[data-agent-team-mode='team']` stands and return the moment Team is left.
 
 SlotCore cannot withdraw another plugin's list row and the entry's label is localized, so the rule keys off the mode attribute and the shipped `panelList` class substring instead of the copy; ordinary conversations keep both, and the browser test pins the transition from both sides — visible before entering Team, present but hidden inside it.
+
+## Topics (主题总线 / Pub/Sub)
+
+The global Topic page is not scoped to the selected Workspace. Its directory lists each Topic with subscriber identity/description and latest-broadcast metadata; its broadcast list carries publisher Member id, source Workspace id, sequence, occurred instant, and the exact plain-text body. Filters cover Topic, subscriber, source Workspace, and inclusive time range; both lists page independently through opaque Host cursors.
+
+Each read owns its loading, error, retry, and empty state. Topic-scoped change notifications refetch both; request tickets discard stale responses. The only write is confirmed subscription revocation through the shipped Modal. A successful commit reloads the directory, closes the dialog, and retains earlier broadcasts. The page offers no Agent subscribe/publish/poll/ack controls, and broadcast bodies never become HTML or links.
 
 ## Tasks (任务)
 

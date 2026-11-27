@@ -23,6 +23,9 @@ beforeEach(() => { localStorage.clear() })
 function normalizeSidebarChrome(container: HTMLElement): HTMLElement {
   const clone = container.cloneNode(true) as HTMLElement
   for (const node of clone.querySelectorAll('[data-window-drag]')) node.removeAttribute('data-window-drag')
+  for (const node of clone.querySelectorAll<HTMLElement>('[style*="anchor-name"')) {
+    node.setAttribute('style', node.getAttribute('style')!.replace(/--dsh-menu-trigger-[a-z0-9]+/g, '--dsh-menu-trigger-normalized'))
+  }
   // Class names arrive CSS-module hashed, so these selectors match the stable part.
   for (const mask of clone.querySelectorAll('[class*="newSessionLabelMask"]')) {
     const content = mask.querySelector('[class*="newSessionContent"]') ?? mask
@@ -727,6 +730,43 @@ describe('Team conversation surfaces', () => {
     await b.runtime.dispose()
   })
 
+  it('locates an old discussion directly from its durable sequence without tail backfill', async () => {
+    const b = await runtimeWithTeam({
+      mode: 'team', workspaceId: 'w1', initialChannels: true,
+      seedTaskRef: 'task:1', seedThreadRef: 'thread:1',
+      seededMessages: [{ body: 'thread anchor', occurredAt: '2026-08-21T09:00:00.000Z' }],
+    })
+    const fact = (sequence: number, body: string) => ({ kind: 'message', sequence, message: {
+      messageRef: `message:${sequence}`, channelRef: 'channel:engineering', threadRef: 'thread:1', taskRef: 'task:1',
+      sender: 'member:human', body, topLevel: false, sequence, occurredAt: '',
+    }, mentions: [] })
+    b.loadThreadHistory.mockImplementation(async ({ beforeSequence }: { beforeSequence?: number }) => ({ ok: true as const, value: {
+      task: { taskRef: 'task:1', channelRef: 'channel:engineering', status: 'todo', resolution: 'open' },
+      thread: { threadRef: 'thread:1', revision: 300 }, anchor: fact(1, 'thread anchor').message,
+      claims: [], facts: beforeSequence === 13 ? [fact(12, 'old linked discussion')] : [fact(300, 'latest discussion')],
+      cursor: beforeSequence === 13 ? 12 : 300, hasMore: false,
+    } } as never))
+    const prototype = window.HTMLElement.prototype as { scrollIntoView?: (options?: { block?: string }) => void }
+    const originalScrollIntoView = prototype.scrollIntoView
+    const scrollIntoView = vi.fn()
+    prototype.scrollIntoView = scrollIntoView
+    try {
+      b.openResource('dsh-resource://team/thread/w1/thread:1', {
+        kind: 'team-thread', params: { workspaceId: 'w1', threadRef: 'thread:1', focusSequence: 12 },
+      })
+      await vi.waitFor(() => expect(b.loadThreadHistory).toHaveBeenCalledWith(expect.objectContaining({
+        threadRef: 'thread:1', beforeSequence: 13, limit: 100,
+      })))
+      expect(await b.view.findByText('old linked discussion')).toBeTruthy()
+      await vi.waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' }))
+      expect(b.loadThreadHistory.mock.calls.filter(([request]) => request.beforeSequence === 300)).toHaveLength(0)
+    } finally {
+      if (originalScrollIntoView !== undefined) prototype.scrollIntoView = originalScrollIntoView
+      else delete prototype.scrollIntoView
+      await b.runtime.dispose()
+    }
+  })
+
   it('ranks Thread followers first among mention candidates and scrolls the highlighted row into view', async () => {
     const taskRef = 'task:0f0ad7ce-11d3-4c05-8a9e-6f2b1c9d7e71'
     const b = await runtimeWithTeam({
@@ -771,7 +811,7 @@ describe('Team conversation surfaces', () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'stale' })
     // The overview no longer opens a dock page; the Team chrome is proven by
     // its own left sidebar standing, and the stale Workspace reconciles next.
-    expect(await b.view.findByRole('button', { name: '任务' })).toBeTruthy()
+    expect(await b.view.findByRole('button', { name: /消息中心/ })).toBeTruthy()
     await vi.waitFor(() => expect(b.runtime.ctx.teamNavigation.getSnapshot().workspaceId).toBe('w1'))
 
     fireEvent.click(b.view.getByRole('button', { name: 'Toggle fixture sidebar' }))
@@ -800,7 +840,7 @@ describe('Team conversation surfaces', () => {
 
   it('states the current Workspace on one line and switches through its menu', async () => {
     const b = await runtimeWithTeam({ mode: 'team' })
-    expect(await b.view.findByRole('button', { name: '任务' })).toBeTruthy()
+    expect(await b.view.findByRole('button', { name: /消息中心/ })).toBeTruthy()
     // The selector renders in the wide sidebar only, and collapsing the fixture
     // keeps that wide surface mounted for another 150ms (SidebarRoot's collapse
     // settle) before the rail replaces it. Every assertion below reads the wide
@@ -817,12 +857,10 @@ describe('Team conversation surfaces', () => {
     expect(trigger.textContent).toContain('Alpha')
     expect(b.view.queryByRole('button', { name: '工作区' })).toBeNull()
     expect(b.view.queryByRole('button', { name: 'Beta' })).toBeNull()
-    // The cross-Workspace list pages stand above the selector that scopes the
-    // sections below it, Tasks before the Message Center.
-    const tasksCard = b.view.getByRole('button', { name: '任务' })
-    const messagesCard = b.view.getByRole('button', { name: '消息中心' })
-    expect(tasksCard.compareDocumentPosition(messagesCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(tasksCard.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The Message Center crosses Workspaces, so it stands above the selector that scopes
+    // the sections below it.
+    const messageCard = b.view.getByRole('button', { name: /^消息中心/ })
+    expect(messageCard.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     fireEvent.click(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
@@ -838,6 +876,42 @@ describe('Team conversation surfaces', () => {
     // Picking closes the menu and leaves the content sections standing.
     expect(b.view.getByRole('button', { name: '工作区，Beta' }).getAttribute('aria-expanded')).toBe('false')
     expect(b.view.getByRole('button', { name: '频道' })).toBeTruthy()
+    await b.runtime.dispose()
+  })
+
+  it('shows every field of the current Workspace in the adjacent information menu', async () => {
+    const b = await runtimeWithTeam({ mode: 'team' })
+    const selector = await b.view.findByRole('button', { name: '工作区，Alpha' })
+    const info = b.view.getByRole('button', { name: '工作区信息，Alpha' })
+    expect(info.compareDocumentPosition(selector) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(info.getAttribute('aria-haspopup')).toBe('menu')
+    expect(info.hasAttribute('aria-current')).toBe(false)
+
+    info.focus()
+    fireEvent.click(info)
+    const menu = await within(document.body).findByRole('menu')
+    for (const value of ['Alpha', 'w1', '/work/alpha', 'session:alpha-1', 'session:alpha-2',
+      '2026-01-02T03:04:05.000Z', '2026-02-03T04:05:06.000Z']) {
+      expect(within(menu).getByText(value)).toBeTruthy()
+    }
+    expect(within(menu).getByText('会话 ID（2）')).toBeTruthy()
+    expect(within(menu).getAllByRole('menuitem').every(item => (item as HTMLButtonElement).disabled)).toBe(true)
+    expect(selector.getAttribute('aria-current')).toBe('page')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => { expect(document.querySelector('body > [role="menu"]')).toBeNull() })
+    expect(document.activeElement).toBe(info)
+
+    fireEvent.click(selector)
+    await waitFor(() => {
+      fireEvent.click(within(document.body).getByRole('menuitem', { name: 'Beta' }))
+      expect(b.runtime.ctx.teamNavigation.getSnapshot().workspaceId).toBe('w2')
+    })
+    fireEvent.click(await b.view.findByRole('button', { name: '工作区信息，Beta' }))
+    const betaMenu = await within(document.body).findByRole('menu')
+    expect(within(betaMenu).getByText('/work/beta')).toBeTruthy()
+    expect(within(betaMenu).getByText('2026-03-04T05:06:07.000Z')).toBeTruthy()
+    expect(within(betaMenu).getByText('无')).toBeTruthy()
     await b.runtime.dispose()
   })
 
@@ -1166,6 +1240,112 @@ describe('Team conversation surfaces', () => {
     await waitFor(() => expect(b.readThread).toHaveBeenCalledWith(expect.objectContaining({ threadRef: 'thread:1' })))
     expect(await b.view.findByRole('heading', { name: 'Task #1' })).toBeTruthy()
     expect(b.view.queryByRole('button', { name: '转为 Task' })).toBeNull()
+    await b.runtime.dispose()
+  })
+
+  it('locates a message older than fifty history pages with a direct sequence request', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', initialChannels: true,
+      seededMessages: [{ body: 'latest read anchor', occurredAt: '2026-08-21T12:00:00.000Z' }],
+    })
+    const prototype = window.HTMLElement.prototype as { scrollIntoView?: (options?: { block?: string }) => void }
+    const originalScrollIntoView = prototype.scrollIntoView
+    const scrollIntoView = vi.fn()
+    prototype.scrollIntoView = scrollIntoView
+    try {
+      const target = { kind: 'message', sequence: 1, message: { messageRef: 'message:ancient', channelRef: 'channel:engineering',
+        threadRef: 'thread:1', taskRef: 'task:1', sender: 'member:builder', body: 'ancient locate target', topLevel: false,
+        sequence: 1, occurredAt: '2026-08-21T09:00:00.000Z' }, mentions: [], occurredAt: '2026-08-21T09:00:00.000Z' }
+      const facts: unknown[] = [target, ...Array.from({ length: 5099 }, (_, index) => {
+        const sequence = index + 2
+        return { kind: 'activity', sequence, occurredAt: '2026-08-21T10:00:00.000Z', activity: {
+          activityRef: `activity:${sequence}`, kind: 'claim', taskRef: 'task:1', threadRef: 'thread:1',
+          claimRef: `claim:${sequence}`, actor: 'member:builder', sequence,
+        } }
+      })]
+      const anchor = { messageRef: 'message:latest', channelRef: 'channel:engineering', threadRef: 'thread:1', taskRef: 'task:1',
+        sender: 'member:human', body: 'latest read anchor', topLevel: true, sequence: 5101, occurredAt: '2026-08-21T12:00:00.000Z' }
+      b.readThread.mockResolvedValue({ ok: true, value: { task: { taskRef: 'task:1', channelRef: 'channel:engineering', threadRef: 'thread:1', status: 'todo', resolution: 'open' },
+        thread: { threadRef: 'thread:1', taskRef: 'task:1', revision: 5101 }, claims: [], anchor, anchorMentions: [], facts: [],
+        readThroughSequence: 5101, remainingUnreadCount: 0, consumedDirectMarkers: [] } } as never)
+      b.loadThreadHistory.mockImplementation(async (request: { beforeSequence?: number; limit?: number }) => {
+        const eligible = facts.filter(fact => (fact as { sequence: number }).sequence < (request.beforeSequence ?? 5102))
+        const page = eligible.slice(-(request.limit ?? 20)) as typeof facts
+        return { ok: true as const, value: { task: { taskRef: 'task:1', channelRef: 'channel:engineering', threadRef: 'thread:1', status: 'todo', resolution: 'open' },
+          thread: { threadRef: 'thread:1', taskRef: 'task:1', revision: 5101 }, anchor, anchorMentions: [], claims: [], facts: page,
+          cursor: (page[0] as { sequence: number }).sequence, hasMore: (page[0] as { sequence: number }).sequence > 1 } as never }
+      })
+      b.seedMessageCenterMessages([{
+        workspaceId: 'w1', channelRef: 'channel:engineering', channelName: 'engineering', threadRef: 'thread:1', threadSubject: 'Discussion',
+        messageRef: 'message:ancient', sequence: 1, occurredAt: '2026-08-21T09:00:00.000Z',
+        sender: { memberId: 'member:builder', name: 'builder' }, recipients: [{ memberId: 'member:human', name: 'human' }],
+        excerpt: 'ancient locate target', direction: 'received', via: 'thread',
+      }])
+      fireEvent.click(await b.view.findByRole('button', { name: '消息中心' }))
+      fireEvent.click(await b.view.findByRole('tab', { name: '我的消息' }))
+      const locateRow = await waitFor(() => {
+        const found = b.view.container.querySelector<HTMLElement>('[data-team-messages-message]')
+        expect(found).toBeTruthy()
+        return found!
+      })
+      fireEvent.click(within(locateRow).getByRole('button', { name: '定位到讨论' }))
+      expect(await b.view.findByRole('heading', { name: 'Task #1' })).toBeTruthy()
+      await waitFor(() => {
+        const pages = b.loadThreadHistory.mock.calls.filter(([request]) => request.beforeSequence !== undefined && request.limit === 100)
+        expect(pages).toHaveLength(1)
+        expect(pages[0]?.[0]).toMatchObject({ beforeSequence: 2, limit: 100 })
+      }, { timeout: 20_000 })
+      expect(await b.view.findByText('ancient locate target')).toBeTruthy()
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' }))
+      expect(b.view.queryByText('无法定位这条消息，请先进入讨论再查看。')).toBeNull()
+    } finally {
+      if (originalScrollIntoView === undefined) delete prototype.scrollIntoView
+      else prototype.scrollIntoView = originalScrollIntoView
+      await b.runtime.dispose()
+    }
+  })
+
+  it('stops locating at the actual beginning of history when the old message is missing', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', initialChannels: true,
+      seededMessages: [{ body: 'latest read anchor', occurredAt: '2026-08-21T12:00:00.000Z' }],
+    })
+    const anchor = { messageRef: 'message:latest', channelRef: 'channel:engineering', threadRef: 'thread:1', taskRef: 'task:1',
+      sender: 'member:human', body: 'latest read anchor', topLevel: true, sequence: 201, occurredAt: '2026-08-21T12:00:00.000Z' }
+    b.readThread.mockResolvedValue({ ok: true, value: { task: { taskRef: 'task:1', channelRef: 'channel:engineering', threadRef: 'thread:1', status: 'todo', resolution: 'open' },
+      thread: { threadRef: 'thread:1', taskRef: 'task:1', revision: 201 }, claims: [], anchor, anchorMentions: [], facts: [],
+      readThroughSequence: 201, remainingUnreadCount: 0, consumedDirectMarkers: [] } } as never)
+    b.loadThreadHistory.mockImplementation(async (request: { beforeSequence?: number; limit?: number }) => {
+      const firstSequence = Math.max(1, (request.beforeSequence ?? 202) - (request.limit ?? 20))
+      const facts = Array.from({ length: Math.min(request.limit ?? 20, (request.beforeSequence ?? 202) - 1) }, (_, index) => ({
+        kind: 'activity', sequence: firstSequence + index, occurredAt: '2026-08-21T10:00:00.000Z', activity: {
+          activityRef: `activity:${firstSequence + index}`, kind: 'claim', taskRef: 'task:1', threadRef: 'thread:1',
+          claimRef: `claim:${firstSequence + index}`, actor: 'member:builder', sequence: firstSequence + index,
+        },
+      }))
+      return { ok: true as const, value: { task: { taskRef: 'task:1', channelRef: 'channel:engineering', threadRef: 'thread:1', status: 'todo', resolution: 'open' },
+        thread: { threadRef: 'thread:1', taskRef: 'task:1', revision: 201 }, anchor, anchorMentions: [], claims: [], facts,
+        cursor: firstSequence, hasMore: firstSequence > 1 } } as never
+    })
+    b.seedMessageCenterMessages([{
+      workspaceId: 'w1', channelRef: 'channel:engineering', channelName: 'engineering', threadRef: 'thread:1', threadSubject: 'Discussion',
+      messageRef: 'message:missing', sequence: 1, occurredAt: '2026-08-21T09:00:00.000Z',
+      sender: { memberId: 'member:builder', name: 'builder' }, recipients: [{ memberId: 'member:human', name: 'human' }],
+      excerpt: 'missing locate target', direction: 'received', via: 'thread',
+    }])
+    fireEvent.click(await b.view.findByRole('button', { name: '消息中心' }))
+    fireEvent.click(await b.view.findByRole('tab', { name: '我的消息' }))
+    const locateRow = await waitFor(() => {
+      const found = b.view.container.querySelector<HTMLElement>('[data-team-messages-message]')
+      expect(found).toBeTruthy()
+      return found!
+    })
+    fireEvent.click(within(locateRow).getByRole('button', { name: '定位到讨论' }))
+    expect(await b.view.findByRole('heading', { name: 'Task #1' })).toBeTruthy()
+    await waitFor(() => expect(b.view.getByText('无法定位这条消息，请先进入讨论再查看。')).toBeTruthy())
+    const pages = b.loadThreadHistory.mock.calls.filter(([request]) => request.beforeSequence !== undefined && request.limit === 100)
+    expect(pages).toHaveLength(1)
+    expect(pages[0]?.[0]).toMatchObject({ beforeSequence: 2, limit: 100 })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(b.loadThreadHistory.mock.calls.filter(([request]) => request.beforeSequence !== undefined && request.limit === 100)).toHaveLength(1)
     await b.runtime.dispose()
   })
 

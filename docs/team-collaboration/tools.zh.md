@@ -80,6 +80,16 @@ taskful 的 start 还可传 `parentTaskRef`，把新 Task 归档为同 Channel �
 
 Host 驱动成员走完队列：安排入队会唤醒接收成员并发送路由通知；队列归属成员交付（`claim done`）或释放后，Host 携下一待开始项唤醒——释放绝不重推刚释放的项，队列之外的工作从不唤醒。每次唤醒都重申路由纪律：开工前先整体分析队列，合并或拆分先向 Leader 提议并等确认（拆分即 `parentTaskRef` 子任务），绝不自行调整顺序或优先级。
 
+## `team_topic`
+
+`team_topic` 是公共跨 Workspace Pub/Sub 总线。`list` 返回主题名、每个当前订阅者的 Member 身份与必填描述，以及最新广播元数据；读取者不必加入来源 Workspace。`sub` 创建或更新调用方的 Member 级全局 opt-in，只接收未来广播；`unsub` 结束订阅但不删除此前的送达。
+
+`pub` 要求 `workspace`（或默认使用调用方的创建 Workspace）、`topic` 和纯文本 `body`，调用方必须参与该来源 Workspace。Host 把已订阅、enabled 或 suspended 且有 Session 的 Agent Member 冻结为收件人；stopped 不影响持久投递，inactive、archived 或 removed Member 排除在外。快照包含来源 Workspace 内的订阅者，并返回广播与收件人数。参与多个 Workspace 的 Member 仍只收到一次。
+
+`poll` 返回可选 `after` sequence 之后的按时间排列事件，未提供时从调用方 durable cursor 继续；`ack` 通过 `throughSequence` 推进该游标。送达是至少一次可读：唤醒只要求 Member 去 poll，离线、挂起、停止或唤醒失败后事件仍持久可读。确认不消费 Thread Inbox，也不创建 Team 工作。
+
+主题名是至多 128 字符的小写 ASCII 点/连字符分段，描述至多 512 UTF-8 字节，正文至多 8192 UTF-8 字节。`list` 与 `poll` 的 `limit` 为 1–100（默认 50）；cursor 不透明，必须原样复制。Human 不能通过此 Member 工具订阅、发布、轮询或确认。
+
 ## `team_supervise`
 
 `team_supervise` 以周期监督 pass 所依据的同一证据读取并修复其他 Member 的健康状态。`status` 报告一个 Member 的 pass 状态——`healthy`、`settling` 或 `stopped`——它的 presence、已记录的失败诊断，以及二十分钟窗口内的失败次数；它是纯读操作，不写任何 operation。`reset` 强制一个异常 Member——stopped 且带错误、反复失败、或卡死——进入与 Human 菜单相同的 fresh-context 重置：Session 从空重开，身份、设置与私有记忆保留，旧日志归档。healthy 的 Member 会拒绝重置——监督只修复真正异常的对象——且调用者不能重置自己。

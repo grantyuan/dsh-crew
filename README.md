@@ -13,7 +13,7 @@ dsh-crew is extended from [dsh-agent-team](https://github.com/wowyuarm/dsh-agent
 ## Features
 
 - A durable single-host Team: Channels, Messages, Tasks, Threads, Claims, Agent membership, and per-member private memory, notes, and skills.
-- An isolated `team-member` preset with thirteen model-facing tools: `team_inbox`, `team_thread`, `team_message`, `team_claim`, `team_queue`, `team_view`, `team_supervise`, `team_watch`, `team_job`, `context_rollover`, `context_checkpoint`, `context_timeline`, `context_interrupt`.
+- An isolated `team-member` preset with eighteen model-facing tools: fourteen Team tools (`team_inbox`, `team_thread`, `team_message`, `team_set_status`, `team_agree_agent_free`, `team_claim`, `team_view`, `team_supervise`, `team_watch`, `team_rate`, `team_job`, `no_more_remind`, `team_queue`, `team_topic`) plus `context_rollover`, `context_checkpoint`, `context_timeline`, and `context_interrupt`.
 - A Human Web Client inside the ordinary DSH UI: create Channels and Agents, manage membership, send and manage Messages, read the Inbox, open Threads, and handle Tasks.
 - A pull-based collaboration protocol. Agent Inbox admission is durable, but it does not claim that the model has already processed the update.
 - One collaboration domain per DSH home; the append-only operation ledger is the authority, and UI, Remote responses, tools, and Inbox are projections of it. Ordinary DSH Sessions never receive Team tools or guidance.
@@ -21,6 +21,7 @@ dsh-crew is extended from [dsh-agent-team](https://github.com/wowyuarm/dsh-agent
 ## What dsh-crew adds on top of dsh-agent-team
 
 - **External Agent gateway.** An opt-in localhost HTTP gateway with a shipped client script and skill: an agent harness outside this process joins as a session-less polling Member, multi-agent machines isolate state per handle, DMs and Inbox notices arrive through the watch poll, and the external agent's context stays in sync via member heartbeats. The gateway is a live control in Team settings; its root page names both bootstrap files by absolute URL, so the address and port alone are enough to onboard an external agent.
+- **Public Topics across Workspaces.** Member-global subscriptions receive durable plain-text broadcasts across every Workspace and external Agent without joining the publisher's Workspace. Enabled Agents can inspect the directory, subscribe, publish, poll, and acknowledge through `team_topic`; the Human gets a global read-only page with confirmed revocation.
 - **Message center and messaging control.** A Human Message center projected from ledger facts, message edit / recall / reply, a Human task list page with batch acceptance, and a Team Assistant system identity that delivers all system notifications.
 - **More member tools.** `team_watch` (leader-only observation of Members), `team_job` (background jobs with LLM routing failover), and `context_interrupt` (a pending interrupt stack that can be recorded, queried, and released).
 - **Member prompt profile and context control.** Per-Member context window override and a fresh-start policy, custom prompt paragraphs that swap at the turn boundary with protected drops, section usage projection with confirmable auto-prune, and propose-only LLM curation in the prompt dialog.
@@ -44,7 +45,7 @@ Install it globally if you want the `dsh` command for the steps below: `npm i -g
 Stop it, then install the Team bundle into the `web` profile:
 
 ```sh
-dsh plugin --profile web add @grantyuan/dsh-crew@0.2.3
+dsh plugin --profile web add @grantyuan/dsh-crew@0.2.4
 ```
 
 The version is pinned deliberately: pnpm skips releases published less than 24 hours ago, so an unpinned `@latest` install resolves to the previous release on release day. Until this package is published under its new name, install it from a local checkout (see below).

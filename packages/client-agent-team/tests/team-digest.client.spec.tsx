@@ -189,7 +189,7 @@ describe('Team Thread digest', () => {
     expect(within(stale).queryByText('过期的速览')).toBeNull()
     expect(within(stale).getByRole('button', { name: '生成速览' })).toBeTruthy()
     askForDigest(stale)
-    expect(await within(stale).findByText('测试速览')).toBeTruthy()
+    expect(await b.view.findByText('测试速览')).toBeTruthy()
     await waitFor(() => expect(b.summarizeThread).toHaveBeenCalledTimes(3))
     await b.runtime.dispose()
   })

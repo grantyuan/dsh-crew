@@ -16,6 +16,9 @@ import type {
   AgentTeamSupervisionStatus,
   AgentTeamTaskRef,
   AgentTeamThreadRef,
+  AgentTeamTopicBroadcast,
+  AgentTeamTopicName,
+  AgentTeamTopicSubscription,
 } from '@grantyuan/dsh-crew/types'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { AgentTeamContextAdvice } from '@grantyuan/dsh-crew/types'
@@ -1367,6 +1370,208 @@ const teamQueue = defineTool({
   },
 })
 
+function topicSubscriptionView(subscription: AgentTeamTopicSubscription) {
+  return {
+    memberId: subscription.memberId,
+    handle: subscription.handle,
+    topic: subscription.topic,
+    description: subscription.description,
+    subscribedAt: subscription.subscribedAt,
+    updatedAt: subscription.updatedAt,
+  }
+}
+
+function topicBroadcastView(broadcast: AgentTeamTopicBroadcast) {
+  return {
+    broadcastId: broadcast.broadcastId,
+    sequence: broadcast.sequence,
+    occurredAt: broadcast.occurredAt,
+    sourceWorkspaceId: broadcast.sourceWorkspaceId,
+    publisherMemberId: broadcast.publisherMemberId,
+    topic: broadcast.topic,
+    body: broadcast.body,
+    recipientMemberIds: [...broadcast.recipientMemberIds],
+  }
+}
+
+const topicSubscriptionProperties = {
+  memberId: { type: 'string', required: true },
+  handle: { type: 'string', required: true },
+  topic: { type: 'string', required: true },
+  description: { type: 'string', required: true },
+  subscribedAt: { type: 'string', required: true },
+  updatedAt: { type: 'string', required: true },
+} as const
+
+const topicBroadcastProperties = {
+  broadcastId: { type: 'string', required: true },
+  sequence: { type: 'integer', required: true },
+  occurredAt: { type: 'string', required: true },
+  sourceWorkspaceId: { type: 'string', required: true },
+  publisherMemberId: { type: 'string', required: true },
+  topic: { type: 'string', required: true },
+  body: { type: 'string', required: true },
+  recipientMemberIds: { type: 'array', required: true, items: { type: 'string' } },
+} as const
+
+const topicActionFields = {
+  list: ['action', 'cursor', 'limit'],
+  sub: ['action', 'topic', 'description'],
+  unsub: ['action', 'topic'],
+  pub: ['action', 'workspace', 'topic', 'body'],
+  poll: ['action', 'after', 'limit'],
+  ack: ['action', 'throughSequence'],
+} as const
+
+type TopicAction = keyof typeof topicActionFields
+
+function assertTopicActionFields(action: TopicAction, args: object): void {
+  const allowed = topicActionFields[action] as readonly string[]
+  for (const field of Object.keys(args)) {
+    if (!allowed.includes(field)) throw new Error(`team_topic action=${action} does not accept ${field}`)
+  }
+}
+
+const teamTopic = defineTool({
+  name: 'team_topic',
+  description: 'Use global public Topics to publish or subscribe across every Workspace without joining the publisher\'s Workspace. action=list inspects Topics, current subscriber identities and descriptions, and the latest broadcast; list changes nothing. action=sub opts your Member into one Topic globally (description required) and updates an existing subscription; action=unsub stops future delivery without deleting earlier broadcasts. action=pub publishes from one Workspace you participate in to the enabled or suspended Members subscribed at that instant, including stopped subscribers in your own and other Workspaces; inactive, archived, or removed Members are excluded. workspace is required when you participate in more than one. action=poll reads your durable at-least-once event stream after a sequence; action=ack advances only your Member cursor through a sequence you received. New subscriptions do not backfill old broadcasts. Delivery is readable even while offline, suspended, stopped, or after a failed wakeup, but model execution is not guaranteed; wakeup or poll tells you to poll, never carries the body.',
+  parameters: {
+    action: { type: 'string', required: true, enum: ['list', 'sub', 'unsub', 'pub', 'poll', 'ack'] },
+    topic: { type: 'string', description: 'Public Topic name: lowercase dot- or hyphen-separated segments. Required for sub, unsub, and pub.' },
+    description: { type: 'string', description: 'sub: what your Member will do with broadcasts on this Topic (required).' },
+    workspace: workspaceParam,
+    body: { type: 'string', description: 'pub: plain-text public broadcast body (required).' },
+    cursor: { type: 'string', description: 'list: opaque nextCursor returned by the previous page.' },
+    after: { type: 'integer', description: 'poll: return events after this sequence; omitted resumes from your durable ack cursor.' },
+    limit: { type: 'integer', description: 'list or poll: page size 1..100, default 50.' },
+    throughSequence: { type: 'integer', description: 'ack: highest event sequence you have handled.' },
+  },
+  output: {
+    schema: { type: 'object', additionalProperties: false, properties: {
+      action: { type: 'string', required: true },
+      items: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+        topic: { type: 'string', required: true },
+        subscriptions: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: topicSubscriptionProperties } },
+        latestBroadcast: { type: 'object', additionalProperties: false, properties: topicBroadcastProperties },
+      } } },
+      nextCursor: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
+      subscription: { type: 'object', additionalProperties: false, properties: topicSubscriptionProperties },
+      memberId: { type: 'string' },
+      topic: { type: 'string' },
+      active: { type: 'boolean' },
+      broadcast: { type: 'object', additionalProperties: false, properties: topicBroadcastProperties },
+      broadcastId: { type: 'string' },
+      sequence: { type: 'integer' },
+      recipientCount: { type: 'integer' },
+      cursor: { type: 'integer' },
+      events: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+        cursor: { type: 'integer', required: true },
+        broadcast: { type: 'object', required: true, additionalProperties: false, properties: topicBroadcastProperties },
+      } } },
+      hasMore: { type: 'boolean' },
+      throughSequence: { type: 'integer' },
+    } },
+    render: (_args, value) => {
+      if (value.action === 'list') {
+        const items = value.items ?? []
+        if (items.length === 0) return [{ type: 'text', text: 'No public Topics exist yet. Subscribe with team_topic action=sub topic=... description=...; publishing creates the Topic.' }]
+        return [{ type: 'text', text: [
+          'Public Topics — global across Workspaces',
+          ...items.flatMap(item => [
+            item.topic,
+            ...item.subscriptions.map(subscription => `  @${subscription.handle} (${subscription.memberId}) — ${subscription.description}`),
+            ...(item.latestBroadcast === undefined ? [] : [`  latest broadcast: sequence ${item.latestBroadcast.sequence} · ${item.latestBroadcast.broadcastId}`]),
+          ]),
+          ...(value.nextCursor === undefined ? [] : [`nextCursor: ${String(value.nextCursor)}`]),
+          'Listing changes no subscription. Use action=sub or action=unsub to change your own opt-in.',
+        ].join('\n') }]
+      }
+      if (value.action === 'sub') {
+        const subscription = value.subscription
+        return [{ type: 'text', text: subscription === undefined
+          ? 'Subscription result unavailable.'
+          : [`Subscribed to ${subscription.topic} — @${subscription.handle} (${subscription.memberId})`, `Description: ${subscription.description}`, 'This opt-in is global and receives only future broadcasts. Poll with team_topic action=poll.'].join('\n') }]
+      }
+      if (value.action === 'unsub') {
+        return [{ type: 'text', text: value.active === false
+          ? `Unsubscribed from ${value.topic ?? ''}; earlier deliveries remain readable.`
+          : `Subscription to ${value.topic ?? ''} is active.` }]
+      }
+      if (value.action === 'pub') {
+        return [{ type: 'text', text: [
+          `Published ${value.broadcast?.topic ?? value.topic ?? ''} — ${value.broadcastId ?? value.broadcast?.broadcastId ?? ''} · sequence ${value.sequence ?? value.broadcast?.sequence ?? 0} · ${value.recipientCount ?? value.broadcast?.recipientMemberIds.length ?? 0} recipient(s).`,
+          'The recipient snapshot is durable. Delivery does not guarantee that a model executes now.',
+        ].join('\n') }]
+      }
+      if (value.action === 'poll') {
+        const events = value.events ?? []
+        const lastSequence = events.length === 0 ? undefined : events[events.length - 1]!.cursor
+        return [{ type: 'text', text: [
+          events.length === 0 ? 'No Topic events at this cursor.' : 'Topic events — durable at-least-once readable delivery',
+          ...events.map(event => [
+            `${event.broadcast.topic} · sequence ${event.broadcast.sequence} · ${event.broadcast.broadcastId}`,
+            `Publisher: ${event.broadcast.publisherMemberId} · source Workspace: ${event.broadcast.sourceWorkspaceId} · occurred: ${formatTeamTimestamp(event.broadcast.occurredAt)}`,
+            `Body:\n${event.broadcast.body}`,
+          ].join('\n')),
+          `cursor: ${value.cursor ?? 0}${value.nextCursor === undefined ? '' : ` · nextCursor: ${value.nextCursor}`} · hasMore: ${value.hasMore === true ? 'true' : 'false'}`,
+          lastSequence === undefined
+            ? 'Delivery is at-least-once readable; no event is available to acknowledge.'
+            : `After handling these events, call team_topic action=ack throughSequence=${lastSequence}. Delivery is at-least-once; wakeup does not guarantee model execution.`,
+        ].join('\n') }]
+      }
+      return [{ type: 'text', text: `Acknowledged your Topic cursor through sequence ${value.throughSequence ?? 0}.` }]
+    },
+  },
+  async execute(args, exec) {
+    const agent = exec.agent
+    if (agent === undefined) throw new Error('team_topic requires an Agent session')
+    const action = args.action as TopicAction
+    assertTopicActionFields(action, args)
+    const host = service(agent)
+    const id = requestId(agent.id, exec.callId)
+    if (action === 'list') {
+      const result = host.topicsForAgent(agent, {
+        ...(args.cursor === undefined ? {} : { cursor: args.cursor }),
+        ...(args.limit === undefined ? {} : { limit: args.limit }),
+      })
+      return { action, items: result.items.map(item => ({
+        topic: item.topic,
+        subscriptions: item.subscriptions.map(topicSubscriptionView),
+        ...(item.latestBroadcast === undefined ? {} : { latestBroadcast: topicBroadcastView(item.latestBroadcast) }),
+      })), ...(result.nextCursor === undefined ? {} : { nextCursor: result.nextCursor }) }
+    }
+    if (action === 'sub') {
+      if (args.topic === undefined) throw new Error('team_topic action=sub requires topic')
+      if (args.description === undefined) throw new Error('team_topic action=sub requires description')
+      const result = await host.subscribeTopicForAgent(agent, { requestId: id, topic: args.topic as AgentTeamTopicName, description: args.description })
+      return { action, subscription: topicSubscriptionView(result.subscription), active: result.active }
+    }
+    if (action === 'unsub') {
+      if (args.topic === undefined) throw new Error('team_topic action=unsub requires topic')
+      const result = await host.unsubscribeTopicForAgent(agent, { requestId: id, topic: args.topic as AgentTeamTopicName })
+      return { action, memberId: result.memberId, topic: result.topic, active: result.active }
+    }
+    if (action === 'pub') {
+      if (args.topic === undefined) throw new Error('team_topic action=pub requires topic')
+      if (args.body === undefined) throw new Error('team_topic action=pub requires body')
+      const result = await host.publishTopicForAgent(agent, { requestId: id, workspaceId: workspaceOf(args, agent), topic: args.topic as AgentTeamTopicName, body: args.body })
+      return { action, broadcast: topicBroadcastView(result.broadcast), broadcastId: result.broadcast.broadcastId,
+        sequence: result.broadcast.sequence, recipientCount: result.recipientCount }
+    }
+    if (action === 'poll') {
+      const result = host.pollTopicEventsForAgent(agent, {
+        ...(args.after === undefined ? {} : { after: args.after }),
+        ...(args.limit === undefined ? {} : { limit: args.limit }),
+      })
+      return { action, cursor: result.cursor, events: result.events.map(event => ({ cursor: event.cursor, broadcast: topicBroadcastView(event.broadcast) })),
+        hasMore: result.hasMore, ...(result.nextCursor === undefined ? {} : { nextCursor: result.nextCursor }) }
+    }
+    if (args.throughSequence === undefined) throw new Error('team_topic action=ack requires throughSequence')
+    const result = await host.ackTopicEventsForAgent(agent, { requestId: id, throughSequence: args.throughSequence })
+    return { action, throughSequence: result.throughSequence }
+  },
+})
+
 export function apply(ctx: Context): void {
   ctx.tools.register(teamInbox)
   ctx.tools.register(teamThread)
@@ -1375,6 +1580,7 @@ export function apply(ctx: Context): void {
   ctx.tools.register(teamAgreeAgentFree)
   ctx.tools.register(teamClaim)
   ctx.tools.register(teamQueue)
+  ctx.tools.register(teamTopic)
   ctx.tools.register(teamView)
   ctx.tools.register(teamRate)
   ctx.tools.register(teamSupervise)

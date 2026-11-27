@@ -400,12 +400,17 @@
 .replyTargetCancel {
   background: transparent;
   border: 0;
+  border-radius: var(--dsw-radius-sm, 6px);
   color: var(--dsw-alias-label-tertiary);
   cursor: pointer;
   flex: none;
   font-size: 14px;
   line-height: 18px;
   padding: 0 2px;
+}
+.replyTargetCancel:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 
 .error {

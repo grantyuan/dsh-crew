@@ -30,6 +30,8 @@ import type {
   AgentTeamThread,
   AgentTeamThreadAttention,
   AgentTeamThreadRef,
+  AgentTeamTopicBroadcastId,
+  AgentTeamTopicName,
 } from "./entities.ts"
 
 /** The first durable operation in every Agent Team ledger. */
@@ -64,6 +66,19 @@ export interface AgentTeamMemberAddedOperation extends AgentTeamOperationBase {
 export interface AgentTeamMemberSuspendedOperation extends AgentTeamOperationBase {
   readonly kind: 'team/member-suspended'
   readonly data: { readonly member: AgentTeamAgentMember }
+}
+
+/** Durable change to an Agent's vacation state; Session and context are unchanged. */
+export interface AgentTeamMemberStopChangedOperation extends AgentTeamOperationBase {
+  readonly kind: 'team/member-stop-changed'
+  readonly data: {
+    readonly member: AgentTeamAgentMember
+    readonly claims: readonly AgentTeamClaim[]
+    readonly activities: readonly AgentTeamClaimsReleasedActivity[]
+    readonly tasks: readonly AgentTeamTask[]
+    readonly threads: readonly AgentTeamThread[]
+    readonly inbox: AgentTeamInboxDelta
+  }
 }
 
 /** Durable re-enablement of one suspended Agent Member. */
@@ -732,12 +747,53 @@ export interface AgentTeamMemberWatchStoppedOperation extends AgentTeamOperation
   }
 }
 
+/** Durable creation or description update of one Member-global Topic subscription. */
+export interface AgentTeamTopicSubscribedOperation extends AgentTeamOperationBase {
+  readonly kind: 'team/topic-subscribed'
+  readonly data: {
+    readonly memberId: AgentTeamMemberId
+    readonly topic: AgentTeamTopicName
+    readonly description: string
+  }
+}
+
+/** Durable cancellation of one Member-global Topic subscription. */
+export interface AgentTeamTopicUnsubscribedOperation extends AgentTeamOperationBase {
+  readonly kind: 'team/topic-unsubscribed'
+  readonly data: {
+    readonly memberId: AgentTeamMemberId
+    readonly topic: AgentTeamTopicName
+  }
+}
+
+/** Durable Topic broadcast with its immutable recipient snapshot. */
+export interface AgentTeamTopicPublishedOperation extends AgentTeamOperationBase {
+  readonly kind: 'team/topic-published'
+  readonly data: {
+    readonly sourceWorkspaceId: WorkspaceId
+    readonly publisherMemberId: AgentTeamMemberId
+    readonly topic: AgentTeamTopicName
+    readonly body: string
+    readonly recipientMemberIds: readonly AgentTeamMemberId[]
+  }
+}
+
+/** Private, monotonic Topic consumption progress for one Member. */
+export interface AgentTeamTopicEventsAcknowledgedOperation extends AgentTeamOperationBase {
+  readonly kind: 'team/topic-events-acknowledged'
+  readonly data: {
+    readonly memberId: AgentTeamMemberId
+    readonly throughSequence: number
+  }
+}
+
 /** Closed union of durable Agent Team operations. */
 export type AgentTeamOperation =
   | AgentTeamInitializedOperation
   | AgentTeamChannelCreatedOperation
   | AgentTeamMemberAddedOperation
   | AgentTeamMemberSuspendedOperation
+  | AgentTeamMemberStopChangedOperation
   | AgentTeamMemberResumedOperation
   | AgentTeamMemberArchivedOperation
   | AgentTeamMemberSessionRestartedOperation
@@ -777,4 +833,8 @@ export type AgentTeamOperation =
   | AgentTeamMemberInterruptResolvedOperation
   | AgentTeamMemberWatchStartedOperation
   | AgentTeamMemberWatchStoppedOperation
+  | AgentTeamTopicSubscribedOperation
+  | AgentTeamTopicUnsubscribedOperation
+  | AgentTeamTopicPublishedOperation
+  | AgentTeamTopicEventsAcknowledgedOperation
 

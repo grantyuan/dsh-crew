@@ -55,6 +55,7 @@ export const AGENT_TEAM_TOOL_NAMES = Object.freeze([
   'team_supervise',
   'team_watch',
   'team_job',
+  'team_topic',
   'no_more_remind',
   'context_rollover',
   'context_checkpoint',

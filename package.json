@@ -1,6 +1,6 @@
 {
   "name": "@grantyuan/dsh-crew",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "license": "MIT",
   "description": "A persistent agent team for long-running collaboration in DeepSeek Harness",
   "repository": {
@@ -9,7 +9,7 @@
   },
   "private": false,
   "type": "module",
-  "packageManager": "pnpm@12.18.0",
+  "packageManager": "pnpm@12.23.0",
   "files": [
     "cordis.patch.yml",
     "packages/agent-team/lib/**/*",
@@ -64,6 +64,7 @@
   },
   "dependencies": {
     "@wowyuarm/dsh-context-continuity": "^0.1.6",
+    "pg": "^8.23.1",
     "yaml": "^2.9.1",
     "zod": "4.6.6"
   },
@@ -72,6 +73,7 @@
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.2",
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
     "@types/react": "~18.3.31",
     "@types/react-dom": "~18.3.7",
     "jscpd": "^5.0.16",

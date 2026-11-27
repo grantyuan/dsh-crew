@@ -71,6 +71,9 @@ try {
   // The Host face's second root-install dependency: the legacy settings
   // document parse rides the same chain, for the same reasons as zod above.
   await linkRootDependency('yaml')
+  await linkRootDependency('pg')
+  await mkdir(join(tempPackage, 'node_modules', '@types'), { recursive: true })
+  await symlink(join(projectRoot, 'node_modules', '@types', 'pg'), join(tempPackage, 'node_modules', '@types', 'pg'), process.platform === 'win32' ? 'junction' : 'file')
   // The sibling context-continuity engine is the second external package the
   // Host face imports. The temp package sits inside the harness checkout, so
   // only its own manifest and built declarations travel: copying the checkout

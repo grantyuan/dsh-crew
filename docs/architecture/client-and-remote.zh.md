@@ -30,7 +30,7 @@ sidebar.settings            Team shadow, priority -100
 
 Frame 的 `main` conversation seat 在任何 Team 状态下都保持 shipped —— Human 当前 session，或选中 Member 时的嵌入式 session —— Team 页面从不占据中央；`rightbar` 也始终归 shipped Sidebar，Team 从不 shadow 它。Team 页面经 Sidebar 公开的两段式路径成为其 tab 类型：一段向 `ctx.sidebarRightTabs` 注册 definition，二段把 body 注册进 keyed seat `sidebar.right.pane.tab`，key 就是 definition 自己的 `id`。
 
-Channel 与 Thread 是按地址寻址的 resource（`dsh-resource://team/...`）：整个地址就是 tab 的 content identity，因此同一 Channel 重复打开是 reveal 已有 tab，不同 Channel 则是各自独立的 tab，靠 Sidebar 自身的拆分与浮动机制并览。Tasks 与 Message Center 是无参数 page type，每 pane 去重；session-history 以品牌化 Member id 作为 page params。
+Channel 与 Thread 是按地址寻址的 resource（`dsh-resource://team/...`）：整个地址就是 tab 的 content identity，因此同一 Channel 重复打开是 reveal 已有 tab，不同 Channel 则是各自独立的 tab，靠 Sidebar 自身的拆分与浮动机制并览。Tasks、Topics 与 Message Center 是无参数 page type，每 pane 去重；session-history 以品牌化 Member id 作为 page params。Topics 使用独立的 `team-topics` kind，与 Message Center 中表示 Thread 讨论的 `topics` 视图区分。
 
 因为 shipped Sidebar 在 Team mode 同样拥有右栏，它的 file/resource tabs——以及中央对话里每个点开它们的链接——在 Team 模式与模式外行为完全一致。Team 的每个入口都先写 navigation snapshot（它记住 Team mode 重开的页面），再打开或 reveal 该 face 对应的 tab；列展开由 Sidebar 的 navigation face 在同一步完成。没有挂载 Session surface 时命令会 throw，landing 静默吞下：durable face 照常移动，之后的 Team-mode 进入会重放它。
 
@@ -56,6 +56,8 @@ UI work 的边界如下：
 
 - Human navigation 从 Channels 开始，沿 Workspace → Channel → Thread；真实 Task 是其 Thread 上的 card/header overlay。 Channel composer 默认创建 taskless Thread，并提供默认关闭的「作为任务」控件以原子创建 Task。 taskless Thread 保留 normal read/reply/follow behavior 并进入 Inbox 投影，但在 promotion 前隐藏 Task status、Claims 和 Task-resolution controls。 Promotion 是 durable、non-optimistic 的 Host mutation；成功后 Client 重新读取 Thread 和 supplemental projections，而不是本地合成 Task。
 
+  `messageCenter` 可携带可选的品牌化 `memberId`，读取 Human 专属、只读的所选 Agent 归档。它固定 messages 视图与 incoming 方向，只接受 enabled 且参与当前 Workspace 的目标；即使相关 Channel 后来归档，目标的历史投递仍可读取。搜索、Channel／时间筛选、sequence cursor 与页大小沿用普通中枢的 typed request。Client 从 Agent 行菜单取得 `memberId`，不渲染方向控件与行内回复；打开 Thread 行时把所选 Message 的 sequence 作为 `focusSequence`。私信没有 Thread，因此没有定位操作。时间线／发送者呈现归[消息中枢](../frontend-design/message-center.zh.md#所选-agent-消息归档)所有。
+
   Agent 的创建与编辑对话框携带 handle、description、model 和任务启动上下文块——continue/fresh 策略选择器加一个上下文窗口覆盖输入。该块与 model 走同一套 absent-clears 语义：fresh 策略与解析成功的窗口仅在设置时随请求发送，空输入读作「跟随模型路由窗口」，解析失败的输入渲染本地 alert 并禁用提交。编辑器按「对话框已提交画像与行快照中较新者」回传 `prompt`，纯展示事实编辑因此绝不会因缺省清掉段落，与 `capabilities` 同一模式。
 
   Prompt 对话框是该段落的唯一编辑器：每次打开都重新读取专用的 `memberPromptView` Remote——存储画像加 handle、description、state——渲染一个带实时 UTF-8 字节计数器的 textarea（镜像 Host 的 8192 字节上限），并提交一次 echo 齐全的 member update，把段落合并进读到的画像——`droppedSections` 与 `autoPrune` 得以保留，存储的 model/capabilities/context 覆盖也随行回传（缺席即清除）。非启用状态的 Member 只读渲染；创建表单的段落仅本地暂存，直到 member-added commit。
@@ -80,11 +82,13 @@ UI work 的边界如下：
 
   速览是留在浏览器里的呈现记忆，不是 Team fact：`localStorage` 按 Thread revision 每条存一份，刷新后同一 Thread 状态直接由存储作答、不再付第二次模型调用，只有 revision 真的前进了才强制重读；「重新生成」清掉该 Thread 的存储条目再问一次。
 
+全局 Topic 页不带 Workspace selector，读取 `topics` 与 `topicBroadcasts`，并订阅 `topics` change scope。目录与广播请求使用各自的 request ticket，过期响应不能覆盖较新的筛选或分页结果。广播正文在 `<pre>` 中按转义纯文本渲染，绝不作为 HTML，也不自动链接 Markdown。撤销复用 shipped Modal 的确认、Escape、focus trap 与焦点恢复；它不做乐观更新，只在 Host 提交成功后重读目录。
+
   Human Client 以两种 Human 面形态消费 Host 的 Inbox 投影——频道页的「threadRef → 未读」映射（每次刷新对每个可见 Workspace 发一次 Inbox 调用重建），以及轮询同一切片、宣告 direct 到达的 toast；投影解析好的行时间戳与 `needsHumanDecision` 事实归 [Attention 文档](../team-collaboration/attention-and-messaging.zh.md)所有。Client 绝不维护并行 Inbox authority，两个人类面都不确认任何内容；Agent 的 Inbox 仍是 Host 自己的，经 `team_inbox` 读取。
 
   Thread reads 使用 Host projections（`readThread`、`threadHistory`）和 Host mutations（replies、promotion、Task actions）。 当前 Thread UI 不提供 Attention controls 或 observations；其 Host Remote methods 留给后续自有 UI。 Human 的新消息横幅挂在 frame 的 `shell.overlay` 座位，两种模式下都保持挂载：它监视与频道页未读映射同一份 durable Inbox 投影，每条发给 Human 的 direct 到达都会滑出一条停留十秒的横幅，其操作进入 Team 模式并打开对应 Thread；首次看到积压的那轮只初始化游标，挂载前就已未读的内容不会触发横幅。Agent 编辑器的模型字段新增有序备用路由选择器（添加、排序、移除；清空列表即清除该 pin），Prompt 对话框会原样回显存储列表，其 commit 不会把它清掉。
 
-Browser 会持久化 Team navigation mode、Workspace selection、最近选中的 Channel 或 Thread 以及任务、消息中枢两张列表页的位置（回到 Team 时恢复位置），但不持久化 unread、Attention 与「有什么在等 Human」。哪些 tab 开着、各在哪个 pane、如何分栏，是 shipped Sidebar 自己的 per-Session 持久化——Team 不再保存任何平行的布局 store。
+Browser 会持久化 Team navigation mode、Workspace selection、最近选中的 Channel 或 Thread 以及任务、主题、消息中枢三张列表页的位置（回到 Team 时恢复位置），但不持久化 unread、Attention 与「有什么在等 Human」。哪些 tab 开着、各在哪个 pane、如何分栏，是 shipped Sidebar 自己的 per-Session 持久化——Team 不再保存任何平行的布局 store。
 
 进入 Team mode（以及以 Team mode 完成的启动恢复）会重落 snapshot 所指的最后 face——以 reveal 方式，Sidebar 已持久化该 tab 时只呈现一次；Member 会话仍在时还包括嵌入式 Member 对话（runtime-only 记忆：Member 已续期或移除时不再重开）。离开 Team mode 不回收任何东西：Sidebar 的 tab 是 per-Session 状态，不是 Team chrome。session-history 页的 返回 会关闭自己的 tab——不同于 Thread 的 Back 落回其来源列表或 Channel，它下面没有任何 Team 页面。
 
