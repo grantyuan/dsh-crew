@@ -135,6 +135,14 @@ export interface StoppedTurnTailInfo {
   readonly outcome: StoppedTurnTail
   /** Millisecond stamp of the event the judgement reads; undefined when unknown. */
   readonly at: number | undefined
+  /**
+   * Millisecond stamp of the completing turn's opening event — the instant the
+   * round that produced this stop began. Only the completed branch carries it:
+   * it is the boundary a report scan must start from, so the stop round's own
+   * operations stay inside the window. Undefined elsewhere (or when the log
+   * has no opening event for that turn).
+   */
+  readonly startedAt: number | undefined
 }
 
 /**
@@ -156,18 +164,18 @@ export function classifyStoppedTurnTail(events: readonly StoppedTurnTailEvent[])
     else if (event.type === 'turn/start') lastTurnStart = event
   }
   if (lastTurnEnd === undefined) {
-    if (lastTurnStart === undefined) return { outcome: 'none', at: undefined }
-    return { outcome: 'faulty', at: lastTurnStart.time }
+    if (lastTurnStart === undefined) return { outcome: 'none', at: undefined, startedAt: undefined }
+    return { outcome: 'faulty', at: lastTurnStart.time, startedAt: undefined }
   }
   const reopened = lastTurnStart !== undefined && (lastTurnStart.seq ?? 0) > (lastTurnEnd.seq ?? 0)
   const reason = (lastTurnEnd.data as { reason?: { kind?: string; reason?: { kind?: string } } } | undefined)?.reason
   if (reason?.kind === 'interrupted' || (reason?.kind === 'aborted' && reason.reason?.kind === 'disposed') || reopened) {
-    return { outcome: 'faulty', at: lastTurnEnd.time }
+    return { outcome: 'faulty', at: lastTurnEnd.time, startedAt: undefined }
   }
-  if (reason?.kind !== 'completed') return { outcome: 'none', at: lastTurnEnd.time }
-  if (turnAnnouncedTerminal(events, lastTurnEnd, lastTurnStart)) return { outcome: 'completed', at: lastTurnEnd.time }
+  if (reason?.kind !== 'completed') return { outcome: 'none', at: lastTurnEnd.time, startedAt: undefined }
+  if (turnAnnouncedTerminal(events, lastTurnEnd, lastTurnStart)) return { outcome: 'completed', at: lastTurnEnd.time, startedAt: lastTurnStart?.time }
   const outcome = classifyStoppedRound(lastAssistantShapeBefore(events, lastTurnEnd))
-  return { outcome: outcome === 'other' ? 'none' : outcome, at: lastTurnEnd.time }
+  return { outcome: outcome === 'other' ? 'none' : outcome, at: lastTurnEnd.time, startedAt: lastTurnStart?.time }
 }
 
 /** Whether any assistant round inside the last turn declared a terminal status. */

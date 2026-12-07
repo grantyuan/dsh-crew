@@ -1,5 +1,5 @@
 import { changeBaseline, nextChange } from './helpers/change-stream.ts'
-import { CloseUpgradeState, isPlainStopClose } from './helpers/scripted-close.ts'
+import { CloseUpgradeState, isPlainStopClose, statusCloseChunks } from './helpers/scripted-close.ts'
 import { executeToolCall } from './helpers/tool-call.ts'
 import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6703,6 +6703,97 @@ describe('Agent Team member context control (ticket 01)', () => {
     expect(bodies().find(body => body.includes('Team report check:'))).toContain('scout finished its latest work')
     const liveChief = await waitFor(() => ctx.agents.get(chief.status.member.sessionId)!)
     await waitForIdle(ctx, liveChief)
+    expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
+  })
+
+  it('does not prompt the leader when the completing round itself reports to the leader', async () => {
+    // Regression for the false-positive report check: the completing round
+    // carries its own report — a DM to the leader, then the terminal
+    // team_set_status(idle) — so the round-open boundary (not the turn-end
+    // position, which sits AFTER the report op) must frame the scan window.
+    // Rounds are routed per session here: a leader woken by the member's own
+    // report must not consume the member's closing rounds from the shared
+    // close-upgrade queue, which a plain ScriptedAdapter serves globally.
+    // The harness routes every member's model requests through a wrapper
+    // session ('agent-team:<uuid>' — unique per member, but never the member's
+    // own session id), so scripted rounds are routed by that wrapper id and
+    // upgraded self-contained: the terminal team_set_status declaration rides
+    // the request and the plain text waits in that session's own hold. The
+    // shared closeUpgrade state is bypassed entirely, so a leader woken by the
+    // member's own report can never consume the member's closing rounds.
+    class SessionRoutedAdapter extends ScriptedAdapter {
+      private readonly bySession = new Map<string, StreamChunk[][]>()
+      private readonly heldBySession = new Map<string, StreamChunk[]>()
+      enqueueFor(sessionId: string, response: StreamChunk[]): void {
+        const queue = this.bySession.get(sessionId)
+        if (queue === undefined) this.bySession.set(sessionId, [response])
+        else queue.push(response)
+      }
+      override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        const sessionId = (options as { sessionId?: string }).sessionId
+        if (sessionId !== undefined) {
+          const held = this.heldBySession.get(sessionId)
+          if (held !== undefined) {
+            this.heldBySession.delete(sessionId)
+            this.requests.push(options)
+            this.requestSessions.push(sessionId)
+            yield* held
+            return
+          }
+          const queue = this.bySession.get(sessionId)
+          if (queue !== undefined && queue.length > 0) {
+            const response = queue.shift()!
+            this.requests.push(options)
+            this.requestSessions.push(sessionId)
+            if (isPlainStopClose(response)) {
+              this.heldBySession.set(sessionId, response)
+              yield* statusCloseChunks('idle')
+              return
+            }
+            yield* response
+            return
+          }
+        }
+        yield* super.stream(options)
+      }
+    }
+    const adapter = new SessionRoutedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('liaison-inround-channel'), workspaceId, name: 'engineering', description: 'Engineering work' })
+    const chief = await ctx.agentTeam.addMember({ requestId: requestId('liaison-inround-chief'), workspaceId, handle: 'chief', description: 'Leads the team', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const worker = await ctx.agentTeam.addMember({ requestId: requestId('liaison-inround-worker'), workspaceId, handle: 'scout', description: 'Does the work', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const workerId = worker.status.member.memberId
+    const chiefId = chief.status.member.memberId
+    const designated = await ctx.agentTeam.updateMember({ requestId: requestId('liaison-inround-designate'), memberId: chiefId, handle: 'chief', description: 'Leads the team', leader: true })
+    expect(designated.status.member.leader).toBe(true)
+    // The completing round: the report DM, then the plain close whose
+    // upgrade lands the terminal team_set_status(idle) inside the SAME turn.
+    // The leader woken by the DM gets its own closing round in its own queue.
+    adapter.enqueueFor(worker.status.member.sessionId, toolCallResponse('inround-report', 'team_message', { action: 'dm', memberRef: chiefId, body: 'Report: flaky test traced to the timing fixture; ready for review.' }))
+    adapter.enqueueFor(worker.status.member.sessionId, textResponse('Acknowledged.'))
+    adapter.enqueueFor(chief.status.member.sessionId, textResponse('Noted.'))
+    const started = await ctx.agentTeam.sendMessage({ asTask: true, requestId: requestId('liaison-inround-start'), workspaceId, channelRef: channel.channel.channelRef, body: 'Investigate the flaky test', recipients: [workerId] })
+    if (started.kind !== 'committed') throw new Error(`expected committed start, received ${started.kind}`)
+    const workerAgent = ctx.agents.get(worker.status.member.sessionId)!
+    await waitFor(() => workerAgent.session.ownEvents().some(event => event.type === 'turn/end') ? true : undefined)
+    const bodies = () => ctx.agentTeam.view({ workspaceId }).items.map(item => item.message.body)
+    // The round-open boundary makes the scan window start BEFORE the member's
+    // own report, so the pass must classify the completion as reported. Give
+    // the pass several chances across the settling window: with the buggy
+    // stop-position boundary the check appears at the first tick (verified by
+    // mutation run), while the fixed boundary never posts one. The chain test
+    // beside this one remains the positive control that real unreported
+    // completions still surface.
+    let sawCheck = false
+    for (let tick = 0; tick < 20; tick += 1) {
+      await ctx.agentTeam.runCompletionLiaisonPass(Date.now() + LIAISON_REPORT_GRACE_MS + 1_000)
+      if (bodies().some(body => body.includes('Team report check:'))) {
+        sawCheck = true
+        break
+      }
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+    expect(sawCheck).toBe(false)
     expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
   })
 

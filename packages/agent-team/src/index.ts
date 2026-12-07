@@ -959,6 +959,18 @@ export default class AgentTeam extends TypertRemoteService {
     log: message => { this.ctx.logger.warn(`agent-team: ${message}`) },
   })
   /**
+   * The completion liaison's round boundary per Member: the ledger position
+   * at the opening of the round whose completed stop may open a report-check
+   * episode. Captured on `turn/start` while the declared status is idle or
+   * waiting — the quiet round-open moment — and consumed by the completed-stop
+   * gate. Kept across working rounds, because a wake is answered across
+   * several rounds before the terminal close lands, and the scan must span
+   * all of them. Cleared when consumed, on a free stop, and at Session
+   * teardown. Absent means the round was never tracked: the completed stop
+   * falls back to the stop position, the old behavior.
+   */
+  private readonly reportWindowByMember = new Map<AgentTeamMemberId, number>()
+  /**
    * Output-truncation escalation: a turn the provider cut off at the
    * output-token cap leaves the Member idle on a truncated answer, and the
    * designated leader — not the Host — decides how to proceed. See
@@ -1449,6 +1461,19 @@ export default class AgentTeam extends TypertRemoteService {
           if (event.data.interrupted !== true) this.completionLiaison.onAssistantText(memberId, assistantPlainText(event.data.message.content))
         }
       }
+      // The completion liaison's round boundary: a turn opening while the
+      // Member is idle or waiting (or with no declared status yet) starts the
+      // next completing round, so the ledger position at this instant is the
+      // earliest the report scan may read — the round's own report and its
+      // terminal declaration stay inside the window. A working round keeps an
+      // existing entry: a wake is answered across rounds before the terminal
+      // close lands, and refreshing here would re-hide the answered report.
+      if (event.type === 'turn/start') {
+        const opening = this.requireLedger().getMember(memberId)
+        if (opening === undefined || agentTeamWorkStatusOf(opening) === 'idle' || agentTeamWorkStatusOf(opening) === 'waiting') {
+          this.reportWindowByMember.set(memberId, this.requireLedger().position())
+        }
+      }
       // The stop lane of the guard: a turn that ended is the moment the user
       // sees. A clean completion (the marker) arms the fresh-start policy for
       // the next dispatch; a stop that left work unfinished gets a bounded
@@ -1480,7 +1505,20 @@ export default class AgentTeam extends TypertRemoteService {
           // stop is off duty, so neither summons a report check or a push.
           const declared = this.requireLedger().getMember(memberId)
           if (declared !== undefined && (agentTeamWorkStatusOf(declared) === 'idle' || agentTeamWorkStatusOf(declared) === 'waiting')) {
-            this.completionLiaison.onCompletedStop(memberId, this.requireLedger().position())
+            // The scan starts at the completing round's OPENING boundary, not
+            // the stop position: the stop round's own operations — the
+            // terminal team_set_status and any report the Member addressed
+            // before it — sit inside the window, so a report sent in the same
+            // round that closed the work is seen. The position-at-stop
+            // boundary started past those operations and demanded a report
+            // that had just been delivered. An untracked round (a Session
+            // restored mid-log) falls back to the stop position.
+            this.completionLiaison.onCompletedStop(memberId, this.reportWindowByMember.get(memberId) ?? this.requireLedger().position())
+            this.reportWindowByMember.delete(memberId)
+          } else if (declared !== undefined && agentTeamWorkStatusOf(declared) === 'free') {
+            // Off duty: the round's window is spent without a report-check
+            // episode ever being owed.
+            this.reportWindowByMember.delete(memberId)
           }
         }
       }
@@ -1509,6 +1547,7 @@ export default class AgentTeam extends TypertRemoteService {
       this.memberRuntime.forgetMember(memberId)
       this.responseGuard.forgetMember(memberId)
       this.truncationEscalation.forgetMember(memberId)
+      this.reportWindowByMember.delete(memberId)
       this.clearMemberNotificationState(memberId)
       // The Agent may still be running against the detached Session; its
       // disposal is the same cleanup suspend performs. The store's dispose
@@ -7895,9 +7934,14 @@ export default class AgentTeam extends TypertRemoteService {
             && tail.at !== undefined
             && Date.now() - tail.at <= BOOT_FAULT_REMINDER_WINDOW_MS
             && !pendingDirect) {
+            // The same round-opening boundary rule as the live path: when the
+            // restored log exposes the completing turn's opening instant, scan
+            // from there so the stop round's own report stays inside the
+            // window; only a log without that event stands in the stop
+            // instant, as before.
             this.completionLiaison.onCompletedStop(
               member.memberId,
-              this.requireLedger().positionAtOccurredAt(new Date(tail.at).toISOString()),
+              this.requireLedger().positionAtOccurredAt(new Date(tail.startedAt ?? tail.at).toISOString()),
               tail.at,
             )
           }

@@ -11,9 +11,11 @@
  * - if the Workspace has an enabled designated leader other than the Member
  *   itself, and the Member addressed no report to that leader after finishing
  *   (a Channel message naming the leader or a DM — the scan runs over the
- *   ledger tail since the completion), the Host posts one report-check notice
- *   for the leader, so unfinished coordination surfaces immediately instead
- *   of waiting for the whole Team to idle;
+ *   ledger tail since the completing round OPENED, so the report the Member
+ *   addressed inside that round — before its own terminal declaration —
+ *   counts), the Host posts one report-check notice for the leader, so
+ *   unfinished coordination surfaces immediately instead of waiting for the
+ *   whole Team to idle;
  * - if the Workspace has no such leader, the Host pushes the Workspace's
  *   open Tasks directly to the Member itself and lets it decide autonomously
  *   whether to continue. The push states one contract: a Member that declines
@@ -107,7 +109,12 @@ export interface CompletionLiaisonOptions {
   readonly presenceOf: (memberId: AgentTeamMemberId) => 'available' | 'working' | 'error' | 'unavailable'
   /** The enabled designated leader of one Workspace, or undefined. */
   readonly leaderOf: (workspaceId: WorkspaceId) => LiaisonLeader | undefined
-  /** True when the Member addressed the Leader (a Channel message naming them or a DM) at or after the completion. */
+  /**
+   * True when the Member addressed the Leader (a Channel message naming them
+   * or a DM) at or after the opening of the Member's completing round — the
+   * boundary the Host captured when the round began, so the round's own
+   * report is inside the scan.
+   */
   readonly reportedToLeaderSince: (memberId: AgentTeamMemberId, leaderId: AgentTeamMemberId, sinceSequence: number) => boolean
   /** The Workspace's open Tasks at pass time; an empty list never pushes. */
   readonly openTasksIn: (workspaceId: WorkspaceId) => readonly ContinuationTask[]
@@ -197,8 +204,14 @@ export class CompletionLiaison {
   /**
    * Observe one completed stop: it closes any open Task-push decision
    * (a captured refusal is relayed and suppresses all later pushes for this
-   * process) and opens one fresh report-check episode. `completedAt` carries
-   * the stop's own timestamp for a boot-retroactive episode — a Member whose
+   * process) and opens one fresh report-check episode. `sinceSequence` is the
+   * ledger boundary the report scan reads from — the position at which the
+   * completing round OPENED, which the Host captures when the turn begins
+   * while the Member is idle or waiting (or the stop position itself when the
+   * round was never tracked, e.g. a Session restored mid-log). The stop
+   * round's own operations, including the terminal declaration and any report
+   * addressed before it, sit inside the window. `completedAt` carries the
+   * stop's own timestamp for a boot-retroactive episode — a Member whose
    * completed stop was cut across a Host restart still earns its report check
    * once the new process is watching; live callers leave it at now. The caller
    * gates on the declared status: only `idle` and `waiting` stops reach this
