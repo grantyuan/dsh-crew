@@ -1964,6 +1964,59 @@ export interface AgentTeamTopicRevokeSubscriptionRequest {
   readonly topic: AgentTeamTopicName
 }
 
+/** Human intent to star or unstar one Thread for the in-Channel favorites page. */
+export interface AgentTeamThreadFavoriteSetRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly workspaceId: WorkspaceId
+  readonly threadRef: AgentTeamThreadRef
+  readonly favorite: boolean
+}
+
+/**
+ * Result of committing one Thread favorite toggle. A toggle to the state the
+ * Thread already holds commits nothing and carries no receipt, mirroring the
+ * Thread read's empty-delta answer.
+ */
+export interface AgentTeamThreadFavoriteSetResult {
+  readonly receipt?: AgentTeamOperationReceipt
+  readonly threadRef: AgentTeamThreadRef
+  readonly favorite: boolean
+  /** Wall-clock instant of the favorite mark; absent for an un-favorite or a no-op. */
+  readonly favoritedAt?: string
+}
+
+/** Human query for the Threads starred in one Workspace, optionally narrowed to one Channel. */
+export interface AgentTeamThreadFavoritesRequest {
+  readonly workspaceId: WorkspaceId
+  readonly channelRef?: AgentTeamChannelRef
+  /** Exclusive lower bound over favorite order; omit for the newest favorites. */
+  readonly cursor?: number
+  readonly limit?: number
+}
+
+/** One starred Thread, enriched with the Channel and Task context its row renders. */
+export interface AgentTeamThreadFavorite {
+  readonly workspaceId: WorkspaceId
+  readonly channelRef: AgentTeamChannelRef
+  readonly channelName: string
+  readonly threadRef: AgentTeamThreadRef
+  readonly taskRef?: AgentTeamTaskRef
+  readonly taskNumber?: number
+  /** Bounded preview of the Thread anchor Message; empty when the anchor has no text. */
+  readonly subject: string
+  readonly favoritedAt: string
+  readonly lastOccurredAt: string
+  readonly messageCount: number
+  /** Ledger sequence of the favorite mark; the pagination cursor sorts on this. */
+  readonly favoritedSequence: number
+}
+
+export interface AgentTeamThreadFavorites {
+  readonly favorites: readonly AgentTeamThreadFavorite[]
+  readonly hasMore: boolean
+  readonly cursor?: number
+}
+
 /** Subscribe to lightweight invalidations; each connection starts with a current baseline. */
 export interface AgentTeamChangesRequest {
   /** Omit to observe every shared projection change. */

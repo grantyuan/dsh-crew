@@ -26,3 +26,76 @@
   max-height: min(65vh, 520px);
   overflow-y: auto;
 }
+
+/* The 消息 timeline and the 收藏 bookmark list are two panels of one channel,
+   so the switch lives with the channel header instead of becoming a tab. */
+.viewSwitch {
+  margin-top: 10px;
+}
+
+.favoritesBar {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.favoritesBar h2 {
+  font-size: 14px;
+  margin: 0;
+}
+
+.favoriteList {
+  display: grid;
+  gap: 6px;
+}
+
+.favoriteRow {
+  align-items: center;
+  background: var(--dsw-alias-bg-skeleton);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.favoriteRow:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.favoriteMain {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+}
+
+.favoriteSubject {
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.favoriteMeta {
+  color: var(--dsw-alias-label-tertiary);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 6px;
+  line-height: 18px;
+}
+
+.favoriteMeta span + span::before {
+  content: '·';
+  margin-right: 6px;
+}

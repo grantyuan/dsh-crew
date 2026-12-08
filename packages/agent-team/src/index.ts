@@ -243,6 +243,10 @@ import type {
   AgentTeamThreadAttentionStatus,
   AgentTeamThreadFact,
   AgentTeamThreadDigest,
+  AgentTeamThreadFavoriteSetRequest,
+  AgentTeamThreadFavoriteSetResult,
+  AgentTeamThreadFavorites,
+  AgentTeamThreadFavoritesRequest,
   AgentTeamThreadHistory,
   AgentTeamThreadHistoryRequest,
   AgentTeamThreadReadFact,
@@ -5367,6 +5371,27 @@ export default class AgentTeam extends TypertRemoteService {
   threadObservations(request: AgentTeamThreadObservationsRequest): AgentTeamThreadObservations {
     this.requireWorkspace(request.workspaceId)
     return this.requireLedger().threadObservations(agentTeamHumanActor(), request)
+  }
+
+  /** Human-starred Threads, most recently starred first; a private bookmark list. */
+  @Remote('threadFavorites')
+  threadFavorites(request: AgentTeamThreadFavoritesRequest): AgentTeamThreadFavorites {
+    this.requireWorkspace(request.workspaceId)
+    return this.requireLedger().threadFavorites(agentTeamHumanActor(), request)
+  }
+
+  /**
+   * Star or un-star one Thread for the Human. The mark is Human-private: it
+   * commits a ledger operation but wakes nobody, and a toggle that matches the
+   * current state commits nothing.
+   */
+  @Remote('setThreadFavorite')
+  async setThreadFavorite(request: AgentTeamThreadFavoriteSetRequest): Promise<AgentTeamThreadFavoriteSetResult> {
+    const actor = this.humanCall(request.workspaceId)
+    const result = await this.requireLedger().setThreadFavorite({ ...request, actor })
+    const receipt = result.committed ? result.value.receipt : undefined
+    if (receipt !== undefined) this.emitCommitted(receipt)
+    return result.value
   }
 
   /** Human's non-mutating bounded Thread history. */

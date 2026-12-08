@@ -71,6 +71,10 @@ import type {
   AgentTeamThreadHistoryRequest,
   AgentTeamThreadObservations,
   AgentTeamThreadObservationsRequest,
+  AgentTeamThreadFavoriteSetRequest,
+  AgentTeamThreadFavoriteSetResult,
+  AgentTeamThreadFavorites,
+  AgentTeamThreadFavoritesRequest,
   AgentTeamThreadReadRequest,
   AgentTeamThreadReadResult,
   AgentTeamTopicBroadcastsRequest,
@@ -272,6 +276,10 @@ export type TeamPagePayload = PropsRuntime<'rightbar'> & PropsLocale<'team'> & T
   revokeTopicSubscription: (request: AgentTeamTopicRevokeSubscriptionRequest) => Promise<RemoteResult<AgentTeamTopicUnsubscribeResult>>
   /** Human-only Thread Attention observations; the Thread composer ranks the returned followers first. */
   threadObservations: (request: AgentTeamThreadObservationsRequest) => Promise<RemoteResult<AgentTeamThreadObservations>>
+  /** Human-only Thread bookmark list; the Channel page renders the 收藏 view from it. */
+  threadFavorites: (request: AgentTeamThreadFavoritesRequest) => Promise<RemoteResult<AgentTeamThreadFavorites>>
+  /** Human-only favorite toggle for one Thread; commits a ledger operation unless it matches current state. */
+  setThreadFavorite: (request: AgentTeamThreadFavoriteSetRequest) => Promise<RemoteResult<AgentTeamThreadFavoriteSetResult>>
   /** Human one-shot plain-language Thread digest: propose-only, commits nothing. */
   summarizeThread: (request: AgentTeamSummarizeThreadRequest, signal?: AbortSignal) => Promise<RemoteResult<AgentTeamSummarizeThreadResult>>
   /** Agent-card session jump, shared by every slot; message member chips reuse it. */

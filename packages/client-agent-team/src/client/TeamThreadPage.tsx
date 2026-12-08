@@ -60,6 +60,9 @@ interface TeamThreadPageProps {
   readonly readThread: TeamPagePayload['readThread']
   readonly loadThreadHistory: TeamPagePayload['loadThreadHistory']
   readonly threadObservations: TeamPagePayload['threadObservations']
+  /** Human bookmark reads/writes backing the header star. */
+  readonly threadFavorites: TeamPagePayload['threadFavorites']
+  readonly setThreadFavorite: TeamPagePayload['setThreadFavorite']
   readonly summarizeThread: TeamPagePayload['summarizeThread']
   readonly subscribeChanges: TeamPagePayload['subscribeChanges']
   readonly loadMembers: TeamPagePayload['loadMembers']
@@ -142,7 +145,7 @@ function readMeta(facts: readonly AgentTeamThreadReadFact[]): ReadonlyMap<Thread
 export function TeamThreadPage(props: TeamThreadPageProps) {
   const {
     workspaceId, humanName, humanAvatarUrl, channelRef, taskRef, threadRef, taskNumber, threadOrigin, focusSequence, locateMessageRef, locateMemberId, backFromThread, selectChannel, selectThread, resolveTaskRefs, resolveThreadRefs, openMemberSession, putAttachment,
-    loadChannels, readThread, loadThreadHistory, threadObservations, summarizeThread,
+    loadChannels, readThread, loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, summarizeThread,
     subscribeChanges, loadMembers, drafts, getAttachment, reply, editMessage, recallMessage, changeTask, promoteThread, t,
   } = props
   const threadRequest = { threadRef, ...(taskRef === undefined ? {} : { taskRef }) }
@@ -203,6 +206,11 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string>()
   const mountedRef = useRef(false)
+  // Star state: unknown until the first favorites read lands, so the button
+  // stays disabled instead of flashing the wrong glyph.
+  const [favorited, setFavorited] = useState(false)
+  const [favoriteLoaded, setFavoriteLoaded] = useState(false)
+  const [favoritePending, setFavoritePending] = useState(false)
   const currentFactsRef = useRef<readonly AgentTeamThreadFact[]>([])
   const sequenceRef = useRef(0)
   const readRequestIdRef = useRef<AgentTeamRequestId>(mintRequestId())
@@ -241,6 +249,41 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
       if (projectionRef.current?.remainingUnreadCount === snapshot.remainingUnreadCount) return
     }
     setAutoReadExhausted(true)
+  }
+
+  // Star membership is a human bookmark, not thread state: one read per mount
+  // decides the glyph, and the toggle is non-optimistic so a rejected write
+  // leaves the star where it was.
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const result = await threadFavorites({ workspaceId, limit: 100 })
+        if (cancelled || !mountedRef.current) return
+        if (!result.ok) return
+        setFavorited(result.value.favorites.some(favorite => favorite.threadRef === threadRef))
+        setFavoriteLoaded(true)
+      } catch {
+        // A failed read leaves the star disabled rather than lying about state.
+      }
+    })()
+    return () => { cancelled = true }
+  }, [threadRef, workspaceId, threadFavorites])
+
+  const toggleFavorite = async (): Promise<void> => {
+    if (favoritePending || !favoriteLoaded) return
+    const next = !favorited
+    setFavoritePending(true)
+    try {
+      const result = await setThreadFavorite({ requestId: mintRequestId(), workspaceId, threadRef, favorite: next })
+      if (!mountedRef.current) return
+      if (result.ok) setFavorited(next)
+      else setStatusMessage(result.error.message)
+    } catch (cause) {
+      if (mountedRef.current) setStatusMessage(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (mountedRef.current) setFavoritePending(false)
+    }
   }
 
   const readCurrent = async (newRequest = false): Promise<boolean> => {
@@ -1022,6 +1065,15 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
           {task.resolution === 'open'
             ? <Button size="sm" variant="outline" disabled={pending} onClick={() => { void mutateTask('close') }}>{t('closeTask')}</Button>
             : <Button size="sm" variant="primary" disabled={pending} onClick={() => { void mutateTask('reopen') }}>{t('reopenTask')}</Button>}
+        </div>}
+        {!archivedLocate && thread !== undefined && <div className={css.headerActions}>
+          <Button size="sm" variant="outline" disabled={favoritePending || !favoriteLoaded}
+            aria-pressed={favorited}
+            aria-label={favorited ? t('unfavoriteThread') : t('favoriteThread')}
+            icon={<span aria-hidden="true">{favorited ? '★' : '☆'}</span>}
+            onClick={() => { void toggleFavorite() }}>
+            {favoritePending ? t('favoritingThread') : favorited ? t('unfavoriteThread') : t('favoriteThread')}
+          </Button>
         </div>}
       </header>
       {risks.length > 0 && <section className={threadCss.riskSection} aria-label={t('runtimeRisk')}>

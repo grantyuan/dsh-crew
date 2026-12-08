@@ -166,6 +166,12 @@ import type {
   AgentTeamThreadAttentionResult,
   AgentTeamThreadAttentionStatus,
   AgentTeamThreadFact,
+  AgentTeamThreadFavorite,
+  AgentTeamThreadFavoriteSetOperation,
+  AgentTeamThreadFavoriteSetRequest,
+  AgentTeamThreadFavoriteSetResult,
+  AgentTeamThreadFavorites,
+  AgentTeamThreadFavoritesRequest,
   AgentTeamThreadHistory,
   AgentTeamThreadHistoryRequest,
   AgentTeamThreadReadFact,
@@ -649,6 +655,10 @@ export interface AgentTeamAuthorizedTopicRevokeSubscriptionRequest extends Agent
   readonly actor: AgentTeamHumanActor
 }
 
+export interface AgentTeamAuthorizedThreadFavoriteSetRequest extends AgentTeamThreadFavoriteSetRequest {
+  readonly actor: AgentTeamHumanActor
+}
+
 export interface AgentTeamAuthorizedWatchMemberRequest extends AgentTeamWatchMemberRequest {
   readonly actor: AgentTeamMemberActor
 }
@@ -816,6 +826,8 @@ interface Projection {
   readonly memberTopicBroadcasts: Map<AgentTeamMemberId, readonly AgentTeamTopicBroadcast[]>
   /** Private monotonic Topic consumption cursor per Member. */
   readonly topicCursors: Map<AgentTeamMemberId, AgentTeamTopicCursor>
+  /** Human-private Thread favorites per starring Member, keyed by favorited Thread; rebuilt by replay. */
+  readonly threadFavorites: Map<AgentTeamMemberId, Map<AgentTeamThreadRef, AgentTeamThreadFavoriteMark>>
 }
 
 /** Minimal replay-time Attention observation; the read projection adds the current Task ref. */
@@ -823,6 +835,12 @@ interface AgentTeamAttentionObservation {
   readonly sequence: number
   readonly memberId: AgentTeamMemberId
   readonly action: 'follow' | 'unfollow'
+}
+
+/** Minimal replay-time favorite mark; the read projection enriches it with Channel and Task context. */
+interface AgentTeamThreadFavoriteMark {
+  readonly favoritedAt: string
+  readonly sequence: number
 }
 
 function emptyProjection(): Projection {
@@ -837,7 +855,8 @@ function emptyProjection(): Projection {
     threadsByWriter: new Map(),
     directMarkersByMember: new Map(), activityMarkersByMember: new Map(), observationsByThread: new Map(),
     watches: new Map(), watchByPair: new Map(), queues: new Map(), queueByTask: new Map(), questionAnalysesByMessage: new Map(),
-    topicSubscriptions: new Map(), topicBroadcasts: new Map(), topicBroadcastIdsByName: new Map(), memberTopicBroadcasts: new Map(), topicCursors: new Map<AgentTeamMemberId, AgentTeamTopicCursor>() }
+    topicSubscriptions: new Map(), topicBroadcasts: new Map(), topicBroadcastIdsByName: new Map(), memberTopicBroadcasts: new Map(), topicCursors: new Map<AgentTeamMemberId, AgentTeamTopicCursor>(),
+    threadFavorites: new Map<AgentTeamMemberId, Map<AgentTeamThreadRef, AgentTeamThreadFavoriteMark>>() }
 }
 
 /**
@@ -3199,6 +3218,35 @@ export class AgentTeamLedger {
     })
   }
 
+  setThreadFavorite(request: AgentTeamAuthorizedThreadFavoriteSetRequest): Promise<AgentTeamLedgerResult<AgentTeamThreadFavoriteSetResult>> {
+    return this.enqueue(async () => {
+      const existing = this.state.byRequest.get(request.requestId)
+      if (existing !== undefined) {
+        this.assertSameThreadFavorite(existing, request)
+        if (existing.kind !== 'team/thread-favorite-set') throw new Error(`requestId collision for Thread favorite: '${request.requestId}'`)
+        return this.resolved(this.threadFavoriteResult(existing))
+      }
+      this.assertHumanActor(request.actor)
+      const thread = this.state.threads.get(request.threadRef)
+      const channelRef = thread === undefined ? undefined : this.channelRefForThread(request.threadRef)
+      const channel = channelRef === undefined ? undefined : this.state.channels.get(channelRef)
+      if (thread === undefined || channelRef === undefined || channel === undefined
+        || channel.workspaceId !== request.workspaceId) throw new Error('invalid Thread favorite target')
+      const priorMark = this.state.threadFavorites.get(request.actor.memberId)?.get(request.threadRef)
+      if (request.favorite === (priorMark !== undefined)) {
+        // A no-op toggle commits nothing; the reply still reports the desired state.
+        return this.resolved(Object.freeze({ threadRef: request.threadRef, favorite: request.favorite }))
+      }
+      const operation: AgentTeamThreadFavoriteSetOperation = Object.freeze({
+        ...this.operationBase(request, this.nextSequence()), kind: 'team/thread-favorite-set',
+        data: Object.freeze({ workspaceId: request.workspaceId, memberId: request.actor.memberId, threadRef: request.threadRef, favorite: request.favorite }),
+      })
+      await this.table.put(operation.operationId, operation)
+      this.apply(operation)
+      return this.committed(this.threadFavoriteResult(operation))
+    })
+  }
+
   publishTopic(request: AgentTeamAuthorizedTopicPublishRequest): Promise<AgentTeamLedgerResult<AgentTeamTopicPublishResult>> {
     return this.enqueue(async () => {
       const existing = this.state.byRequest.get(request.requestId)
@@ -3351,6 +3399,19 @@ export class AgentTeamLedger {
       || existing.data.memberId !== request.actor.memberId || existing.data.throughSequence !== request.throughSequence) {
       throw new Error(`requestId collision for Topic acknowledgement: '${request.requestId}'`)
     }
+  }
+
+  private assertSameThreadFavorite(existing: AgentTeamOperation, request: AgentTeamAuthorizedThreadFavoriteSetRequest): void {
+    if (existing.kind !== 'team/thread-favorite-set' || existing.actor.kind !== 'human' || existing.actor.memberId !== request.actor.memberId
+      || existing.data.workspaceId !== request.workspaceId || existing.data.memberId !== request.actor.memberId
+      || existing.data.threadRef !== request.threadRef || existing.data.favorite !== request.favorite) {
+      throw new Error(`requestId collision for Thread favorite: '${request.requestId}'`)
+    }
+  }
+
+  private threadFavoriteResult(operation: AgentTeamThreadFavoriteSetOperation): AgentTeamThreadFavoriteSetResult {
+    return Object.freeze({ receipt: this.receipt(operation), threadRef: operation.data.threadRef, favorite: operation.data.favorite,
+      ...(operation.data.favorite ? { favoritedAt: operation.occurredAt } : {}) })
   }
 
   private topicSubscriptionResult(operation: AgentTeamTopicSubscribedOperation): AgentTeamTopicSubscribeResult {
@@ -3970,6 +4031,44 @@ export class AgentTeamLedger {
       .map(event => Object.freeze({ sequence: event.sequence, threadRef, ...(task === undefined ? {} : { taskRef: task.taskRef }),
         memberId: event.memberId, action: event.action }))
     return Object.freeze({ items: Object.freeze(observations), followers: Object.freeze([...this.state.attentionByThread.get(threadRef) ?? []]) })
+  }
+
+  threadFavorites(actor: AgentTeamHumanActor, request: AgentTeamThreadFavoritesRequest): AgentTeamThreadFavorites {
+    this.assertHumanActor(actor)
+    const limit = request.limit ?? 50
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('favorite limit must be an integer between 1 and 100')
+    const cursor = request.cursor ?? Number.MAX_SAFE_INTEGER
+    if (!Number.isSafeInteger(cursor) || cursor < 1) throw new Error('favorite cursor must be a positive integer')
+    const marks = this.state.threadFavorites.get(actor.memberId)
+    if (marks === undefined || marks.size === 0) return Object.freeze({ favorites: Object.freeze([]), hasMore: false })
+    const taskNumbers = this.taskNumbers(request.workspaceId)
+    const rows: AgentTeamThreadFavorite[] = []
+    for (const [threadRef, mark] of marks) {
+      const thread = this.state.threads.get(threadRef)
+      if (thread === undefined) continue
+      const channelRef = this.channelRefForThread(threadRef)
+      if (channelRef === undefined) continue
+      const channel = this.state.channels.get(channelRef)
+      if (channel === undefined || channel.workspaceId !== request.workspaceId) continue
+      if (request.channelRef !== undefined && channel.channelRef !== request.channelRef) continue
+      const task = thread.taskRef === undefined ? undefined : this.state.tasks.get(thread.taskRef)
+      const facts = this.threadFacts(threadRef)
+      const newest = facts.at(-1)
+      rows.push(Object.freeze({
+        workspaceId: request.workspaceId, channelRef, channelName: channel.name, threadRef,
+        ...(task === undefined ? {} : { taskRef: task.taskRef }),
+        ...(task === undefined ? {} : { taskNumber: taskNumbers.get(task.taskRef) ?? 0 }),
+        subject: boundedAnchorPreview(this.threadAnchor(threadRef)), favoritedAt: mark.favoritedAt,
+        lastOccurredAt: newest === undefined ? mark.favoritedAt : newest.occurredAt,
+        messageCount: this.state.messageCountByThread.get(threadRef) ?? 0,
+        favoritedSequence: mark.sequence,
+      }))
+    }
+    const ordered = rows.sort((left, right) => right.favoritedSequence - left.favoritedSequence || left.threadRef.localeCompare(right.threadRef))
+      .filter(row => row.favoritedSequence < cursor)
+    const page = ordered.slice(0, limit)
+    return Object.freeze({ favorites: Object.freeze(page), hasMore: ordered.length > page.length,
+      ...(page.length === 0 ? {} : { cursor: page.at(-1)!.favoritedSequence }) })
   }
 
   /** Every operation carrying an inbox delta drives the Inbox projection; the payload shape decides, not a per-kind list. */
@@ -4866,6 +4965,11 @@ export class AgentTeamLedger {
         // A read advances only the reader's private watermark; no projection
         // visible to other participants changes, so nobody is woken.
         return []
+      case 'team/thread-favorite-set':
+        // A favorite is the starring Human's private bookmark: no shared
+        // projection moves, so nobody is woken — the client refetches the
+        // favorites page on demand.
+        return []
       case 'team/dm-sent':
         // DMs are durable archive deliveries even though they create no Thread.
         return [{ kind: 'workspace', workspaceId: operation.data.workspaceId }]
@@ -4889,7 +4993,8 @@ export class AgentTeamLedger {
   /** Members whose Inbox projection may have changed; the Host notifies only live ones. */
   affectedMembersOf(operation: AgentTeamOperation): readonly AgentTeamMemberId[] {
     if (operation.kind === 'team/topic-subscribed' || operation.kind === 'team/topic-unsubscribed'
-      || operation.kind === 'team/topic-published' || operation.kind === 'team/topic-events-acknowledged') return []
+      || operation.kind === 'team/topic-published' || operation.kind === 'team/topic-events-acknowledged'
+      || operation.kind === 'team/thread-favorite-set') return []
     const members = new Set<AgentTeamMemberId>()
     const delta = this.attentionDelta(operation)
     if (delta !== undefined) {
@@ -4975,6 +5080,7 @@ export class AgentTeamLedger {
       case 'team/question-analyzed':
       case 'team/channel-member-added':
       case 'team/thread-read':
+      case 'team/thread-favorite-set':
       case 'team/dm-sent':
       case 'team/topic-subscribed':
       case 'team/topic-unsubscribed':
@@ -5397,6 +5503,22 @@ export class AgentTeamLedger {
         if (!isDeepStrictEqual(data, expectedData)) throw new Error('invalid Thread read receipt')
       }
       this.validateInboxDelta(data.inbox, projection, refs)
+      return
+    }
+    if (operation.kind === 'team/thread-favorite-set') {
+      assertHuman()
+      const data = operation.data
+      if (data.memberId !== operation.actor.memberId) throw new Error('Thread favorite has wrong actor')
+      const thread = projection.threads.get(data.threadRef)
+      const channelRef = thread === undefined ? undefined : this.channelRefForThreadFrom(projection, data.threadRef)
+      const channel = channelRef === undefined ? undefined : projection.channels.get(channelRef)
+      if (thread === undefined || channelRef === undefined || channel === undefined
+        || channel.workspaceId !== data.workspaceId) throw new Error('invalid Thread favorite target')
+      // A committed favorite only ever flips state: starring requires the
+      // Thread to be unstarred at this record's prior projection, and an
+      // un-star requires the mark to exist. A no-op toggle commits nothing.
+      const priorMark = projection.threadFavorites.get(data.memberId)?.get(data.threadRef)
+      if (data.favorite ? priorMark !== undefined : priorMark === undefined) throw new Error('invalid Thread favorite transition')
       return
     }
     if (operation.kind === 'team/thread-promoted') {
@@ -6317,6 +6439,18 @@ export class AgentTeamLedger {
     }
     if (operation.kind === 'team/topic-events-acknowledged') {
       target.topicCursors.set(operation.data.memberId, topicCursor(operation.data.throughSequence))
+      return
+    }
+    if (operation.kind === 'team/thread-favorite-set') {
+      const { memberId, threadRef } = operation.data
+      const marks = target.threadFavorites.get(memberId) ?? new Map<AgentTeamThreadRef, AgentTeamThreadFavoriteMark>()
+      if (operation.data.favorite) {
+        marks.set(threadRef, Object.freeze({ favoritedAt: operation.occurredAt, sequence: operation.sequence }))
+      } else {
+        marks.delete(threadRef)
+      }
+      if (marks.size === 0) target.threadFavorites.delete(memberId)
+      else target.threadFavorites.set(memberId, marks)
       return
     }
     if (operation.kind === 'team/dm-sent') {

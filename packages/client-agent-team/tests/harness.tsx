@@ -1,5 +1,5 @@
 import { RemoteStream, RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
-import type { AgentTeamChangesRequest, AgentTeamMemberFreeDecideRequest, AgentTeamMemberStopState, AgentTeamMessageCenterRequest, AgentTeamThreadHistoryRequest, AgentTeamTopicBroadcastsRequest, AgentTeamTopicListRequest, AgentTeamTopicRevokeSubscriptionRequest, AgentTeamViewRequest } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamChangesRequest, AgentTeamMemberFreeDecideRequest, AgentTeamMemberStopState, AgentTeamMessageCenterRequest, AgentTeamThreadFavoriteSetRequest, AgentTeamThreadFavoritesRequest, AgentTeamThreadHistoryRequest, AgentTeamTopicBroadcastsRequest, AgentTeamTopicListRequest, AgentTeamTopicRevokeSubscriptionRequest, AgentTeamViewRequest } from '@grantyuan/dsh-crew/types'
 import { vi } from 'vitest'
 import { useState, useSyncExternalStore } from 'react'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -73,6 +73,7 @@ export async function runtimeWithTeam(options?: {
   seedThreadRef?: string
   seedTaskStatus?: AgentTeamTask['status']
   seedFollowers?: readonly string[]
+  seedFavoriteThreadRefs?: readonly string[]
   humanProfile?: HumanProfileSeed
   humanProfileFailure?: string
   environment?: EnvironmentSeed
@@ -536,6 +537,34 @@ export async function runtimeWithTeam(options?: {
     void threadRef
     return { ok: true as const, value: { items: [], followers: threadFollowers } }
   })
+  // Human-private Thread bookmarks. Tests seed the set; the toggle mock mutates
+  // it so star state and the favorites list stay consistent inside one test.
+  const favoriteThreadRefs = new Set(options?.seedFavoriteThreadRefs ?? [])
+  const threadFavorites = vi.fn(async (request: AgentTeamThreadFavoritesRequest) => {
+    const favorites = [...favoriteThreadRefs].map((threadRef, index) => {
+      const item = viewItems.find(candidate => (candidate.thread as { threadRef?: string } | undefined)?.threadRef === threadRef)
+      const message = item?.message as { channelRef?: string; occurredAt?: string } | undefined
+      const task = item?.task as { taskRef?: string } | undefined
+      return {
+        workspaceId: request.workspaceId,
+        channelRef: message?.channelRef ?? request.channelRef ?? 'channel:engineering',
+        channelName: 'engineering',
+        threadRef,
+        ...(task?.taskRef === undefined ? {} : { taskRef: task.taskRef, taskNumber: (item?.taskNumber as number | undefined) ?? 1 }),
+        subject: `Seeded discussion ${threadRef}`,
+        favoritedAt: message?.occurredAt ?? '2026-12-08T00:00:00.000Z',
+        lastOccurredAt: message?.occurredAt ?? '2026-12-08T00:00:00.000Z',
+        messageCount: (item?.messageCount as number | undefined) ?? 1,
+        favoritedSequence: index + 1,
+      }
+    })
+    return { ok: true as const, value: { favorites, hasMore: false } }
+  })
+  const setThreadFavorite = vi.fn(async (request: AgentTeamThreadFavoriteSetRequest) => {
+    if (request.favorite) favoriteThreadRefs.add(request.threadRef)
+    else favoriteThreadRefs.delete(request.threadRef)
+    return { ok: true as const, value: { threadRef: request.threadRef, favorite: request.favorite } }
+  })
   const resolveTaskRefs = vi.fn(async (request: { workspaceId: string; taskRefs: readonly string[] }) => {
     const numbers = new Map(viewItems.flatMap((item, index) => {
       const taskRef = (item.task as { taskRef?: string } | undefined)?.taskRef
@@ -850,7 +879,7 @@ export async function runtimeWithTeam(options?: {
   }
   runtime.remote.provideNamespaces({
     session: { modelCatalog },
-    agentTeam: { members, joinWorkspace, leaveWorkspace, addMember, view: viewChannels, inbox, messageCenter, tasks, memberTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, readThread, threadHistory: loadThreadHistory, threadObservations, summarizeThread, putAttachment, getAttachment, createChannel, updateChannel, archiveChannel, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, changes, environment, humanProfile, setHumanProfile, putHumanAvatar, getHumanAvatar, removeHumanAvatar, topics, topicBroadcasts, revokeTopicSubscription },
+    agentTeam: { members, joinWorkspace, leaveWorkspace, addMember, view: viewChannels, inbox, messageCenter, tasks, memberTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, readThread, threadHistory: loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, summarizeThread, putAttachment, getAttachment, createChannel, updateChannel, archiveChannel, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, changes, environment, humanProfile, setHumanProfile, putHumanAvatar, getHumanAvatar, removeHumanAvatar, topics, topicBroadcasts, revokeTopicSubscription },
   })
   Object.assign(runtime.remote, {
     $stream: <T,>(options: ConstructorParameters<typeof RemoteStream<T>>[1]) => new RemoteStream(connection, options),
@@ -922,5 +951,5 @@ export async function runtimeWithTeam(options?: {
   const disposeSettings = runtime.slots.register({ name: 'sidebar.settings', priority: 0 }, BaselineSettings as never)
   const team = await runtime.mount({ inject: [...inject], apply })
   const view = runtime.renderRoot()
-  return { runtime, team, view, sidebarTabTypes: tabTypes, openResource, openTab, teamTabs: () => tabStore.getSnapshot().tabs, failSidebarOpens: (active: boolean) => { throwOpens.active = active }, disposeWorkspace, disposeSettings, openRightbar, closeRightbar, sidebarColumn: { isExpanded, toggleExpanded }, members, humanProfile, setHumanProfile, getHumanAvatar, putHumanAvatar, removeHumanAvatar, seedHumanProfile, failHumanProfile, failHumanProfileWrite, environment, seedEnvironment, failEnvironment, joinWorkspace, leaveWorkspace, addMember, status, viewChannels, createChannel, updateChannel, archiveChannel, putAttachment, getAttachment, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, modelCatalog, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, publishAgentReply, publishPresence, seedChannel, publishChannelUpdate, failChanges, recoverChanges, readThread, loadThreadHistory, threadObservations, changes, inbox, seedInbox, messageCenter, seedMessageCenterTopics, seedMessageCenterMessages, failMessageCenter, tasks, seedTasks, memberTasks, seedMemberTasks, topics, topicBroadcasts, revokeTopicSubscription, wakeTopics, queueAssign, queueAmend, queueReassign, memberFreeDecide, seedMemberRows, openSession, summarizeThread, seedDigest, failDigest }
+  return { runtime, team, view, sidebarTabTypes: tabTypes, openResource, openTab, teamTabs: () => tabStore.getSnapshot().tabs, failSidebarOpens: (active: boolean) => { throwOpens.active = active }, disposeWorkspace, disposeSettings, openRightbar, closeRightbar, sidebarColumn: { isExpanded, toggleExpanded }, members, humanProfile, setHumanProfile, getHumanAvatar, putHumanAvatar, removeHumanAvatar, seedHumanProfile, failHumanProfile, failHumanProfileWrite, environment, seedEnvironment, failEnvironment, joinWorkspace, leaveWorkspace, addMember, status, viewChannels, createChannel, updateChannel, archiveChannel, putAttachment, getAttachment, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, modelCatalog, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, publishAgentReply, publishPresence, seedChannel, publishChannelUpdate, failChanges, recoverChanges, readThread, loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, changes, inbox, seedInbox, messageCenter, seedMessageCenterTopics, seedMessageCenterMessages, failMessageCenter, tasks, seedTasks, memberTasks, seedMemberTasks, topics, topicBroadcasts, revokeTopicSubscription, wakeTopics, queueAssign, queueAmend, queueReassign, memberFreeDecide, seedMemberRows, openSession, summarizeThread, seedDigest, failDigest }
 }

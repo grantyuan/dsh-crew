@@ -935,6 +935,17 @@ const storedAgentTeamOperationSchema = z.discriminatedUnion('kind', [
       throughSequence: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     }).strict(),
   }).strict(),
+  z.object({
+    ...operationBase,
+    previousOperationId: operationIdSchema.nullable(),
+    kind: z.literal('team/thread-favorite-set'),
+    data: z.object({
+      workspaceId: workspaceIdSchema,
+      memberId: memberIdSchema,
+      threadRef: threadRefSchema,
+      favorite: z.boolean(),
+    }).strict(),
+  }).strict(),
 ])
 
 /** Durable validator for the closed Agent Team operation union; ledgers written before message occurredAt existed normalize on load. */

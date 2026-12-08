@@ -787,6 +787,20 @@ export interface AgentTeamTopicEventsAcknowledgedOperation extends AgentTeamOper
   }
 }
 
+/**
+ * Human-private Thread favorite toggle. Like the Thread read it carries no
+ * Inbox delta and wakes no Member; the durable mark belongs to the reader.
+ */
+export interface AgentTeamThreadFavoriteSetOperation extends AgentTeamOperationBase {
+  readonly kind: 'team/thread-favorite-set'
+  readonly data: {
+    readonly workspaceId: WorkspaceId
+    readonly memberId: AgentTeamMemberId
+    readonly threadRef: AgentTeamThreadRef
+    readonly favorite: boolean
+  }
+}
+
 /** Closed union of durable Agent Team operations. */
 export type AgentTeamOperation =
   | AgentTeamInitializedOperation
@@ -837,4 +851,5 @@ export type AgentTeamOperation =
   | AgentTeamTopicUnsubscribedOperation
   | AgentTeamTopicPublishedOperation
   | AgentTeamTopicEventsAcknowledgedOperation
+  | AgentTeamThreadFavoriteSetOperation
 

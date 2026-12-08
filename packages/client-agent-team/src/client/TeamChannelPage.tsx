@@ -1,9 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentTeamClientMemberStatus, AgentTeamChannelRef, AgentTeamInbox, AgentTeamMemberId, AgentTeamSendMessageRequest, AgentTeamTask, AgentTeamView, AgentTeamViewItem,
-  AgentTeamTaskRef, AgentTeamThreadRef,
+  AgentTeamTaskRef, AgentTeamThreadRef, AgentTeamThreadFavorite,
 } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconRefreshOutlineRegular, Modal, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TeamPagePayload } from './slots.ts'
 import { mintRequestId, uploadComposerFiles } from './requests.ts'
 import type { TeamDraftKey, TeamDraftStore } from './drafts.ts'
@@ -36,6 +36,9 @@ interface TeamChannelPageProps {
   readonly loadMembers: TeamPagePayload['loadMembers']
   /** The Human's own unread per Thread: the Host's three-class judgement, never a Client guess. */
   readonly loadInbox: TeamPagePayload['loadInbox']
+  /** The in-channel favorites view: bookmarked discussions and their toggle. */
+  readonly threadFavorites: TeamPagePayload['threadFavorites']
+  readonly setThreadFavorite: TeamPagePayload['setThreadFavorite']
   readonly drafts: TeamDraftStore
   readonly getAttachment: TeamPagePayload['getAttachment']
   readonly putAttachment: TeamPagePayload['putAttachment']
@@ -99,7 +102,7 @@ function unreadCounts(inbox: AgentTeamInbox): ReadonlyMap<AgentTeamThreadRef, nu
   return new Map(inbox.items.filter(item => item.unreadCount > 0).map(item => [item.thread.threadRef, item.unreadCount]))
 }
 
-export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvatarUrl, loadChannels, subscribeChanges, loadMembers, loadInbox, drafts, putAttachment, getAttachment, sendMessage, joinChannel, removeChannelMember, selectThread, selectChannel, backToChannels, resolveTaskRefs, resolveThreadRefs, openMemberSession, t }: TeamChannelPageProps) {
+export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvatarUrl, loadChannels, subscribeChanges, loadMembers, loadInbox, threadFavorites, setThreadFavorite, drafts, putAttachment, getAttachment, sendMessage, joinChannel, removeChannelMember, selectThread, selectChannel, backToChannels, resolveTaskRefs, resolveThreadRefs, openMemberSession, t }: TeamChannelPageProps) {
   const [view, setView] = useState<AgentTeamView>()
   const [members, setMembers] = useState<readonly AgentTeamClientMemberStatus[]>([])
   const [unreadByThread, setUnreadByThread] = useState<ReadonlyMap<AgentTeamThreadRef, number>>(new Map())
@@ -113,6 +116,15 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
   const [asTask, setAsTask] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [managingMembers, setManagingMembers] = useState(false)
+  // In-channel favorites: the 消息 timeline vs the 收藏 bookmark list. First entry
+  // loads once on its own; every later load is the reader's explicit refresh.
+  const [viewMode, setViewMode] = useState<'timeline' | 'favorites'>('timeline')
+  const [favorites, setFavorites] = useState<readonly AgentTeamThreadFavorite[]>([])
+  const [favoritesLoading, setFavoritesLoading] = useState(false)
+  const [favoritesError, setFavoritesError] = useState<string>()
+  const [unfavoriting, setUnfavoriting] = useState<AgentTeamThreadRef>()
+  const favoritesLoadedRef = useRef(false)
+  const favoritesTriedRef = useRef(false)
   // The composer draft lives in the keyed draft cache: view switches unmount
   // this page, and a refresh must not cost the half-written message either.
   // The composer owns the subscription — this page only reads a snapshot when
@@ -248,6 +260,50 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
     }
   }
 
+  const loadFavorites = useCallback(async (): Promise<void> => {
+    if (!mountedRef.current) return
+    setFavoritesLoading(true)
+    try {
+      const result = await threadFavorites({ workspaceId, channelRef, limit: 100 })
+      if (!mountedRef.current) return
+      if (result.ok) {
+        setFavorites(result.value.favorites)
+        setFavoritesError(undefined)
+        favoritesLoadedRef.current = true
+      } else {
+        setFavoritesError(result.error.message)
+      }
+    } catch (cause) {
+      if (mountedRef.current) setFavoritesError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (mountedRef.current) setFavoritesLoading(false)
+    }
+  }, [workspaceId, channelRef, threadFavorites])
+
+  // First entry into 收藏 loads once on its own; the tried flag is set before the
+  // await so a failing load cannot turn the effect into a retry loop. Later
+  // refreshes belong to the reader's button, never to a change subscription.
+  useEffect(() => {
+    if (viewMode !== 'favorites' || favoritesTriedRef.current) return
+    favoritesTriedRef.current = true
+    void loadFavorites()
+  }, [viewMode, loadFavorites])
+
+  const unfavorite = async (threadRef: AgentTeamThreadRef): Promise<void> => {
+    if (unfavoriting !== undefined) return
+    setUnfavoriting(threadRef)
+    try {
+      const result = await setThreadFavorite({ requestId: mintRequestId(), workspaceId, threadRef, favorite: false })
+      if (!mountedRef.current) return
+      if (result.ok) setFavorites(current => current.filter(favorite => favorite.threadRef !== threadRef))
+      else setFavoritesError(result.error.message)
+    } catch (cause) {
+      if (mountedRef.current) setFavoritesError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (mountedRef.current) setUnfavoriting(undefined)
+    }
+  }
+
   useEffect(() => {
     mountedRef.current = true
     loadedRef.current = false
@@ -255,6 +311,10 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
     setLoadError(undefined)
     setLoading(true)
     setManagingMembers(false)
+    setFavorites([])
+    setFavoritesError(undefined)
+    favoritesLoadedRef.current = false
+    favoritesTriedRef.current = false
     void refresh()
     const disposers = [
       subscribeChanges({ kind: 'channel', channelRef }, update => {
@@ -386,6 +446,15 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
         </div>
         {channel !== undefined && <span ref={manageTriggerRef}><Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => { setManagingMembers(true) }}>{t('manageMembers')}</Button></span>}
       </header>
+      <div className={channelCss.viewSwitch}>
+        <SegmentedControl
+          id="team-channel-view"
+          value={viewMode}
+          label={t('viewModeLabel')}
+          options={[{ value: 'timeline', label: t('timelineView') }, { value: 'favorites', label: t('favoritesView') }]}
+          onChange={setViewMode}
+        />
+      </div>
     </div>
 
     <Modal open={managingMembers} onClose={closeMembers} title={t('channelMembers')} {...(channel === undefined ? {} : { description: `# ${channel.name} · ${t('memberCount', { count: channelMembers.length })}` })} closeLabel={t('close')} contentClassName={channelCss.modalBody!}>
@@ -413,7 +482,7 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
       </div>
     </Modal>
 
-    <section ref={timeline.ref} onScroll={timeline.onScroll} className={css.timeline} aria-label={t('timelineLabel')}>
+    {viewMode === 'timeline' && <section id="team-channel-view-timeline-panel" ref={timeline.ref} onScroll={timeline.onScroll} className={css.timeline} aria-label={t('timelineLabel')}>
       <div className={css.timelineContent}>
         {loading && channel === undefined && error === undefined && <div className={css.emptySurface}><p className={css.loadingState}><span className={css.loadingMark} aria-hidden="true" />{t('loadingChannels')}</p></div>}
         {!loading && channel === undefined && error === undefined && <div className={css.emptySurface}><p className={css.emptyState}>{t('emptyChannels')}</p></div>}
@@ -479,9 +548,38 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
           })}
         </div>)}
       </div>
-    </section>
+    </section>}
 
-    {channel !== undefined ? <TeamComposer
+    {viewMode === 'favorites' && <section id="team-channel-view-favorites-panel" className={css.timeline} aria-label={t('favoritesTitle')}>
+      <div className={css.timelineContent}>
+        <div className={channelCss.favoritesBar}>
+          <h2>{t('favoritesTitle')}</h2>
+          <Button size="sm" variant="outline" icon={<IconRefreshOutlineRegular />} disabled={favoritesLoading} onClick={() => { void loadFavorites() }}>{t('favoritesRefresh')}</Button>
+        </div>
+        {favoritesLoading && favorites.length === 0 && <div className={css.emptySurface}><p className={css.loadingState}><span className={css.loadingMark} aria-hidden="true" />{t('favoritesLoading')}</p></div>}
+        {favoritesError !== undefined && <div className={css.errorState} role="alert"><span>{favoritesError}</span><Button size="sm" variant="outline" onClick={() => { void loadFavorites() }}>{t('retry')}</Button></div>}
+        {!favoritesLoading && favoritesError === undefined && favorites.length === 0 && <div className={css.emptySurface}>
+          <div className={css.emptyState}>
+            <strong>{t('favoritesEmpty')}</strong>
+          </div>
+        </div>}
+        {favorites.length > 0 && <div className={channelCss.favoriteList}>
+          {favorites.map(favorite => <div className={channelCss.favoriteRow} key={favorite.threadRef}>
+            <button type="button" className={channelCss.favoriteMain} onClick={() => { selectThread(favorite.threadRef, channelRef, favorite.taskRef, favorite.taskNumber) }}>
+              <span className={channelCss.favoriteSubject}>{favorite.subject}</span>
+              <span className={channelCss.favoriteMeta}>
+                {favorite.taskRef !== undefined && <span>{t('taskLabel', { number: favorite.taskNumber ?? '…' })}</span>}
+                <span>{t('favoriteMessageCount', { count: favorite.messageCount })}</span>
+                <span>{t('favoritedAt', { time: formatAbsoluteTime(favorite.favoritedAt) })}</span>
+              </span>
+            </button>
+            <Button size="sm" variant="outline" disabled={unfavoriting === favorite.threadRef} aria-label={t('unfavoriteThread')} icon={<span aria-hidden="true">★</span>} onClick={() => { void unfavorite(favorite.threadRef) }} />
+          </div>)}
+        </div>}
+      </div>
+    </section>}
+
+    {viewMode === 'timeline' && channel !== undefined ? <TeamComposer
       key={draftKey}
       members={channelMembers}
       drafts={drafts}

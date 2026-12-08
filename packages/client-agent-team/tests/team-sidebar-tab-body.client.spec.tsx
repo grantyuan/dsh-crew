@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { AgentTeamChannelRef, AgentTeamInbox, AgentTeamMemberId, AgentTeamMessageCenterRequest, AgentTeamThreadRef, AgentTeamView } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamChannelRef, AgentTeamInbox, AgentTeamMemberId, AgentTeamMessageCenterRequest, AgentTeamTaskRef, AgentTeamThreadFavorite, AgentTeamThreadFavorites, AgentTeamThreadRef, AgentTeamView } from '@grantyuan/dsh-crew/types'
 import type { TeamKey } from '../src/client/locales.ts'
 import { zh } from '../src/client/locales.ts'
 import { TeamDraftStore } from '../src/client/drafts.ts'
@@ -52,9 +52,13 @@ function bodyProps(tab: { readonly kind: string; readonly address: string; reado
     loadMessageCenter: vi.fn(async (request: AgentTeamMessageCenterRequest) => ({ ok: true as const, value: request.view === 'topics'
       ? { view: 'topics' as const, humanMemberId: 'member:human', topics: [], hasMore: false }
       : { view: 'messages' as const, humanMemberId: 'member:human', ...(request.memberId === undefined ? {} : { memberId: request.memberId }), messages: [], hasMore: false } })),
-    readThread: vi.fn(async () => ({ ok: false as const, error: { message: 'bench' } })),
+    // Union return type: the favorites benches below swap in a successful
+    // projection to get the Thread header (and its star) to render.
+    readThread: vi.fn(async (_request?: unknown): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; error: { message: string } }> => ({ ok: false, error: { message: 'bench' } })),
     loadThreadHistory: vi.fn(async () => ({ ok: false as const, error: { message: 'bench' } })),
     threadObservations: vi.fn(async () => ({ ok: true as const, value: { observations: [] } })),
+    threadFavorites: vi.fn(async (): Promise<{ ok: true; value: AgentTeamThreadFavorites }> => ({ ok: true, value: { favorites: [], hasMore: false } })),
+    setThreadFavorite: vi.fn(async () => ({ ok: true as const, value: { threadRef: 'thread:0', favorite: false } })),
     summarizeThread: vi.fn(async () => ({ ok: false as const, error: { message: 'bench' } })),
     putAttachment: vi.fn(async () => ({ ok: true as const, value: {} })),
     getAttachment: vi.fn(async () => ({ ok: false as const, error: { message: 'bench' } })),
@@ -179,3 +183,126 @@ describe('Team sidebar tab body', () => {
     expect(unknownBox.querySelector('[data-team-welcome]')).not.toBeNull()
   })
 })
+
+/**
+ * The Thread star and the channel 收藏 view ride the same Human-private
+ * favorites read/write pair. These benches drive the real pages through the
+ * tab body with stubbed remotes: the star toggles non-optimistically off the
+ * favorites read, and the favorites list loads once on the first switch to the
+ * segment, then only on demand.
+ */
+describe('Thread favorites', () => {
+  afterEach(cleanup)
+
+  const favoriteRow: AgentTeamThreadFavorite = {
+    workspaceId: workspace, channelRef: 'channel:a' as AgentTeamChannelRef, channelName: 'a',
+    threadRef: 'thread:9' as AgentTeamThreadRef, taskRef: 'task:9' as AgentTeamTaskRef, taskNumber: 9,
+    subject: 'Seeded discussion', favoritedAt: '2026-12-08T00:00:00.000Z',
+    lastOccurredAt: '2026-12-08T00:00:00.000Z', messageCount: 2, favoritedSequence: 1,
+  }
+
+  function threadHeaderProps(threadFavoritesValue?: AgentTeamThreadFavorites) {
+    const { props, remotes } = bodyProps({
+      kind: TEAM_THREAD_KIND,
+      address: teamThreadAddress(workspace, 'thread:9' as AgentTeamThreadRef),
+      params: { channelRef: 'channel:a' },
+    })
+    remotes.readThread.mockImplementation(async () => ({ ok: true as const, value: {
+      task: undefined,
+      thread: { threadRef: 'thread:9', taskRef: undefined, revision: 1 },
+      anchor: { messageRef: 'message:1', channelRef: 'channel:a', threadRef: 'thread:9', taskRef: undefined, sender: 'member:human', body: 'seed', topLevel: true, sequence: 1, occurredAt: '2026-12-08T00:00:00.000Z' },
+      anchorMentions: [], claims: [], facts: [], cursor: 0, hasMore: false,
+    } }))
+    if (threadFavoritesValue !== undefined) {
+      remotes.threadFavorites.mockImplementation(async () => ({ ok: true as const, value: threadFavoritesValue }))
+    }
+    return { props, remotes }
+  }
+
+  it('stars an unstarred Thread from the thread header and flips the label', async () => {
+    const { props, remotes } = threadHeaderProps()
+    const { container } = render(<TeamSidebarTabBody {...(props as unknown as TeamSidebarTabBodyProps)} />)
+    const star = await waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('button[aria-pressed]')
+      expect(button, 'the header star').not.toBeNull()
+      // The star stays disabled until the favorites read lands.
+      expect(button!.disabled).toBe(false)
+      return button!
+    })
+    expect(star.getAttribute('aria-pressed')).toBe('false')
+    expect(star.getAttribute('aria-label')).toBe('收藏')
+    fireEvent.click(star)
+    await waitFor(() => expect(remotes.setThreadFavorite).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId: 'w1', threadRef: 'thread:9', favorite: true,
+    })))
+    await waitFor(() => expect(star.getAttribute('aria-pressed')).toBe('true'))
+    expect(star.getAttribute('aria-label')).toBe('取消收藏')
+  })
+
+  it('shows an already-starred Thread as pressed and un-stars it on click', async () => {
+    const { props, remotes } = threadHeaderProps({ favorites: [favoriteRow], hasMore: false })
+    const { container } = render(<TeamSidebarTabBody {...(props as unknown as TeamSidebarTabBodyProps)} />)
+    const star = await waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>('button[aria-pressed]')
+      expect(button, 'the header star').not.toBeNull()
+      expect(button!.disabled).toBe(false)
+      return button!
+    })
+    expect(star.getAttribute('aria-pressed')).toBe('true')
+    expect(star.getAttribute('aria-label')).toBe('取消收藏')
+    fireEvent.click(star)
+    await waitFor(() => expect(remotes.setThreadFavorite).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId: 'w1', threadRef: 'thread:9', favorite: false,
+    })))
+    await waitFor(() => expect(star.getAttribute('aria-pressed')).toBe('false'))
+  })
+
+  it('loads the channel favorites list on the first switch only, then on demand', async () => {
+    const { props, remotes } = bodyProps({ kind: TEAM_CHANNEL_KIND, address: teamChannelAddress(workspace, 'channel:a' as AgentTeamChannelRef) })
+    remotes.threadFavorites.mockImplementation(async () => ({ ok: true as const, value: { favorites: [favoriteRow], hasMore: false } }))
+    const { container } = render(<TeamSidebarTabBody {...(props as unknown as TeamSidebarTabBodyProps)} />)
+    // The timeline is the first view: entering the channel reads no favorites.
+    await waitFor(() => expect(remotes.loadChannels).toHaveBeenCalled())
+    expect(remotes.threadFavorites).not.toHaveBeenCalled()
+    fireEvent.click(container.querySelector('#team-channel-view-favorites')!)
+    await waitFor(() => expect(remotes.threadFavorites).toHaveBeenCalledTimes(1))
+    expect(remotes.threadFavorites).toHaveBeenCalledWith({ workspaceId: 'w1', channelRef: 'channel:a', limit: 100 })
+    const panel = await waitFor(() => {
+      const node = container.querySelector('#team-channel-view-favorites-panel')
+      expect(node, 'the favorites panel').not.toBeNull()
+      return node as HTMLElement
+    })
+    expect(within(panel).getByText('Seeded discussion')).not.toBeNull()
+    // The refresh button re-reads on demand.
+    fireEvent.click(within(panel).getByRole('button', { name: '刷新收藏' }))
+    await waitFor(() => expect(remotes.threadFavorites).toHaveBeenCalledTimes(2))
+    // Switching away and back does not re-read: the tried flag owns first entry.
+    fireEvent.click(container.querySelector('#team-channel-view-timeline')!)
+    expect(remotes.threadFavorites).toHaveBeenCalledTimes(2)
+    fireEvent.click(container.querySelector('#team-channel-view-favorites')!)
+    expect(remotes.threadFavorites).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens a favorite row in its Thread and un-stars it in place', async () => {
+    const { props, remotes } = bodyProps({ kind: TEAM_CHANNEL_KIND, address: teamChannelAddress(workspace, 'channel:a' as AgentTeamChannelRef) })
+    remotes.threadFavorites.mockImplementation(async () => ({ ok: true as const, value: { favorites: [favoriteRow], hasMore: false } }))
+    const { container } = render(<TeamSidebarTabBody {...(props as unknown as TeamSidebarTabBodyProps)} />)
+    fireEvent.click(container.querySelector('#team-channel-view-favorites')!)
+    const panel = await waitFor(() => {
+      const node = container.querySelector('#team-channel-view-favorites-panel')
+      expect(node, 'the favorites panel').not.toBeNull()
+      return node as HTMLElement
+    })
+    const rowButton = within(panel).getByText('Seeded discussion').closest('button')
+    expect(rowButton, 'the favorite row opens its Thread').not.toBeNull()
+    fireEvent.click(rowButton!)
+    expect(props.selectThread).toHaveBeenCalledWith('thread:9', 'channel:a', 'task:9', 9)
+    const unstar = within(panel).getByRole('button', { name: '取消收藏' })
+    fireEvent.click(unstar)
+    await waitFor(() => expect(remotes.setThreadFavorite).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId: 'w1', threadRef: 'thread:9', favorite: false,
+    })))
+    await waitFor(() => expect(within(panel).queryByText('Seeded discussion')).toBeNull())
+  })
+})
+
