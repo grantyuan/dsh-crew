@@ -184,7 +184,7 @@ describe('TruncationEscalator bounded auto-continue', () => {
       { memberId: builder, memberHandle: 'builder', workspaceId: alpha, attempt: 1 },
     ])
     expect(notifications).toHaveLength(1)
-    expect(notifications[0].autoContinueExhausted).toBe(false)
+    expect(notifications[0]?.autoContinueExhausted).toBe(false)
   })
 
   it('spends the attempts inside one episode and then tells the leader they are exhausted', () => {
