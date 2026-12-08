@@ -7039,7 +7039,7 @@ describe('Agent Team carried system prompt across context renewals', () => {
   }
 
   /** Boot a harness whose assembly carries a mutable drift section: the live registry's text changes between generations, so a rebuilt prompt would differ where a carried one must not. */
-  async function carryHarness(handle: string): Promise<CarryHarness> {
+  async function carryHarness(handle: string, customPrompt?: string): Promise<CarryHarness> {
     const adapter = new ScriptedAdapter()
     const harness = await realHarness(adapter)
     const { ctx, workspaceId } = harness
@@ -7047,7 +7047,7 @@ describe('Agent Team carried system prompt across context renewals', () => {
     const disposeDrift = ctx.systemPrompt.section({ name: 'test:carry-drift', order: 5000, text: () => drift })
     cleanups.push(async () => { disposeDrift() })
     const channel = await ctx.agentTeam.createChannel({ requestId: requestId(`carry-channel-${handle}`), workspaceId, name: 'engineering', description: 'Engineering work' })
-    const added = await ctx.agentTeam.addMember({ requestId: requestId(`carry-add-${handle}`), workspaceId, handle, description: 'Carries the prompt', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId(`carry-add-${handle}`), workspaceId, handle, description: 'Carries the prompt', presetId: 'team-member', channelRefs: [channel.channel.channelRef], ...(customPrompt === undefined ? {} : { prompt: { customPrompt } }) })
     const live = ctx.agents.get(added.status.member.sessionId)!
     adapter.enqueue(textResponse('Initial work finished.'))
     live.followup(createUserMessage({ content: [{ type: 'text', text: 'Start working.' }], source: { kind: 'user' } }))
@@ -7149,6 +7149,77 @@ describe('Agent Team carried system prompt across context renewals', () => {
     liveAfter.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue on the new generation.' }], source: { kind: 'user' } }))
     await waitForIdle(ctx, liveAfter)
     expect(carriedSystemPromptFromEvents(liveAfter.session.ownEvents())).toBe(carried)
+    expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
+  })
+
+  it('rebuilds instead of freezing when the carried prompt predates the role paragraph', async () => {
+    const harness = await carryHarness('carry-stale-paragraph')
+    const { ctx, workspaceId, memberId, firstSessionId, carried, adapter } = harness
+
+    // The paragraph edit lands while the retiring generation stays idle: its
+    // committed head prompt still predates the paragraph, so the capture a
+    // renewal takes is stale evidence of the Member's prompt shape.
+    const edited = await ctx.agentTeam.updateMember({
+      requestId: requestId('carry-stale-paragraph-edit'), memberId, handle: 'carry-stale-paragraph', description: 'Carries the prompt',
+      prompt: { customPrompt: 'The late paragraph mark.' },
+    })
+    expect(edited.status.member.sessionId).toBe(firstSessionId)
+
+    harness.setDrift('carry-mark-B')
+    // The renewal must decline the stale freeze: the fresh generation rebuilds
+    // from live inputs, so the paragraph and the live registry text both reach
+    // the model instead of being masked by the pre-paragraph capture.
+    adapter.enqueue(textResponse('Re-oriented with the new paragraph.'))
+    const cleared = await ctx.agentTeam.clearMemberContext({ requestId: requestId('carry-stale-paragraph-clear'), workspaceId, memberId })
+    expect(cleared.status.member.sessionId).not.toBe(firstSessionId)
+    const liveAfter = await waitFor(() => ctx.agents.get(cleared.status.member.sessionId)!)
+    await waitForIdle(ctx, liveAfter)
+    const rebuilt = carriedSystemPromptFromEvents(liveAfter.session.ownEvents())
+    expect(rebuilt).toContain('The late paragraph mark.')
+    expect(rebuilt).toContain('carry-mark-B')
+    expect(rebuilt).not.toBe(carried)
+    expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
+  })
+
+  it('keeps the freeze when the carried prompt already reflects the role paragraph', async () => {
+    const harness = await carryHarness('carry-fresh-paragraph', 'The born-with paragraph mark.')
+    const { ctx, workspaceId, memberId, firstSessionId, carried, adapter } = harness
+    expect(carried).toContain('The born-with paragraph mark.')
+
+    harness.setDrift('carry-mark-B')
+    // The capture reflects the paragraph: the freeze holds byte for byte, and
+    // the drifted live registry text never appears.
+    adapter.enqueue(textResponse('Re-oriented from the Team history.'))
+    const cleared = await ctx.agentTeam.clearMemberContext({ requestId: requestId('carry-fresh-paragraph-clear'), workspaceId, memberId })
+    expect(cleared.status.member.sessionId).not.toBe(firstSessionId)
+    const liveAfter = await waitFor(() => ctx.agents.get(cleared.status.member.sessionId)!)
+    await waitForIdle(ctx, liveAfter)
+    expect(carriedSystemPromptFromEvents(liveAfter.session.ownEvents())).toBe(carried)
+    expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
+  })
+
+  it('rebuilds instead of freezing when the paragraph is removed before the next committed rendering', async () => {
+    const harness = await carryHarness('carry-removed-paragraph', 'The removed paragraph mark.')
+    const { ctx, workspaceId, memberId, firstSessionId, carried, adapter } = harness
+
+    // The removal lands while the retiring generation stays idle: its committed
+    // head prompt still carries the removed paragraph.
+    const edited = await ctx.agentTeam.updateMember({
+      requestId: requestId('carry-removed-paragraph-edit'), memberId, handle: 'carry-removed-paragraph', description: 'Carries the prompt',
+    })
+    expect(edited.status.member.prompt).toBeUndefined()
+    expect(edited.status.member.sessionId).toBe(firstSessionId)
+
+    harness.setDrift('carry-mark-B')
+    adapter.enqueue(textResponse('Re-oriented without the paragraph.'))
+    const cleared = await ctx.agentTeam.clearMemberContext({ requestId: requestId('carry-removed-paragraph-clear'), workspaceId, memberId })
+    expect(cleared.status.member.sessionId).not.toBe(firstSessionId)
+    const liveAfter = await waitFor(() => ctx.agents.get(cleared.status.member.sessionId)!)
+    await waitForIdle(ctx, liveAfter)
+    const rebuilt = carriedSystemPromptFromEvents(liveAfter.session.ownEvents())
+    expect(rebuilt).not.toContain('The removed paragraph mark.')
+    expect(rebuilt).toContain('carry-mark-B')
+    expect(rebuilt).not.toBe(carried)
     expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
   })
 })

@@ -214,6 +214,15 @@ export class MemberRuntime {
   private readonly memberSectionDrops = new Map<AgentTeamMemberId, () => void>()
   /** Live per-Member carried-prompt freeze disposers; released with the Member's agent scope. */
   private readonly memberCarriedPrompts = new Map<AgentTeamMemberId, () => void>()
+  /**
+   * The last custom role paragraph text applied to a live Member generation,
+   * kept across generation releases — {@link MemberRuntime.forgetMember} is
+   * generation-scoped and must not clear it, because renewal retires the old
+   * generation before the fresh one compares its carried capture against this
+   * text. Only {@link MemberRuntime.cleanupRemovedMember} (irreversible member
+   * removal) clears the entry.
+   */
+  private readonly memberPromptAppliedText = new Map<AgentTeamMemberId, string>()
 
   constructor(private readonly deps: MemberRuntimeDeps) {}
 
@@ -286,6 +295,7 @@ export class MemberRuntime {
   applyMemberPromptSection(agentCtx: Context, member: AgentTeamAgentMember): void {
     const customPrompt = member.prompt?.customPrompt
     if (customPrompt === undefined || customPrompt.trim() === '') return
+    this.memberPromptAppliedText.set(member.memberId, customPrompt)
     this.memberPromptSections.set(member.memberId, agentCtx.systemPrompt.section({
       name: MEMBER_PROMPT_SECTION_NAME,
       order: MEMBER_PROMPT_SECTION_ORDER,
@@ -307,6 +317,26 @@ export class MemberRuntime {
       this.memberPromptSections.delete(memberId)
       dispose()
     }
+  }
+
+  /**
+   * Whether one Member's carried prompt evidence still reflects the Member's
+   * current prompt shape. The activation freeze replaces every assembled
+   * section with the captured text, so freezing a capture that predates a
+   * prompt-shape edit would mask that edit for the whole fresh generation:
+   * the activation declines the freeze and rebuilds from live inputs instead.
+   *
+   * A capture reflects the shape when it contains the Member's current
+   * paragraph verbatim, or — when the paragraph is gone — does not contain
+   * the last paragraph the live generation applied. Paragraphs containing
+   * prompt placeholders render interpolated, so their captures never match
+   * verbatim; those Members simply always rebuild, which is correct.
+   */
+  carriedPromptReflectsMemberPrompt(member: AgentTeamAgentMember, carried: string): boolean {
+    const current = member.prompt?.customPrompt
+    if (current !== undefined && current.trim() !== '') return carried.includes(current)
+    const lastApplied = this.memberPromptAppliedText.get(member.memberId)
+    return lastApplied === undefined || !carried.includes(lastApplied)
   }
 
   /**
@@ -506,6 +536,7 @@ export class MemberRuntime {
     ])
     const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
     if (failures.length > 0) throw new AggregateError(failures, `failed to clean up removed Member '${member.memberId}'`)
+    this.memberPromptAppliedText.delete(member.memberId)
   }
 
   /** Drop one Member's transient selection/disposer state after its handle is gone; safe to call twice. */
@@ -535,6 +566,7 @@ export class MemberRuntime {
     this.memberSectionDrops.clear()
     for (const dispose of this.memberCarriedPrompts.values()) dispose()
     this.memberCarriedPrompts.clear()
+    this.memberPromptAppliedText.clear()
     this.capabilityWarnings.clear()
   }
 }

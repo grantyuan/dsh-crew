@@ -7800,8 +7800,16 @@ export default class AgentTeam extends TypertRemoteService {
         // The carried-prompt freeze is Team runtime, not preset composition: a
         // failure here must not surface as `preset-composition`. Registered
         // after the preset seams, so its replacement is the last authority
-        // over the assembled section list.
-        if (carriedSystemPrompt !== undefined) this.memberRuntime.applyCarriedSystemPrompt(agentCtx, member.memberId, carriedSystemPrompt)
+        // over the assembled section list. Declined when the captured evidence
+        // predates the Member's current prompt shape (a role paragraph edited
+        // or removed after the retiring generation's last committed rendering):
+        // the freeze would mask that edit for the whole fresh generation, so
+        // the activation rebuilds from live inputs and gives up one renewal's
+        // prefix-cache continuity instead.
+        if (carriedSystemPrompt !== undefined
+          && this.memberRuntime.carriedPromptReflectsMemberPrompt(member, carriedSystemPrompt)) {
+          this.memberRuntime.applyCarriedSystemPrompt(agentCtx, member.memberId, carriedSystemPrompt)
+        }
         if (persisted) {
           // A resumed Session re-records the activating route: the persisted
           // fold owns the effective selection, and reasoning effort survives
