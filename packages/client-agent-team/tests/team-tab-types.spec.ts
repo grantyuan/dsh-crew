@@ -12,6 +12,7 @@ import {
   TEAM_SESSION_HISTORY_KIND,
   TEAM_TAB_IDS,
   TEAM_TASKS_ID,
+  TEAM_TITLE_IDS,
   TEAM_TASKS_KIND,
   TEAM_THREAD_ID,
   TEAM_THREAD_KIND,
@@ -55,6 +56,14 @@ describe('Team right-sidebar tab definitions', () => {
     expect(title).toBe('#channelTab')
     channel.title(teamChannelAddress(workspace, channelRef))
     expect(reads.filter(key => key === 'channelTab')).toHaveLength(2)
+  })
+
+  it('keeps visited bodies mounted so re-entering a tab shows what it already loaded', () => {
+    for (const definition of definitions) expect(definition.keepMounted).toBe(true)
+  })
+
+  it('registers live titles for the four generically-named kinds only', () => {
+    expect([...TEAM_TITLE_IDS]).toEqual([TEAM_CHANNEL_ID, TEAM_THREAD_ID, TEAM_MESSAGES_ID, TEAM_SESSION_HISTORY_ID])
   })
 
   it('keeps Tasks parameterless and allows Message Center tabs per Agent with guide entries', () => {

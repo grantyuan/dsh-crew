@@ -102,6 +102,18 @@ describe('Team Message Center surfaces', () => {
     await b.runtime.dispose()
   })
 
+  it('re-reads the center only when its 刷新 button is clicked', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedMessageCenterMessages([messageRow('w1', 9)])
+    await openCenter(b)
+    // One read per visible Workspace (w1 Alpha + w2 Beta), and the first
+    // entry is the only load; the click is the only re-read.
+    await waitFor(() => expect(b.messageCenter).toHaveBeenCalledTimes(2))
+    fireEvent.click(b.view.getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(b.messageCenter).toHaveBeenCalledTimes(4))
+    await b.runtime.dispose()
+  })
+
   it('lists the addressed and sent Messages newest first with their processing trace', async () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
     b.seedMessageCenterMessages([

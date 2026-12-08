@@ -14,7 +14,7 @@ import type {
   AgentTeamView,
 } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, DisclosureRow, IconChevronLeftOutlineRegular, IconChecklistOutlineRegular, Modal, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, DisclosureRow, IconChevronLeftOutlineRegular, IconChecklistOutlineRegular, IconRefreshOutlineRegular, Modal, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TeamPagePayload } from './slots.ts'
 import type { TeamThreadOrigin } from './navigation.ts'
 import type { TeamDraftKey, TeamDraftStore } from './drafts.ts'
@@ -1067,6 +1067,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
             : <Button size="sm" variant="primary" disabled={pending} onClick={() => { void mutateTask('reopen') }}>{t('reopenTask')}</Button>}
         </div>}
         {!archivedLocate && thread !== undefined && <div className={css.headerActions}>
+          <Button size="sm" variant="outline" icon={<IconRefreshOutlineRegular />} aria-label={t('pageRefresh')} title={t('pageRefresh')} onClick={() => { void readCurrent(true) }}>{t('pageRefresh')}</Button>
           <Button size="sm" variant="outline" disabled={favoritePending || !favoriteLoaded}
             aria-pressed={favorited}
             aria-label={favorited ? t('unfavoriteThread') : t('favoriteThread')}

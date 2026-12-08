@@ -79,7 +79,8 @@ import { TeamMembersAction } from './TeamMembersAction.tsx'
 import { TeamHumanToast } from './TeamHumanToast.tsx'
 import { openTeamTabFor, withTeamSidebarTabs } from './team-tab-open.ts'
 import { TeamSidebarTabBody } from './TeamSidebarTabBody.tsx'
-import { TEAM_TAB_IDS, teamTabDefinitions } from './team-tab-types.ts'
+import { TeamSidebarTabTitle } from './TeamSidebarTabTitle.tsx'
+import { TEAM_TAB_IDS, TEAM_TITLE_IDS, teamTabDefinitions } from './team-tab-types.ts'
 import { TeamWorkspaceBrowser } from './TeamWorkspaceBrowser.tsx'
 import { en, zh, type TeamKey } from './locales.ts'
 
@@ -496,6 +497,26 @@ function applyUi(ctx: ClientContext): void {
       for (const dispose of disposers) dispose()
     }
   }), 'agent-team: right-sidebar tab bodies')
+  // The chip's live title: a Channel shows its own name, a Thread its
+  // opening-line gist, one Agent's Message Center and session history its
+  // handle — the static per-kind title stays as the fallback until a name
+  // resolves. Tasks and Topics are already specific and register no title.
+  ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => {
+    const titleInject = () => ({
+      loadChannels: pageRemotes.loadChannels,
+      resolveThreadRefs: pageRemotes.resolveThreadRefs,
+      loadMembers: pageRemotes.loadMembers,
+    })
+    const disposers = TEAM_TITLE_IDS.map(key => ctx.slots.register({
+      name: 'sidebar.right.pane.tab.title',
+      key,
+      locale: NS,
+      inject: titleInject,
+    } as never, TeamSidebarTabTitle as never))
+    return () => {
+      for (const dispose of disposers) dispose()
+    }
+  }), 'agent-team: right-sidebar tab titles')
 
   // The Human's new-message banner rides the frame's overlay seat, mounted in
   // both modes: an assistant notice or a teammate mention addressed to the

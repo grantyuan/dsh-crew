@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentTeamMemberId, AgentTeamRequestId, AgentTeamTopicBroadcast, AgentTeamTopicBroadcastsRequest, AgentTeamTopicListRequest, AgentTeamTopicName, AgentTeamTopicSubscription, AgentTeamTopicSummary } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconRefreshOutlineRegular, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TeamPagePayload } from './slots.ts'
 import { mintRequestId } from './requests.ts'
 import { formatAbsoluteTime } from './team-formatters.ts'
@@ -203,9 +203,12 @@ export function TeamTopicsPage({ topics, topicBroadcasts, revokeTopicSubscriptio
 
   return <main className={css.page} data-team-topics>
     <header className={css.header}>
-      <div>
-        <h1>{t('topicsTitle')}</h1>
-        <p>{t('topicsDescription')}</p>
+      <div className={css.headerTop}>
+        <div>
+          <h1>{t('topicsTitle')}</h1>
+          <p>{t('topicsDescription')}</p>
+        </div>
+        <Button size="sm" variant="outline" icon={<IconRefreshOutlineRegular />} aria-label={t('pageRefresh')} title={t('pageRefresh')} onClick={() => { void loadDirectory(false); void loadBroadcasts(false) }}>{t('pageRefresh')}</Button>
       </div>
       <p className={css.hint}>{t('topicsReadOnlyHint')}</p>
     </header>

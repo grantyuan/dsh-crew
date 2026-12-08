@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentTeamChannelRef, AgentTeamConfirmationToken, AgentTeamMemberId, AgentTeamMessageRow, AgentTeamRequestId, AgentTeamTopicRow } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, IconSearchOutlineRegular, SegmentedTabs, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconRefreshOutlineRegular, IconSearchOutlineRegular, SegmentedTabs, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TeamPagePayload } from './slots.ts'
 import { mintRequestId } from './requests.ts'
 import { claimersLabel, formatAbsoluteTime, formatInboxTime } from './team-formatters.ts'
@@ -515,6 +515,7 @@ export function TeamMessageCenterPage({ memberId, workspaceId, useWorkspaces, lo
             {filtered && <span>{t('messagesShowing', { count: showingCount })}</span>}
           </p>
         </div>
+        <Button size="sm" variant="outline" icon={<IconRefreshOutlineRegular />} aria-label={t('pageRefresh')} title={t('pageRefresh')} onClick={() => { void load(view, false) }}>{t('pageRefresh')}</Button>
       </header>
       <div className={centerCss.toolbar}>
         {archive

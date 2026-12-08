@@ -5,7 +5,7 @@ import type {
   AgentTeamMemberSessionSummary,
   AgentTeamMemberSessionTranscriptEntry,
 } from '@grantyuan/dsh-crew/types'
-import { Button, IconChevronLeftOutlineRegular, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronLeftOutlineRegular, IconRefreshOutlineRegular, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TeamPagePayload } from './slots.ts'
 import type { TeamKey } from './locales.ts'
@@ -53,6 +53,11 @@ export function TeamSessionHistoryPage({ memberId, workspaceId, loadMembers, loa
   const [transcriptError, setTranscriptError] = useState<string>()
   const [loadingTranscript, setLoadingTranscript] = useState(false)
   const loadToken = useRef(0)
+  // A manual header refresh bumps this tick: the generation read and the
+  // transcript read both follow it, so a refresh re-reads what is on screen.
+  const [generationsTick, setGenerationsTick] = useState(0)
+  const selectedRef = useRef<string>()
+  selectedRef.current = selected
 
   // The page is durable navigation: after a reload it knows only the branded
   // Member id, so the roster read names the header. A Member archived since
@@ -95,21 +100,25 @@ export function TeamSessionHistoryPage({ memberId, workspaceId, loadMembers, loa
           return
         }
         setGenerations(result.value)
+        setSessionsError(undefined)
         // Default to the newest READABLE generation: the Host marks a
         // generation unreadable (no createdAt) when its stored log cannot be
         // opened — a context transition in progress binds exactly such a
         // Session. Selecting it would fire a transcript read that can only
         // fail, so the page lands on the newest row the Human can actually
         // read and leaves the unreadable one for inspection via its own row.
+        // A manual refresh keeps the reader's selection while it still exists.
         const readable = result.value.filter(generation => generation.createdAt !== undefined)
         const first = readable.find(generation => generation.isCurrent) ?? readable[0]
+        const held = selectedRef.current
+        if (held !== undefined && result.value.some(generation => generation.sessionId === held)) return
         if (first !== undefined) setSelected(first.sessionId)
       })
       .catch(cause => {
         if (alive) setSessionsError(cause instanceof Error ? cause.message : String(cause))
       })
     return () => { alive = false }
-  }, [loadMemberSessions, memberId, rosterExternal])
+  }, [loadMemberSessions, memberId, rosterExternal, generationsTick])
 
   const loadPage = useCallback(async (sessionId: string, beforeSeq?: number): Promise<void> => {
     setLoadingTranscript(true)
@@ -146,7 +155,7 @@ export function TeamSessionHistoryPage({ memberId, workspaceId, loadMembers, loa
     if (selected === undefined) return
     setPage(undefined)
     void loadPage(selected)
-  }, [selected, loadPage])
+  }, [selected, loadPage, generationsTick])
 
   // The Markdown chrome (code-copy buttons, footnotes heading) is locale copy
   // the primitive receives via props; stable per locale revision — a fresh
@@ -191,6 +200,7 @@ export function TeamSessionHistoryPage({ memberId, workspaceId, loadMembers, loa
           <div className={conversationCss.headerCopy}>
             <h1>{t('sessionHistoryTitle', { name: handleName ?? (generations === undefined ? '…' : memberId) })}</h1>
           </div>
+          <Button size="sm" variant="outline" icon={<IconRefreshOutlineRegular />} aria-label={t('pageRefresh')} title={t('pageRefresh')} disabled={rosterExternal !== false} onClick={() => { setGenerationsTick(tick => tick + 1) }}>{t('pageRefresh')}</Button>
         </header>
       </div>
       <div className={css.shell}>

@@ -318,6 +318,20 @@ export type TeamSidebarTabBodyProps = Omit<TeamPagePayload, 'width' | 'viewportW
   & PropsRuntime<'sidebar.right.pane.tab'>
 
 /**
+ * The tab chip's live title: the three reads that turn a tab's address or
+ * params into the content name the chip should show (a Channel's name, a
+ * Thread's opening-line gist, a Member's handle). The chip keeps the
+ * registry's static title until one of these resolves.
+ */
+export type TeamSidebarTabTitleProps = PropsRuntime<'sidebar.right.pane.tab.title'>
+  & PropsLocale<'team'>
+  & {
+    readonly loadChannels: (request: AgentTeamViewRequest) => Promise<RemoteResult<AgentTeamView>>
+    readonly resolveThreadRefs: (request: AgentTeamResolveThreadRefsRequest) => Promise<RemoteResult<AgentTeamResolveThreadRefsResult>>
+    readonly loadMembers: (request: AgentTeamMembersRequest) => Promise<RemoteResult<readonly AgentTeamClientMemberStatus[]>>
+  }
+
+/**
  * The Human's new-message banner: a frame-level overlay seat that watches the
  * same durable Inbox the Channel page's unread counts read and toasts each new
  * direct arrival. It mounts in both modes, so it needs the navigation actions

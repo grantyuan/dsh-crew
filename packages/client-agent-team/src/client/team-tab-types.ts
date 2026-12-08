@@ -40,6 +40,11 @@ export const TEAM_TAB_IDS = [
   TEAM_CHANNEL_ID, TEAM_THREAD_ID, TEAM_TASKS_ID, TEAM_TOPICS_ID, TEAM_MESSAGES_ID, TEAM_SESSION_HISTORY_ID,
 ] as const
 
+/** The kinds whose chip names itself after its content; Tasks and Topics are already specific and keep the static title. */
+export const TEAM_TITLE_IDS = [
+  TEAM_CHANNEL_ID, TEAM_THREAD_ID, TEAM_MESSAGES_ID, TEAM_SESSION_HISTORY_ID,
+] as const
+
 /** Navigation params a Thread address carries beside its own identity. */
 export interface TeamResourceParams {
   readonly channelRef?: AgentTeamChannelRef
@@ -91,6 +96,9 @@ export function teamTabDefinitions(t: TeamTabCopy): readonly SidebarRightTabDefi
       id: TEAM_CHANNEL_ID,
       kind: TEAM_CHANNEL_KIND,
       multiple: true,
+      // Visited bodies survive hiding and Session changes: re-entering a tab
+      // shows what it already loaded; the header 刷新 button is the only re-read.
+      keepMounted: true,
       patterns: ['dsh-resource://team/channel/[\\s\\S]+'],
       canOpen: address => parseTeamChannelAddress(address) !== undefined,
       title: () => t('channelTab'),
@@ -99,6 +107,7 @@ export function teamTabDefinitions(t: TeamTabCopy): readonly SidebarRightTabDefi
       id: TEAM_THREAD_ID,
       kind: TEAM_THREAD_KIND,
       multiple: true,
+      keepMounted: true,
       patterns: ['dsh-resource://team/thread/[\\s\\S]+'],
       canOpen: address => parseTeamThreadAddress(address) !== undefined,
       title: () => t('threadTab'),
@@ -106,12 +115,14 @@ export function teamTabDefinitions(t: TeamTabCopy): readonly SidebarRightTabDefi
     {
       id: TEAM_TASKS_ID,
       kind: TEAM_TASKS_KIND,
+      keepMounted: true,
       title: () => t('tasksTitle'),
       guide: [{ id: 'agent-team-tasks', order: 40, title: () => t('tasksTitle'), description: () => t('tasksTitle') }],
     },
     {
       id: TEAM_TOPICS_ID,
       kind: TEAM_TOPICS_KIND,
+      keepMounted: true,
       title: () => t('topicsTitle'),
       guide: [{ id: 'agent-team-topics', order: 45, title: () => t('topicsTitle'), description: () => t('topicsDescription') }],
     },
@@ -119,6 +130,7 @@ export function teamTabDefinitions(t: TeamTabCopy): readonly SidebarRightTabDefi
       id: TEAM_MESSAGES_ID,
       kind: TEAM_MESSAGES_KIND,
       multiple: true,
+      keepMounted: true,
       title: () => t('messagesTitle'),
       guide: [{ id: 'agent-team-messages', order: 50, title: () => t('messagesTitle'), description: () => t('messagesTitle') }],
     },
@@ -126,6 +138,7 @@ export function teamTabDefinitions(t: TeamTabCopy): readonly SidebarRightTabDefi
       id: TEAM_SESSION_HISTORY_ID,
       kind: TEAM_SESSION_HISTORY_KIND,
       multiple: true,
+      keepMounted: true,
       title: () => t('historyTab'),
     },
   ]

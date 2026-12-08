@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentTeamClientMemberStatus, AgentTeamMemberId, AgentTeamTaskRef, AgentTeamTaskRow } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, Input, MarkdownText, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconRefreshOutlineRegular, Input, MarkdownText, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MarkdownLabels, MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TeamPagePayload } from './slots.ts'
 import { claimersLabel, formatAbsoluteTime, formatInboxTime, formatTaskStatus, stripAttachmentLines, taskStatusDot } from './team-formatters.ts'
@@ -310,6 +310,7 @@ export function TeamTasksPage({ workspaceId, workspaceTitle, loadTasks, subscrib
             <span>{t('tasksHeaderOpen', { count: openRows.length })}</span>
           </p>}
         </div>
+        <Button size="sm" variant="outline" icon={<IconRefreshOutlineRegular />} aria-label={t('pageRefresh')} title={t('pageRefresh')} disabled={workspaceId === undefined} onClick={() => { void refresh() }}>{t('pageRefresh')}</Button>
       </header>
     </div>
     <div className={css.timeline}>

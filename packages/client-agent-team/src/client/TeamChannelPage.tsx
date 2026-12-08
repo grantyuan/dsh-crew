@@ -444,6 +444,7 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
             <span>{t('onlineCount', { count: onlineCount })}</span>
           </div>}
         </div>
+        <Button size="sm" variant="outline" icon={<IconRefreshOutlineRegular />} aria-label={t('pageRefresh')} title={t('pageRefresh')} disabled={channel === undefined} onClick={() => { void refresh(true) }}>{t('pageRefresh')}</Button>
         {channel !== undefined && <span ref={manageTriggerRef}><Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => { setManagingMembers(true) }}>{t('manageMembers')}</Button></span>}
       </header>
       <div className={channelCss.viewSwitch}>

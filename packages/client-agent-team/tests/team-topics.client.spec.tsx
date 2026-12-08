@@ -63,6 +63,17 @@ describe('TeamTopicsPage', () => {
     expect(h.remotes.subscribeChanges).toHaveBeenCalledWith({ kind: 'topics' }, expect.any(Function))
   })
 
+  it('re-reads both lists only when its 刷新 button is clicked', async () => {
+    const h = harness()
+    render(<TeamTopicsPage {...h.props} />)
+    await screen.findByText('负责兼容性测试')
+    await waitFor(() => expect(h.remotes.topics).toHaveBeenCalledTimes(1))
+    expect(h.remotes.topicBroadcasts).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(h.remotes.topics).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(h.remotes.topicBroadcasts).toHaveBeenCalledTimes(2))
+  })
+
   it('paginates each list with its own cursor and forwards all broadcast filters', async () => {
     const h = harness({
       topics: vi.fn(async (request: AgentTeamTopicListRequest) => ({ ok: true as const, value: { items: [summary], ...(request.cursor === undefined ? { nextCursor: 'topic-next' } : {}) } })),

@@ -47,6 +47,20 @@ describe('Team Tasks surfaces', () => {
     await b.runtime.dispose()
   })
 
+  it('re-reads the board only when its 刷新 button is clicked', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedTasks([taskRow('w1', 'task:1')])
+    fireEvent.click(await b.view.findByRole('button', { name: '任务' }))
+    await b.view.findByRole('button', { name: /^Task #1 进行中/ })
+    // The first entry loads once; re-entering or waiting never re-reads on
+    // its own — the click is the only re-read.
+    await waitFor(() => expect(b.tasks).toHaveBeenCalledTimes(1))
+    fireEvent.click(b.view.getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(b.tasks).toHaveBeenCalledTimes(2))
+    expect(b.tasks).toHaveBeenLastCalledWith({ workspaceId: 'w1' })
+    await b.runtime.dispose()
+  })
+
   it('reloads the board for the workspace the selector switches to while the tab is open', async () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
     b.seedTasks([taskRow('w1', 'task:1'), taskRow('w2', 'task:5')])
