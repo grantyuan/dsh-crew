@@ -135,6 +135,34 @@ describe('Team Message Center surfaces', () => {
     await b.runtime.dispose()
   })
 
+  it('pins the direction filter on the 「我发出的」 tab and releases it on 「我的消息」', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    b.seedMessageCenterMessages([
+      messageRow('w1', 12, { direction: 'sent', sender: { memberId: 'member:human', name: 'human' } }),
+      messageRow('w1', 9),
+      messageRow('w1', 5, { direction: 'sent', sender: { memberId: 'member:human', name: 'human' } }),
+    ])
+    await openCenter(b)
+    fireEvent.click(b.view.getByRole('tab', { name: '我发出的' }))
+    // The pinned face reads back only what this person wrote, the way
+    // the Host's own direction filter would.
+    const rows = await waitFor(() => {
+      const found = rowsOf(b.view, 'data-team-messages-message')
+      expect(found).toHaveLength(2)
+      return found
+    })
+    expect(rows.every(row => row.getAttribute('data-direction') === 'sent')).toBe(true)
+    // The tab and the dropdown are two controls over one state: the
+    // dropdown follows the pinned tab, and choosing another direction
+    // moves the tab back.
+    expect((b.view.getByLabelText('方向') as HTMLSelectElement).value).toBe('sent')
+    await waitFor(() => expect(b.messageCenter).toHaveBeenCalledWith(expect.objectContaining({ view: 'messages', direction: 'sent' })))
+    fireEvent.click(b.view.getByRole('tab', { name: '我的消息' }))
+    await waitFor(() => expect(rowsOf(b.view, 'data-team-messages-message')).toHaveLength(3))
+    expect((b.view.getByLabelText('方向') as HTMLSelectElement).value).toBe('all')
+    await b.runtime.dispose()
+  })
+
   it('shares one search box across tabs and passes the query to both reads', async () => {
     const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
     b.seedMessageCenterTopics([topicRow('w1', 'thread:w1')])

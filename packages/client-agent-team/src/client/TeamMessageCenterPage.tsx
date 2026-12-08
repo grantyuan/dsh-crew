@@ -14,13 +14,21 @@ import centerCss from './message-center.module.css'
 /**
  * The Human Message Center: two faces over the same filters. 「所有讨论」 lists
  * every Thread in the visible Channels; 「我的消息」 lists what was addressed to
- * this person and what they wrote back. With a Member id it becomes the
+ * this person and what they wrote back, and the 「我发出的」 tab narrows that
+ * face to exactly what this person wrote. With a Member id it becomes the
  * read-only incoming archive for that Agent, grouped by time or sender. Every
  * face is a ledger read; only the Human center can reply.
  */
 
 /** The two faces; they share the filter bar on purpose. */
 type CenterView = 'topics' | 'messages'
+
+/**
+ * The segmented tabs. 「我发出的」 is not a third face: it is the messages face
+ * with the direction pinned, so it rides the same rows, panel, and filters as
+ * 「我的消息」, and the direction dropdown keeps the two controls in agreement.
+ */
+type CenterTab = CenterView | 'sent'
 
 /** Which way one Message relates to this person. */
 type CenterDirection = 'all' | 'received' | 'sent'
@@ -443,10 +451,22 @@ export function TeamMessageCenterPage({ memberId, workspaceId, useWorkspaces, lo
     : { memberId: humanMemberId, name: humanName, ...(humanAvatarUrl === undefined ? {} : { avatarUrl: humanAvatarUrl }) },
   [humanMemberId, humanName, humanAvatarUrl])
 
-  const tabItems = useMemo<readonly [SegmentedTab<CenterView>, ...SegmentedTab<CenterView>[]]>(() => [
+  const tabItems = useMemo<readonly [SegmentedTab<CenterTab>, ...SegmentedTab<CenterTab>[]]>(() => [
     { value: 'topics', label: t('messagesTabTopics'), id: 'team-messages-topics-tab', panelId: 'team-messages-topics-panel' },
     { value: 'messages', label: t('messagesTabMine'), id: 'team-messages-messages-tab', panelId: 'team-messages-messages-panel' },
+    { value: 'sent', label: t('messagesTabSent'), id: 'team-messages-sent-tab', panelId: 'team-messages-messages-panel' },
   ], [t])
+  // 「我发出的」 is the messages face with the direction pinned, so the tab and
+  // the direction dropdown are two controls over one state and always agree.
+  const activeTab: CenterTab = view === 'topics' ? 'topics' : direction === 'sent' ? 'sent' : 'messages'
+  const changeTab = useCallback((tab: CenterTab): void => {
+    if (tab === 'topics') {
+      setView('topics')
+      return
+    }
+    setView('messages')
+    setDirection(tab === 'sent' ? 'sent' : 'all')
+  }, [])
   const archiveGroupItems = useMemo<readonly [SegmentedTab<ArchiveGrouping>, ...SegmentedTab<ArchiveGrouping>[]]>(() => [
     { value: 'timeline', label: t('messagesGroupTimeline'), id: 'team-messages-timeline-tab', panelId: 'team-messages-messages-panel' },
     { value: 'sender', label: t('messagesGroupSender'), id: 'team-messages-sender-tab', panelId: 'team-messages-messages-panel' },
@@ -499,7 +519,7 @@ export function TeamMessageCenterPage({ memberId, workspaceId, useWorkspaces, lo
       <div className={centerCss.toolbar}>
         {archive
           ? <SegmentedTabs<ArchiveGrouping> className={centerCss.tabs} label={t('messagesGroupingLabel')} value={archiveGrouping} onChange={setArchiveGrouping} items={archiveGroupItems} />
-          : <SegmentedTabs<CenterView> className={centerCss.tabs} label={t('messagesTabsLabel')} value={view} onChange={setView} items={tabItems} />}
+          : <SegmentedTabs<CenterTab> className={centerCss.tabs} label={t('messagesTabsLabel')} value={activeTab} onChange={changeTab} items={tabItems} />}
         <div className={centerCss.filters}>
           <div className={centerCss.filterControl}>
             <label className={centerCss.filterLabel} htmlFor="team-messages-search">{t('messagesSearchLabel')}</label>
@@ -562,7 +582,7 @@ export function TeamMessageCenterPage({ memberId, workspaceId, useWorkspaces, lo
             </section>)}
           </div>}
         </div>
-        <div id="team-messages-messages-panel" role={archive ? 'region' : 'tabpanel'} {...(archive ? { 'aria-label': t('messagesAgentTitle') } : { 'aria-labelledby': 'team-messages-messages-tab' })} className={centerCss.panel} hidden={view !== 'messages'} tabIndex={0}>
+        <div id="team-messages-messages-panel" role={archive ? 'region' : 'tabpanel'} {...(archive ? { 'aria-label': t('messagesAgentTitle') } : { 'aria-labelledby': activeTab === 'sent' ? 'team-messages-sent-tab' : 'team-messages-messages-tab' })} className={centerCss.panel} hidden={view !== 'messages'} tabIndex={0}>
           {messages === undefined && messagesError !== undefined && <div className={css.errorState} role="alert">
             <span>{t('messagesLoadFailed', { message: messagesError })}</span>
             <Button size="sm" variant="outline" onClick={() => { void load('messages', false) }}>{t('retry')}</Button>

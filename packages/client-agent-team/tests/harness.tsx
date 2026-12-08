@@ -596,7 +596,14 @@ export async function runtimeWithTeam(options?: {
       const topics = messageCenterTopics.filter(entry => entry.workspaceId === workspaceId).map(entry => entry.row)
       return { ok: true as const, value: { view: 'topics' as const, humanMemberId: 'member:human', topics, hasMore: false } }
     }
-    const messages = messageCenterMessages.filter(entry => entry.workspaceId === workspaceId).map(entry => entry.row)
+    // The Host filters by direction (the ledger messageCenter); the double
+    // mirrors that, so a pinned-direction face reads back what that face
+    // would really show instead of the whole bench.
+    const direction = request.direction
+    const messages = messageCenterMessages
+      .filter(entry => entry.workspaceId === workspaceId)
+      .filter(entry => direction === undefined || direction === 'all' || (entry.row as { direction?: string }).direction === direction)
+      .map(entry => entry.row)
     return { ok: true as const, value: { view: 'messages' as const, humanMemberId: 'member:human', ...(request.memberId === undefined ? {} : { memberId: request.memberId }), messages, hasMore: false } }
   })
   /** Seed the discussion rows every Message Center topics read answers with. */
