@@ -79,6 +79,7 @@ interface TeamThreadPageProps {
   readonly resolveTaskRefs: TeamPagePayload['resolveTaskRefs']
   readonly resolveThreadRefs: TeamPagePayload['resolveThreadRefs']
   readonly openMemberSession: TeamPagePayload['openMemberSession']
+  readonly openTaskboardCard?: TeamPagePayload['openTaskboardCard']
   readonly t: TeamPagePayload['t']
 }
 
@@ -144,7 +145,7 @@ function readMeta(facts: readonly AgentTeamThreadReadFact[]): ReadonlyMap<Thread
 
 export function TeamThreadPage(props: TeamThreadPageProps) {
   const {
-    workspaceId, humanName, humanAvatarUrl, channelRef, taskRef, threadRef, taskNumber, threadOrigin, focusSequence, locateMessageRef, locateMemberId, backFromThread, selectChannel, selectThread, resolveTaskRefs, resolveThreadRefs, openMemberSession, putAttachment,
+    workspaceId, humanName, humanAvatarUrl, channelRef, taskRef, threadRef, taskNumber, threadOrigin, focusSequence, locateMessageRef, locateMemberId, backFromThread, selectChannel, selectThread, resolveTaskRefs, resolveThreadRefs, openMemberSession, openTaskboardCard, putAttachment,
     loadChannels, readThread, loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, summarizeThread,
     subscribeChanges, loadMembers, drafts, getAttachment, reply, editMessage, recallMessage, changeTask, promoteThread, t,
   } = props
@@ -777,6 +778,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
         channelNameOf={channelNameOf}
         memberOf={memberOf}
         onOpenMemberSession={openMemberSession}
+        onOpenTaskboardCard={openTaskboardCard}
         grouped={grouped}
         messageRef={fact.message.messageRef}
         editable={!archivedLocate && human && fact.message.recalledAt === undefined}

@@ -4,7 +4,7 @@ import { AGENT_TEAM_HUMAN_HANDLE } from '@grantyuan/dsh-crew/host'
 import { MENTION_BODY_FIXTURE } from '../../agent-team/tests/fixtures/mention-bodies.ts'
 import { zh } from '../src/client/locales.ts'
 import type { TeamPagePayload } from '../src/client/slots.ts'
-import { allMentionMembers, containsAllMention, containsMention, firstSentence, formatAbsoluteTime, formatActivity, formatClaimState, formatInboxTime, formatMessageTime, formatTaskStatus, HUMAN_HISTORIC_HANDLE, isPlainTextBody, isSingleBrandedRef, mentionNamesOf, formatRiskClass, mentionedMemberIds, planMessageBody, shouldClampMessage, splitBrandedRefs, splitMentionNames, taskStatusDot } from '../src/client/team-formatters.ts'
+import { allMentionMembers, containsAllMention, containsMention, firstSentence, formatAbsoluteTime, formatActivity, formatClaimState, formatInboxTime, formatMessageTime, formatTaskStatus, HUMAN_HISTORIC_HANDLE, isPlainTextBody, isSingleBrandedRef, mentionNamesOf, formatRiskClass, mentionedMemberIds, planMessageBody, shouldClampMessage, splitBrandedRefs, splitMentionNames, splitTaskboardRefs, isSingleTaskboardRef, taskStatusDot } from '../src/client/team-formatters.ts'
 
 const t = ((key: keyof typeof zh, params?: Record<string, string | number>) => {
   let value: string = zh[key]
@@ -207,6 +207,42 @@ describe('Team presentation formatters', () => {
     // branded prefix plus at least 6 hex chars; length decides below that.
     expect(isSingleBrandedRef('task:0f0ad7ce')).toBe(true)
     expect(isSingleBrandedRef('task:cafe')).toBe(false)
+  })
+
+  it('splits Taskboard card ids, keeping ordinary hyphenated prose plain', () => {
+    // The id is its own link target — no Host resolution needed — and every
+    // match canonicalizes to the lowercase form the Taskboard mints.
+    expect(splitTaskboardRefs('验收 t-mxeeshf7-2fo8wu 之后')).toEqual([
+      { text: '验收 ' },
+      { text: 't-mxeeshf7-2fo8wu', taskboardCard: 't-mxeeshf7-2fo8wu' },
+      { text: ' 之后' },
+    ])
+    expect(splitTaskboardRefs('见 T-MXEESHF7-2FO8WU 即可')).toEqual([
+      { text: '见 ' },
+      { text: 'T-MXEESHF7-2FO8WU', taskboardCard: 't-mxeeshf7-2fo8wu' },
+      { text: ' 即可' },
+    ])
+    // Hyphenated prose and non-id runs never match: the first segment is a
+    // fixed eight base36 chars, the tail is loose.
+    expect(splitTaskboardRefs('t-shirt-blue 与 t-mxeeshf7 都不算')).toEqual([
+      { text: 't-shirt-blue 与 t-mxeeshf7 都不算' },
+    ])
+    expect(splitTaskboardRefs('t-')).toEqual([{ text: 't-' }])
+    // Team branded refs are not this splitter's concern: they ride through as
+    // plain text, so the two ref families never collide in one body.
+    expect(splitTaskboardRefs('task:0f0ad7ce 与 t-mxeeshf7-2fo8wu')).toEqual([
+      { text: 'task:0f0ad7ce 与 ' },
+      { text: 't-mxeeshf7-2fo8wu', taskboardCard: 't-mxeeshf7-2fo8wu' },
+    ])
+  })
+
+  it('detects strings whose whole content is one Taskboard card id', () => {
+    expect(isSingleTaskboardRef(' t-mxeeshf7-2fo8wu ')).toBe(true)
+    expect(isSingleTaskboardRef('T-MXEESHF7-2FO8WU')).toBe(true)
+    expect(isSingleTaskboardRef('编号 t-mxeeshf7-2fo8wu')).toBe(false)
+    expect(isSingleTaskboardRef('t-mxeeshf7-2fo8wu t-mxeeshf7-3fa1zx')).toBe(false)
+    expect(isSingleTaskboardRef('')).toBe(false)
+    expect(isSingleTaskboardRef('t-shirt-blue')).toBe(false)
   })
 
   it('maps mention refs to canonical handles through the member table', () => {

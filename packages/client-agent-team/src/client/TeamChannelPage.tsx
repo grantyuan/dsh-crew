@@ -50,6 +50,7 @@ interface TeamChannelPageProps {
   readonly resolveTaskRefs: TeamPagePayload['resolveTaskRefs']
   readonly resolveThreadRefs: TeamPagePayload['resolveThreadRefs']
   readonly openMemberSession: TeamPagePayload['openMemberSession']
+  readonly openTaskboardCard?: TeamPagePayload['openTaskboardCard']
   readonly backToChannels: TeamPagePayload['backToChannels']
   readonly t: TeamPagePayload['t']
 }
@@ -102,7 +103,7 @@ function unreadCounts(inbox: AgentTeamInbox): ReadonlyMap<AgentTeamThreadRef, nu
   return new Map(inbox.items.filter(item => item.unreadCount > 0).map(item => [item.thread.threadRef, item.unreadCount]))
 }
 
-export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvatarUrl, loadChannels, subscribeChanges, loadMembers, loadInbox, threadFavorites, setThreadFavorite, drafts, putAttachment, getAttachment, sendMessage, joinChannel, removeChannelMember, selectThread, selectChannel, backToChannels, resolveTaskRefs, resolveThreadRefs, openMemberSession, t }: TeamChannelPageProps) {
+export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvatarUrl, loadChannels, subscribeChanges, loadMembers, loadInbox, threadFavorites, setThreadFavorite, drafts, putAttachment, getAttachment, sendMessage, joinChannel, removeChannelMember, selectThread, selectChannel, backToChannels, resolveTaskRefs, resolveThreadRefs, openMemberSession, openTaskboardCard, t }: TeamChannelPageProps) {
   const [view, setView] = useState<AgentTeamView>()
   const [members, setMembers] = useState<readonly AgentTeamClientMemberStatus[]>([])
   const [unreadByThread, setUnreadByThread] = useState<ReadonlyMap<AgentTeamThreadRef, number>>(new Map())
@@ -531,6 +532,7 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
                 channelNameOf={channelNameOf}
                 memberOf={memberOf}
                 onOpenMemberSession={openMemberSession}
+                onOpenTaskboardCard={openTaskboardCard}
                 grouped={index > 0}
                 showGroupedTime={item.message.topLevel === true && !turnGap}
                 recalled={item.message.recalledAt !== undefined}

@@ -284,6 +284,8 @@ export type TeamPagePayload = PropsRuntime<'rightbar'> & PropsLocale<'team'> & T
   summarizeThread: (request: AgentTeamSummarizeThreadRequest, signal?: AbortSignal) => Promise<RemoteResult<AgentTeamSummarizeThreadResult>>
   /** Agent-card session jump, shared by every slot; message member chips reuse it. */
   openMemberSession: (sessionId: AgentTeamClientMemberStatus['member']['sessionId']) => void
+  /** Taskboard card jump shared by every slot; message chips with a `t-…` id reuse it. Absent when the Taskboard plugin is not loaded. */
+  openTaskboardCard?: (taskId: string) => void
   /**
    * Host read behind the session-history page: every Session generation the
    * Member has run, newest first, folded from the stored `parentSession`

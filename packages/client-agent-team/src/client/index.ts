@@ -408,6 +408,15 @@ function applyUi(ctx: ClientContext): void {
     promoteThread: (request: AgentTeamPromoteThreadRequest) => ctx.remote.agentTeam.promoteThread(request),
     resolveTaskRefs: (request: AgentTeamResolveTaskRefsRequest) => ctx.remote.agentTeam.resolveTaskRefs(request),
     resolveThreadRefs: (request: AgentTeamResolveThreadRefsRequest) => ctx.remote.agentTeam.resolveThreadRefs(request),
+    // Taskboard card deep link: the Taskboard plugin owns the 'taskboard' tab
+    // kind, so the cast carries a param shape its own params map may not declare.
+    openTaskboardCard: (taskId: string) => {
+      try {
+        ctx.sidebarRight.openTab('taskboard', { params: { taskId } } as never)
+      } catch {
+        // No session yet (or the plugin is absent): the chip simply does nothing.
+      }
+    },
   }
 
   // The one landing seam: every sidebar entry point and in-page jump moves

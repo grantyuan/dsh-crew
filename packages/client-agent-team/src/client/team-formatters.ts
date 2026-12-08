@@ -150,6 +150,50 @@ export function isSingleBrandedRef(text: string): boolean {
   return matches.length === 1 && matches[0]![0] === trimmed
 }
 
+/** One Taskboard Task-card occurrence inside a literal body segment. */
+export interface TaskboardRefSegment {
+  readonly text: string
+  /** The Task-card id (`t-…`) when this segment is a card link. */
+  readonly taskboardCard?: string
+}
+
+// The Taskboard mints Task ids as `t-` + `Date.now().toString(36)` (eight
+// characters for the foreseeable future) + `-` + a short random base36 tail.
+// The fixed-width first segment keeps ordinary hyphenated prose like
+// `t-shirt-blue` out of the pattern; the tail stays loose so hand-written
+// ids and shortened citations still match.
+const TASKBOARD_REF_PATTERN = /\bt-[0-9a-z]{8}-[0-9a-z]{2,8}\b/gi
+
+/**
+ * Split a literal text run into plain and Taskboard-card segments. Unlike
+ * Team branded refs the id itself is the target — no Host resolution needed —
+ * so every match becomes a card link when a card opener is available.
+ */
+export function splitTaskboardRefs(text: string): readonly TaskboardRefSegment[] {
+  const segments: TaskboardRefSegment[] = []
+  let cursor = 0
+  for (const match of text.matchAll(TASKBOARD_REF_PATTERN)) {
+    const start = match.index ?? 0
+    if (start > cursor) segments.push({ text: text.slice(cursor, start) })
+    segments.push({ text: match[0], taskboardCard: match[0].toLowerCase() })
+    cursor = start + match[0].length
+  }
+  if (cursor < text.length) segments.push({ text: text.slice(cursor) })
+  return segments
+}
+
+/**
+ * Whether one string's whole content is exactly one Taskboard Task-card id.
+ * A code span like this is the model styling a card id as an identifier, so
+ * the Markdown pass may linkify it; anything larger stays literal.
+ */
+export function isSingleTaskboardRef(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed === '') return false
+  const matches = [...trimmed.matchAll(TASKBOARD_REF_PATTERN)]
+  return matches.length === 1 && matches[0]![0].toLowerCase() === trimmed.toLowerCase()
+}
+
 export interface MentionSegment {
   readonly text: string
   readonly mention: boolean

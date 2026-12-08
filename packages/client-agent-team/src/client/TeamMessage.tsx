@@ -8,7 +8,7 @@ import type { ResolvedMemberRef } from './refs.ts'
 import { cachedAttachmentDataUrl, formatByteSize, loadAttachmentDataUrl } from './attachment-preview.ts'
 import { cachedResolvedTaskRef, resolveUnknownTaskRefs, useResolvedTaskRefVersion, type ResolvedTaskRef } from './refs.ts'
 import { cachedResolvedThreadRef, resolveUnknownThreadRefs, useResolvedThreadRefVersion, type ResolvedThreadRef } from './refs.ts'
-import { formatMessageTime, isSingleBrandedRef, memberHue, planMessageBody, shouldClampMessage, splitBrandedRefs, splitMentionNames, type MentionHandle } from './team-formatters.ts'
+import { formatMessageTime, isSingleBrandedRef, isSingleTaskboardRef, memberHue, planMessageBody, shouldClampMessage, splitBrandedRefs, splitMentionNames, splitTaskboardRefs, type MentionHandle } from './team-formatters.ts'
 import { useAvatarImage } from './avatar-image.ts'
 import { TEAM_ASSISTANT_MEMBER_ID } from './refs.ts'
 import css from './conversation.module.css'
@@ -47,6 +47,9 @@ export interface TeamMessageProps {
   readonly memberOf?: ((ref: AgentTeamMemberId) => ResolvedMemberRef | undefined) | undefined
   /** Agent-card session jump for member chips; absent renders them as plain text. */
   readonly onOpenMemberSession?: ((sessionId: SessionId) => void) | undefined
+  /** Taskboard card jump for `t-…` ids in the body; absent renders them as plain
+   * text. The id itself is the target — no Host lookup — so the chip paints at once. */
+  readonly onOpenTaskboardCard?: ((taskId: string) => void) | undefined
   /** The Message this row renders; present whenever the row can be managed. */
   readonly messageRef?: AgentTeamMessageRef
   /** The Human may edit, retract, or delete this Message (own Messages only). */
@@ -80,7 +83,7 @@ export interface TeamMessageProps {
  * skipping a render here never detaches it. Callers must therefore keep the
  * props they derive per render (mention names, ref callbacks) identity-stable.
  */
-export const TeamMessage = memo(function TeamMessage({ senderName, memberId, human, avatarUrl, body, occurredAt, mentionNames, senderTitle, grouped, showGroupedTime, attachments, loadAttachment, t, onOpenRef, onResolveTaskRefs, onResolveThreadRefs, channelNameOf, memberOf, onOpenMemberSession, messageRef, editable, replyable, onEditMessage, onRecallMessage, onReplyMessage, recalled, dataSequence, focused, children }: TeamMessageProps) {
+export const TeamMessage = memo(function TeamMessage({ senderName, memberId, human, avatarUrl, body, occurredAt, mentionNames, senderTitle, grouped, showGroupedTime, attachments, loadAttachment, t, onOpenRef, onResolveTaskRefs, onResolveThreadRefs, channelNameOf, memberOf, onOpenMemberSession, onOpenTaskboardCard, messageRef, editable, replyable, onEditMessage, onRecallMessage, onReplyMessage, recalled, dataSequence, focused, children }: TeamMessageProps) {
   const avatarStyle = human ? undefined : { '--team-avatar-hue': memberHue(memberId) } as CSSProperties
   // Only the Human's own row may draw a picture: the profile owns those bytes,
   // and one seat painting the reader's face for another author would name two
@@ -141,7 +144,7 @@ export const TeamMessage = memo(function TeamMessage({ senderName, memberId, hum
   const markdownRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const root = markdownRef.current
-    if (!richAgentBody || root === null || onOpenRef === undefined) return
+    if (!richAgentBody || root === null || (onOpenRef === undefined && onOpenTaskboardCard === undefined)) return
     const textNodes = markdownProseTextNodes(root)
     const styledRefCodes = markdownStyledRefCodeElements(root)
     const taskRefs = [...new Set([...textNodes.map(node => node.data), ...styledRefCodes.map(code => code.textContent ?? '')]
@@ -155,7 +158,7 @@ export const TeamMessage = memo(function TeamMessage({ senderName, memberId, hum
     if (onResolveTaskRefs !== undefined && taskRefs.length > 0) void resolveUnknownTaskRefs(taskRefs, onResolveTaskRefs)
     if (onResolveThreadRefs !== undefined && threadRefs.length > 0) void resolveUnknownThreadRefs(threadRefs, onResolveThreadRefs)
     for (const code of styledRefCodes) renderResolvedMarkdownCodeRef(code, taskLabel, threadChipLabel, channelChipLabel, memberChipLabel, channelNameOf, memberOf)
-    for (const node of textNodes) renderResolvedMarkdownText(node, mentionNames ?? [], taskLabel, threadChipLabel, channelChipLabel, memberChipLabel, channelNameOf, memberOf)
+    for (const node of textNodes) renderResolvedMarkdownText(node, mentionNames ?? [], taskLabel, threadChipLabel, channelChipLabel, memberChipLabel, channelNameOf, memberOf, onOpenTaskboardCard)
     for (const button of root.querySelectorAll<HTMLButtonElement>('button[data-task-ref]')) {
       const taskRef = button.dataset.taskRef as AgentTeamTaskRef | undefined
       const hit = taskRef === undefined ? undefined : cachedResolvedTaskRef(taskRef)
@@ -166,14 +169,14 @@ export const TeamMessage = memo(function TeamMessage({ senderName, memberId, hum
       const hit = threadRef === undefined ? undefined : cachedResolvedThreadRef(threadRef)
       if (threadRef !== undefined && hit !== undefined) button.textContent = threadChipLabel(hit.title)
     }
-  }, [richAgentBody, onOpenRef, onResolveTaskRefs, onResolveThreadRefs, taskRefVersion, threadRefVersion, taskLabel, threadChipLabel, channelChipLabel, memberChipLabel, channelNameOf, memberOf, mentionNames])
+  }, [richAgentBody, onOpenRef, onOpenTaskboardCard, onResolveTaskRefs, onResolveThreadRefs, taskRefVersion, threadRefVersion, taskLabel, threadChipLabel, channelChipLabel, memberChipLabel, channelNameOf, memberOf, mentionNames])
   useEffect(() => {
     const root = markdownRef.current
-    if (!richAgentBody || root === null || onOpenRef === undefined) return
+    if (!richAgentBody || root === null || (onOpenRef === undefined && onOpenTaskboardCard === undefined)) return
     const openTask = (event: Event): void => {
       const target = event.target
       if (!(target instanceof Element)) return
-      const button = target.closest('button[data-ref], button[data-task-ref], button[data-thread-ref], button[data-member-session]')
+      const button = target.closest('button[data-ref], button[data-task-ref], button[data-thread-ref], button[data-member-session], button[data-taskboard-card]')
       if (button === null || !root.contains(button)) return
       if (button instanceof HTMLElement) {
         // Member chips carry their session, not a Team ref: the same jump
@@ -183,21 +186,27 @@ export const TeamMessage = memo(function TeamMessage({ senderName, memberId, hum
           onOpenMemberSession?.(sessionId)
           return
         }
+        // Taskboard chips carry the card id, not a Team ref.
+        const taskboardCard = button.dataset.taskboardCard
+        if (taskboardCard !== undefined) {
+          onOpenTaskboardCard?.(taskboardCard)
+          return
+        }
         const ref = button.dataset.ref ?? button.dataset.taskRef ?? button.dataset.threadRef
-        if (ref !== undefined) onOpenRef(ref)
+        if (ref !== undefined) onOpenRef?.(ref)
       }
     }
     root.addEventListener('click', openTask)
     return () => { root.removeEventListener('click', openTask) }
-  }, [richAgentBody, onOpenRef, onOpenMemberSession])
+  }, [richAgentBody, onOpenRef, onOpenMemberSession, onOpenTaskboardCard])
   const bodyNode = plan.render === 'inline' && plan.inline !== undefined
     ? <div className={css.messageText}>
         {plan.inline.segments.map((segment, index) => segment.mention
           ? <span key={index} className={css.mention}>{segment.text}</span>
-          : <Fragment key={index}>{renderRefs(segment.text, onOpenRef, onOpenMemberSession, taskLabel, threadChipLabel, channelChipLabel, memberChipLabel, channelNameOf, memberOf)}</Fragment>)}
+          : <Fragment key={index}>{renderRefs(segment.text, onOpenRef, onOpenTaskboardCard, onOpenMemberSession, taskLabel, threadChipLabel, channelChipLabel, memberChipLabel, channelNameOf, memberOf)}</Fragment>)}
       </div>
     : plan.render === 'literal'
-      ? <div className={css.messageText}>{onOpenRef === undefined ? displayBody : renderRefs(displayBody, onOpenRef, onOpenMemberSession, taskLabel, threadChipLabel, channelChipLabel, memberChipLabel, channelNameOf, memberOf)}</div>
+      ? <div className={css.messageText}>{onOpenRef === undefined && onOpenTaskboardCard === undefined ? displayBody : renderRefs(displayBody, onOpenRef, onOpenTaskboardCard, onOpenMemberSession, taskLabel, threadChipLabel, channelChipLabel, memberChipLabel, channelNameOf, memberOf)}</div>
       : <div ref={markdownRef} className={css.messageMarkdown}><MarkdownText key={`${displayBody}:${onOpenRef === undefined ? 'literal' : 'refs'}`} text={displayBody} labels={markdownLabels} /></div>
   return (
     <article className={css.messageRow} data-human={human || undefined} data-grouped={grouped || undefined} data-sequence={dataSequence} data-focused={focused || undefined}>
@@ -281,12 +290,12 @@ function markdownProseTextNodes(root: HTMLElement): Text[] {
   return nodes
 }
 
-/** Code spans whose entire content is one branded ref: model styling around a ref, not code. */
+/** Code spans whose entire content is one branded ref or Taskboard card id: model styling around an identifier, not code. */
 function markdownStyledRefCodeElements(root: HTMLElement): HTMLElement[] {
   const elements: HTMLElement[] = []
   for (const code of root.querySelectorAll<HTMLElement>('code')) {
     if (code.closest('pre, a, button') !== null) continue
-    if (!isSingleBrandedRef(code.textContent ?? '')) continue
+    if (!isSingleBrandedRef(code.textContent ?? '') && !isSingleTaskboardRef(code.textContent ?? '')) continue
     elements.push(code)
   }
   return elements
@@ -346,9 +355,26 @@ function resolvedMemberRefChip(memberRef: AgentTeamMemberId, label: string, sess
   return button
 }
 
+/** A Taskboard card chip built outside React: the id is its own link target, so no resolution state is needed. */
+function taskboardCardButton(taskId: string): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.type = 'button'
+  if (css.refLink !== undefined) button.className = css.refLink
+  button.dataset.taskboardCard = taskId
+  button.title = taskId
+  button.textContent = taskId
+  return button
+}
+
 /** Replace a whole-ref code span with its resolved chip once known. */
 function renderResolvedMarkdownCodeRef(code: HTMLElement, taskLabel: (taskNumber: number) => string, threadChipLabel: (title: string) => string, channelChipLabel: (name: string) => string, memberChipLabel: (name: string) => string, channelNameOf: ((ref: AgentTeamChannelRef) => string | undefined) | undefined, memberOf: ((ref: AgentTeamMemberId) => ResolvedMemberRef | undefined) | undefined): void {
-  const segments = splitBrandedRefs((code.textContent ?? '').trim())
+  const content = (code.textContent ?? '').trim()
+  // A card id needs no Host lookup: paint the chip straight away.
+  if (isSingleTaskboardRef(content)) {
+    code.replaceWith(taskboardCardButton(content.toLowerCase()))
+    return
+  }
+  const segments = splitBrandedRefs(content)
   const segment = segments.length === 1 ? segments[0]! : undefined
   const ref = segment?.ref
   if (ref === undefined) return
@@ -381,21 +407,32 @@ function renderResolvedMarkdownCodeRef(code: HTMLElement, taskLabel: (taskNumber
 }
 
 /** Replace resolved Task/Thread/Channel/Member refs and structured mention handles in one prose text node without changing Markdown structure. */
-function renderResolvedMarkdownText(node: Text, mentionNames: readonly MentionHandle[], taskLabel: (taskNumber: number) => string, threadChipLabel: (title: string) => string, channelChipLabel: (name: string) => string, memberChipLabel: (name: string) => string, channelNameOf: ((ref: AgentTeamChannelRef) => string | undefined) | undefined, memberOf: ((ref: AgentTeamMemberId) => ResolvedMemberRef | undefined) | undefined): void {
+function renderResolvedMarkdownText(node: Text, mentionNames: readonly MentionHandle[], taskLabel: (taskNumber: number) => string, threadChipLabel: (title: string) => string, channelChipLabel: (name: string) => string, memberChipLabel: (name: string) => string, channelNameOf: ((ref: AgentTeamChannelRef) => string | undefined) | undefined, memberOf: ((ref: AgentTeamMemberId) => ResolvedMemberRef | undefined) | undefined, onOpenTaskboardCard: ((taskId: string) => void) | undefined): void {
   let changed = false
   const fragment = document.createDocumentFragment()
   for (const refSegment of splitBrandedRefs(node.data)) {
     if (refSegment.ref === undefined) {
-      for (const mentionSegment of splitMentionNames(refSegment.text, mentionNames).segments) {
-        if (!mentionSegment.mention) {
-          fragment.append(mentionSegment.text)
+      for (const taskboardSegment of splitTaskboardRefs(refSegment.text)) {
+        if (taskboardSegment.taskboardCard !== undefined) {
+          if (onOpenTaskboardCard !== undefined) {
+            changed = true
+            fragment.append(taskboardCardButton(taskboardSegment.taskboardCard))
+          } else {
+            fragment.append(taskboardSegment.text)
+          }
           continue
         }
-        changed = true
-        const chip = document.createElement('span')
-        if (css.mention !== undefined) chip.className = css.mention
-        chip.textContent = mentionSegment.text
-        fragment.append(chip)
+        for (const mentionSegment of splitMentionNames(taskboardSegment.text, mentionNames).segments) {
+          if (!mentionSegment.mention) {
+            fragment.append(mentionSegment.text)
+            continue
+          }
+          changed = true
+          const chip = document.createElement('span')
+          if (css.mention !== undefined) chip.className = css.mention
+          chip.textContent = mentionSegment.text
+          fragment.append(chip)
+        }
       }
       continue
     }
@@ -441,11 +478,22 @@ function renderResolvedMarkdownText(node: Text, mentionNames: readonly MentionHa
   if (changed) node.replaceWith(fragment)
 }
 
-/** Render one literal text run, linkifying branded refs when navigation is available. */
-function renderRefs(text: string, onOpenRef: ((ref: string) => void) | undefined, onOpenMemberSession: ((sessionId: SessionId) => void) | undefined, taskLabel: (taskNumber: number) => string, threadChipLabel: (title: string) => string, channelChipLabel: (name: string) => string, memberChipLabel: (name: string) => string, channelNameOf: ((ref: AgentTeamChannelRef) => string | undefined) | undefined, memberOf: ((ref: AgentTeamMemberId) => ResolvedMemberRef | undefined) | undefined): ReactNode {
-  if (onOpenRef === undefined) return text
+/** Render one literal text run, linkifying branded refs and Taskboard card ids when an opener is available. */
+function renderRefs(text: string, onOpenRef: ((ref: string) => void) | undefined, onOpenTaskboardCard: ((taskId: string) => void) | undefined, onOpenMemberSession: ((sessionId: SessionId) => void) | undefined, taskLabel: (taskNumber: number) => string, threadChipLabel: (title: string) => string, channelChipLabel: (name: string) => string, memberChipLabel: (name: string) => string, channelNameOf: ((ref: AgentTeamChannelRef) => string | undefined) | undefined, memberOf: ((ref: AgentTeamMemberId) => ResolvedMemberRef | undefined) | undefined): ReactNode {
+  if (onOpenRef === undefined && onOpenTaskboardCard === undefined) return text
   return splitBrandedRefs(text).map((segment, index) => {
-    if (segment.ref === undefined) return <Fragment key={index}>{segment.text}</Fragment>
+    if (segment.ref === undefined) {
+      // Taskboard ids need no resolution: chip them whenever a card opener exists.
+      if (onOpenTaskboardCard === undefined) return <Fragment key={index}>{segment.text}</Fragment>
+      return (
+        <Fragment key={index}>
+          {splitTaskboardRefs(segment.text).map((taskboardSegment, taskboardIndex) => taskboardSegment.taskboardCard === undefined
+            ? <Fragment key={taskboardIndex}>{taskboardSegment.text}</Fragment>
+            : <button key={taskboardIndex} type="button" className={css.refLink} title={taskboardSegment.taskboardCard} onClick={() => { onOpenTaskboardCard(taskboardSegment.taskboardCard!) }}>{taskboardSegment.taskboardCard}</button>)}
+        </Fragment>
+      )
+    }
+    if (onOpenRef === undefined) return <Fragment key={index}>{segment.text}</Fragment>
     // Task and Thread refs link only once the Host confirms them; Channel and
     // Member refs link once the loaded roster knows them. Anything unknown
     // stays plain text so prose never misfires as a link.
