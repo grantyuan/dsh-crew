@@ -36,8 +36,8 @@ async function shippedHarnessName(): Promise<string> {
 // improvement squeezed into the last few characters. The 2026-11-07 delegation
 // discipline (decompose implementation work into small-grained sub-tasks and
 // settle each through subagent) moved it up again on the operator's
-// instruction, replacing the old per-bullet delegation sentence. The 2026-11-17 task-queue routing discipline (walk the private queue in order, merge/split only with the Leader's confirmation) moved it up once more.
-const PERSONA_CHARACTER_BUDGET = 16000
+// instruction, replacing the old per-bullet delegation sentence. The 2026-11-17 task-queue routing discipline (walk the private queue in order, merge/split only with the Leader's confirmation) moved it up once more. The 2026-12-08 truncation-prevention rule (large deliverables go to files; one oversized response gets cut at the model's output cap) moved it up again on the leader's decision (C+A, task t-mxenf7xz-5taf7d).
+const PERSONA_CHARACTER_BUDGET = 16500
 
 // The team-member preset rides the shipped patch as one declarative definition
 // row; these assertions scope to exactly that row, from its `- id:` marker to
@@ -478,6 +478,8 @@ describe('Agent Team Member persona', () => {
       'small-grained sub-tasks',
       // A decision owed states what needs deciding and the default outcome.
       'what needs deciding and what happens by default',
+      // Large deliverables go to files; one oversized response gets cut at the cap.
+      'loses its tail silently',
     ]) {
       expect(persona, `the Member persona no longer carries the "${rule}" rule`).toContain(rule)
     }
