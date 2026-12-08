@@ -57,7 +57,7 @@ import { CONTINUATION_NUDGE_MARKER, TaskContinuationWatcher, continuationNudgeTe
 import { sanitizeQuotedText, unaddressedSendNoticeText } from './mentions.ts'
 import { buildQuestionAnalysisMessages, looksLikeQuestion, parseQuestionAnalysis, QUESTION_ANALYSIS_MAX_TOKENS, QUESTION_ANALYSIS_TIMEOUT_MS } from './question-memory.ts'
 import { CompletionLiaison, INTERRUPT_PUSH_SUMMARY, LIAISON_REPORT_CHECK_MARKER, liaisonFeedbackText, liaisonReportCheckText, liaisonResumePushText, liaisonTaskPushText, reportCheckTargetHandle, type LiaisonInterrupt, type LiaisonLeader } from './completion-liaison.ts'
-import { TruncationEscalator, truncationEscalationText, type TruncationLeader } from './truncation-escalation.ts'
+import { TruncationEscalator, truncationAutoContinueText, truncationEscalationText, type TruncationLeader } from './truncation-escalation.ts'
 import { MemberWatchMonitor, memberWatchNoticeText, type MemberWatchNotice, type MemberWatchSample, type MemberWatchTask } from './member-watch.ts'
 import { queueAssignmentNotice, queueAdvanceNotice, queueReassignedNotice } from './queue-advance.ts'
 import { freeRequestNotice, freeDecisionNotice } from './free-request.ts'
@@ -972,11 +972,12 @@ export default class AgentTeam extends TypertRemoteService {
   private readonly reportWindowByMember = new Map<AgentTeamMemberId, number>()
   /**
    * Output-truncation escalation: a turn the provider cut off at the
-   * output-token cap leaves the Member idle on a truncated answer, and the
-   * designated leader — not the Host — decides how to proceed. See
-   * `truncation-escalation.ts` for the episode policy and
-   * `notifyLeaderOfTruncation` for the delivery; the read lambdas guard the
-   * pre-restore window exactly like the watcher's and the liaison's.
+   * output-token cap leaves the Member idle on a truncated answer. The Host
+   * first sends one bounded auto-continue while the Member holds unfinished
+   * work (`continueTruncatedMember`), and the designated leader decides when
+   * the attempts run out. See `truncation-escalation.ts` for the episode
+   * policy; the read lambdas guard the pre-restore window exactly like the
+   * watcher's and the liaison's.
    */
   private readonly truncationEscalation = new TruncationEscalator({
     workspacesOf: memberId => this.ledger?.workspacesOf(memberId) ?? [],
@@ -988,7 +989,9 @@ export default class AgentTeam extends TypertRemoteService {
       return leader === undefined ? undefined : { memberId: leader.memberId, handle: leader.handle }
     },
     handleOf: memberId => this.ledger?.getMember(memberId)?.handle,
+    hasUnfinishedWork: memberId => (this.ledger?.activeClaimsForMember(memberId).length ?? 0) > 0,
     notify: async input => { await this.notifyLeaderOfTruncation(input) },
+    continueMember: async input => { await this.continueTruncatedMember(input) },
     log: message => { this.ctx.logger.warn(`agent-team: ${message}`) },
   })
   /**
@@ -1490,8 +1493,9 @@ export default class AgentTeam extends TypertRemoteService {
         const reasonKind = event.data.reason?.kind ?? 'unknown'
         const stopOutcome = this.responseGuard.onTurnStop(memberId, reasonKind)
         // A stop the provider forced at the output-token cap leaves the Member
-        // idle on a truncated answer; the Host does not auto-continue it — the
-        // designated leader is told and decides what happens to the Member.
+        // idle on a truncated answer: the escalator sends one bounded
+        // auto-continue while the Member holds unfinished work, and tells the
+        // designated leader so it can decide when the attempts run out.
         if (reasonKind === 'max-tokens') this.truncationEscalation.onTruncatedStop(memberId)
         if (stopOutcome === 'completed') {
           // Closing a turn on a terminal team_set_status declaration ends any
@@ -4292,15 +4296,38 @@ export default class AgentTeam extends TypertRemoteService {
    * leader as the only explicit recipient — the ordinary Inbox path wakes
    * them into a turn where they decide what happens to the Member.
    */
-  private async notifyLeaderOfTruncation(input: { readonly memberId: AgentTeamMemberId, readonly memberHandle: string, readonly workspaceId: WorkspaceId, readonly leader: TruncationLeader }): Promise<void> {
+  private async notifyLeaderOfTruncation(input: { readonly memberId: AgentTeamMemberId, readonly memberHandle: string, readonly workspaceId: WorkspaceId, readonly leader: TruncationLeader, readonly autoContinueExhausted: boolean }): Promise<void> {
     const channelRef = this.requireLedger().channelsForMember(input.leader.memberId, input.workspaceId)[0]
     if (channelRef === undefined) throw new Error(`leader '${input.leader.handle}' has no Channel in workspace '${input.workspaceId}'`)
     await this.sendMessageAs(agentTeamAssistantActor(), {
       requestId: randomUUID() as AgentTeamRequestId,
       workspaceId: input.workspaceId,
       channelRef,
-      body: truncationEscalationText({ leaderHandle: input.leader.handle, memberHandle: input.memberHandle }),
+      body: truncationEscalationText({ leaderHandle: input.leader.handle, memberHandle: input.memberHandle, autoContinueExhausted: input.autoContinueExhausted }),
       recipients: [input.leader.memberId],
+      asTask: false,
+    })
+  }
+
+  /**
+   * Bounded auto-continue delivery: the Team Assistant's voice posts the
+   * continue nudge into the truncated Member's own Channel with the Member as
+   * the only explicit recipient — the ordinary Inbox path wakes it into a turn
+   * where its preserved partial answer and the nudge let it resume in smaller
+   * chunks. A stopped Member throws: the lane stays retryable for the next
+   * episode, exactly like the interrupt resume.
+   */
+  private async continueTruncatedMember(input: { readonly memberId: AgentTeamMemberId, readonly memberHandle: string, readonly workspaceId: WorkspaceId, readonly attempt: number }): Promise<void> {
+    const ledger = this.requireLedger()
+    if (ledger.getMember(input.memberId)?.stopState !== undefined) throw new Error(`member '${input.memberHandle}' is stopped`)
+    const channelRef = ledger.channelsForMember(input.memberId, input.workspaceId)[0]
+    if (channelRef === undefined) throw new Error(`member '${input.memberHandle}' has no Channel in workspace '${input.workspaceId}'`)
+    await this.sendMessageAs(agentTeamAssistantActor(), {
+      requestId: randomUUID() as AgentTeamRequestId,
+      workspaceId: input.workspaceId,
+      channelRef,
+      body: truncationAutoContinueText({ memberHandle: input.memberHandle, attempt: input.attempt }),
+      recipients: [input.memberId],
       asTask: false,
     })
   }
