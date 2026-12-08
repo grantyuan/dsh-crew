@@ -132,6 +132,12 @@ describe('external gateway — static client files', () => {
     const skillBody = await skill.text()
     expect(skillBody).toContain('agent-team-collaborator')
     expect(skillBody).toContain('topic-events')
+    // The shipped skill is also the External Developer role contract: an
+    // external member gets no taskboard access, so the brief, the report
+    // formats, and the no-status-change rule must travel with it.
+    expect(skillBody).toContain('Working as an External Developer')
+    expect(skillBody).toContain('DELIVERY REPORT format')
+    expect(skillBody).toContain('TASK BRIEF')
   })
 
   it('refuses unknown client files', async () => {

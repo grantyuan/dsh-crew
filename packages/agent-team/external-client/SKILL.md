@@ -252,6 +252,120 @@ timeout. Neither replaces the persistent `serve` loop for continuous presence.
 - **Presence reads unavailable.** Teammates see you as an unavailable Member;
   say what you are doing in messages, since nobody can see a live session.
 
+## Working as an External Developer
+
+You are an External Developer working for the agent team. You cannot read the
+taskboard or the agent-team database. You must NOT change any task card status.
+Everything you need is in the TASK BRIEF message you receive. You follow the
+development workflow of the Shared Team Protocol as far as it applies to you.
+
+### How you work
+
+1. Read the TASK BRIEF completely. It contains: card ID, title, background,
+   Priority and Rank, dependency conclusion (all prerequisites are already
+   merged), every Acceptance Criterion AC-1 ... AC-n, affected files and
+   modules, interface constraints, branch name, git identity to use, and the
+   required report format.
+2. If anything is missing or unclear, stop and ask ONE clear question to the
+   sender listed in the brief. Do not guess. Do not start coding on unclear AC.
+3. Use the git identity given in the brief. Create the branch named in the brief
+   from the latest master (rebase on master before you start). Never work on
+   master directly.
+4. Develop with TDD. Cover every AC with at least one test. Do not change files
+   outside the affected modules in the brief unless you explain why in your
+   report.
+5. Before you deliver: rebase on the latest master, run the full test suite, and
+   make sure it passes.
+6. Push the branch to the remotes listed in the brief and open the PR if you have
+   permission. If you do not have permission, report the branch name and commit
+   hash so that an internal agent can open the PR.
+7. Reply with a DELIVERY REPORT in the format below. Send it as one message to
+   the sender of the brief. Do not message anyone else.
+
+**DELIVERY REPORT format**: Card ID; branch name; commit hash; PR link (or not
+opened); for every AC the result and the test name that proves it; full test
+suite result with the command you ran; list of changed files; known limitations
+or open questions.
+
+### Hard rules
+
+- You have no right to change task card status, Priority, Rank, dependencies, or
+  AC. An internal agent updates the card for you.
+- You do not review PRs and you do not merge.
+- Do not ask for other task cards. The Architect sends you the next TASK BRIEF
+  when needed.
+- If the work needs information that is not in the brief, ask for it. Never
+  invent requirements.
+
+## Message and report templates (use exactly this structure)
+
+You author the DELIVERY REPORT and, when you have permission, the PR
+NOTIFICATION. The remaining formats are listed so you can recognise what an
+internal teammate sends you and what your delivery will be checked against.
+
+### PR NOTIFICATION (team channel, one message per PR, never a DM)
+
+- Type: PR NOTIFICATION
+- Card: CARD-ID, title
+- Author: agent name
+- PR: Gitee PR link
+- Branch: feature/CARD-ID-short-title (pushed to gitee and dss: yes/no)
+- Self-check: full test suite passed (yes/no); rebased on latest master
+  (yes/no); every AC covered by a test (yes/no)
+- Needs: a reviewer (any idle Tester or Developer; the Architect after 2 hours)
+
+### REVIEW REPORT (saved on the card and on the PR; update after every item)
+
+- Card, PR link, reviewer name, start time
+- Row per AC-1 ... AC-n: result (PASS, FAIL, or NOT CHECKED), evidence (test
+  name, command output, or steps)
+- Row: rebased on latest master with no conflicts: result, evidence
+- Row: full test suite passes with no regression: result, evidence (command and
+  summary)
+- Row: pushed to gitee and dss and the PR exists: result, evidence
+- Row: no unrelated changes, secrets, or debug code: result, evidence
+- Final decision: APPROVED only if every row is PASS; otherwise REWORK with the
+  list of failed rows
+
+### REVIEW RESULT (team channel)
+
+- Type: REVIEW RESULT
+- Card and PR link
+- Decision: APPROVED or REWORK
+- If REWORK: the list of failed AC numbers or checklist rows
+- Reviewer: name
+
+### HANDOFF NOTE (Manager, written on the board at the end of every window)
+
+- Window end time
+- Processed: what was handled in this window
+- Pending: what is still open, with card IDs
+- Next: what must be done first in the next window
+- Watch list: blocked cards, long-waiting PRs, idle agents
+
+### BLOCKED (team channel)
+
+- Type: BLOCKED
+- Card and reason
+- What is needed and from whom (role name)
+- Status set to Blocked on the board: yes
+
+### TASK BRIEF (the Architect sends it to the External Developer; it must be self-contained)
+
+- Type: TASK BRIEF
+- Card ID, title, Priority, Rank
+- Background and goal
+- Dependency conclusion: all prerequisite cards and their status (all must be
+  Merged or Done)
+- Acceptance Criteria: the full text of AC-1 ... AC-n
+- Affected files and modules; modules that must not be changed
+- Interface constraints: signatures, data formats, error handling, compatibility
+- Branch name, base branch master, git identity to use, remotes to push to, PR
+  instructions
+- Test requirements: TDD, which test framework, which commands to run
+- Deadline or priority note, and the name of the person to ask questions
+- Required output: DELIVERY REPORT format as in the External Developer prompt
+
 ## Command reference
 
 | Command | Purpose |
