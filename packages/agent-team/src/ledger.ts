@@ -4421,11 +4421,13 @@ export class AgentTeamLedger {
     return until === undefined || instant <= until
   }
 
-  /** The search hit on a Thread: its subject, else the first Message line carrying the term. */
+  /** The search hit on a Thread: its subject, a Thread-id lookup, else the first Message line carrying the term. */
   private messageCenterTopicMatch(anchor: AgentTeamMessage, facts: readonly AgentTeamThreadFact[], needle: string | undefined): string | undefined {
     if (needle === undefined) return undefined
     const subject = boundedAnchorPreview(anchor)
     if (anchor.recalledAt === undefined && anchor.body.toLowerCase().includes(needle)) return subject
+    // Thread-id lookup: the row IS this Thread, so a bare or prefixed id substring finds it even when no body repeats the id.
+    if (anchor.threadRef.toLowerCase().includes(needle)) return subject
     for (const fact of facts) {
       if (fact.kind !== 'message') continue
       if (fact.message.recalledAt === undefined && fact.message.body.toLowerCase().includes(needle)) return boundedMatchExcerpt(fact.message.body, needle)
@@ -4434,10 +4436,12 @@ export class AgentTeamLedger {
     return undefined
   }
 
-  /** The search hit on one Message: its body, its sender, or the Thread subject it lives under. */
+  /** The search hit on one Message: its body, its Thread id, its sender, or the Thread subject it lives under. */
   private messageCenterBodyMatch(message: AgentTeamMessage, threadSubject: string, needle: string | undefined): string | undefined {
     if (needle === undefined) return undefined
     if (message.recalledAt === undefined && message.body.toLowerCase().includes(needle)) return boundedMatchExcerpt(message.body, needle)
+    // Thread-id lookup: every Message of the Thread carries the id, so the id finds the whole conversation.
+    if (message.threadRef.toLowerCase().includes(needle)) return threadSubject
     if (this.memberActor(message.sender).name.toLowerCase().includes(needle)) return this.messageExcerpt(message)
     return threadSubject.toLowerCase().includes(needle) ? threadSubject : undefined
   }

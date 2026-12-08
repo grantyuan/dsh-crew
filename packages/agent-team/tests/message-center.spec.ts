@@ -284,6 +284,35 @@ describe('Message Center projection', () => {
     expect(after.topics.map(row => row.threadRef)).toEqual([all.topics[0]!.threadRef])
   })
 
+  it('finds a Thread by its thread id in both the topics and messages views', async () => {
+    const { ledger } = await openLedger()
+    const { channelA, channelB } = await seedTeam(ledger)
+    const started = await ledger.sendMessage({ requestId: requestId('start-thread-id'), workspaceId: alpha,
+      channelRef: channelA, body: 'Deploy window', actor: human })
+    if (started.value.kind !== 'committed') throw new Error('expected committed start')
+    const threadRef = started.value.thread.threadRef
+    await ledger.reply({ requestId: requestId('reply-thread-id'), workspaceId: alpha,
+      taskRef: started.value.task!.taskRef, body: 'Saturday 02:00 UTC', baseRevision: started.value.thread.revision, actor: scout })
+    await ledger.sendMessage({ requestId: requestId('other-thread-id'), workspaceId: alpha,
+      channelRef: channelB, body: 'Unrelated thread', actor: human })
+
+    // The full prefixed id, and a bare id substring in any case, both find the Thread row.
+    const byFullId = topicsOf(ledger.messageCenter(human, { workspaceId: alpha, view: 'topics', query: threadRef }))
+    expect(byFullId.topics.map(row => row.threadRef)).toEqual([threadRef])
+    expect(byFullId.topics[0]!.matchExcerpt).toBe('Deploy window')
+    const bareId = threadRef.split(':')[1]!
+    const byBareId = topicsOf(ledger.messageCenter(human, { workspaceId: alpha, view: 'topics', query: bareId.toUpperCase() }))
+    expect(byBareId.topics.map(row => row.threadRef)).toEqual([threadRef])
+
+    // The messages view is the reader's own stream: the id narrows it to the
+    // Messages this reader wrote in that Thread, dropping the other Thread's row.
+    const messages = messagesOf(ledger.messageCenter(human, { workspaceId: alpha, view: 'messages', query: threadRef }))
+    expect(messages.messages.map(row => row.threadRef)).toEqual([threadRef])
+    expect(messages.messages[0]!.matchExcerpt).toBe('Deploy window')
+    const unrelated = messagesOf(ledger.messageCenter(human, { workspaceId: alpha, view: 'messages', query: 'unrelated' }))
+    expect(unrelated.messages.map(row => row.threadRef)).not.toContain(threadRef)
+  })
+
   it('rejects an out-of-range page, an unparseable bound, and an unknown direction', async () => {
     const { ledger } = await openLedger()
     await seedTeam(ledger)
