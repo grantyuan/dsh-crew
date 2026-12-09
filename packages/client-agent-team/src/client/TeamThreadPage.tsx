@@ -5,6 +5,7 @@ import type {
   AgentTeamConfirmationToken,
   AgentTeamMemberId,
   AgentTeamMessageRef,
+  AgentTeamModelSelection,
   AgentTeamRequestId,
   AgentTeamTaskRef,
   AgentTeamThreadFact,
@@ -23,6 +24,7 @@ import { diagnosticText, TeamPresenceDot } from './TeamPresenceDot.tsx'
 import { TeamMessage } from './TeamMessage.tsx'
 import { TeamRunDivider } from './TeamRunDivider.tsx'
 import { TeamThreadDigest } from './TeamThreadDigest.tsx'
+import { ModelPickerField } from './TeamMemberEditor.tsx'
 import { firstSentence, formatActivity, formatClaimState, formatRiskClass, formatTaskStatus, formatTaskTitle, mentionNameOf, mentionNamesOf, mentionedMemberIds, replyQuoteSummary, taskStatusDot, type MentionHandle } from './team-formatters.ts'
 import { TeamStateDot } from './TeamStateDot.tsx'
 import { mintRequestId, uploadComposerFiles } from './requests.ts'
@@ -64,6 +66,8 @@ interface TeamThreadPageProps {
   readonly threadFavorites: TeamPagePayload['threadFavorites']
   readonly setThreadFavorite: TeamPagePayload['setThreadFavorite']
   readonly summarizeThread: TeamPagePayload['summarizeThread']
+  readonly startThreadRetro: TeamPagePayload['startThreadRetro']
+  readonly loadModels: TeamPagePayload['loadModels']
   readonly subscribeChanges: TeamPagePayload['subscribeChanges']
   readonly loadMembers: TeamPagePayload['loadMembers']
   readonly drafts: TeamDraftStore
@@ -146,8 +150,8 @@ function readMeta(facts: readonly AgentTeamThreadReadFact[]): ReadonlyMap<Thread
 export function TeamThreadPage(props: TeamThreadPageProps) {
   const {
     workspaceId, humanName, humanAvatarUrl, channelRef, taskRef, threadRef, taskNumber, threadOrigin, focusSequence, locateMessageRef, locateMemberId, backFromThread, selectChannel, selectThread, resolveTaskRefs, resolveThreadRefs, openMemberSession, openTaskboardCard, putAttachment,
-    loadChannels, readThread, loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, summarizeThread,
-    subscribeChanges, loadMembers, drafts, getAttachment, reply, editMessage, recallMessage, changeTask, promoteThread, t,
+    loadChannels, readThread, loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, summarizeThread, startThreadRetro,
+    subscribeChanges, loadMembers, loadModels, drafts, getAttachment, reply, editMessage, recallMessage, changeTask, promoteThread, t,
   } = props
   const threadRequest = { threadRef, ...(taskRef === undefined ? {} : { taskRef }) }
   const historyRequest = { workspaceId, ...threadRequest, ...(locateMessageRef === undefined ? {} : { locateMessageRef }), ...(locateMemberId === undefined ? {} : { locateMemberId }) }
@@ -212,6 +216,30 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
   const [favorited, setFavorited] = useState(false)
   const [favoriteLoaded, setFavoriteLoaded] = useState(false)
   const [favoritePending, setFavoritePending] = useState(false)
+  // Thread retro (复盘): the Human starts an independent analysis Session; the
+  // picker stays undefined until a choice, so the Host routes to its digest
+  // default (leader model, then the first pinned Member, then the Host default).
+  const [retroOpen, setRetroOpen] = useState(false)
+  const [retroModel, setRetroModel] = useState<AgentTeamModelSelection | undefined>(undefined)
+  const [retroBusy, setRetroBusy] = useState(false)
+  const [retroError, setRetroError] = useState<string>()
+  const submitRetro = async (): Promise<void> => {
+    setRetroBusy(true)
+    setRetroError(undefined)
+    try {
+      const result = await startThreadRetro({ workspaceId, threadRef, ...(retroModel === undefined ? {} : { model: retroModel }) })
+      if (result.ok) {
+        setRetroOpen(false)
+        openMemberSession(result.value.sessionId)
+      } else {
+        setRetroError(result.error.message)
+      }
+    } catch (error) {
+      setRetroError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setRetroBusy(false)
+    }
+  }
   const currentFactsRef = useRef<readonly AgentTeamThreadFact[]>([])
   const sequenceRef = useRef(0)
   const readRequestIdRef = useRef<AgentTeamRequestId>(mintRequestId())
@@ -1077,6 +1105,11 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
             onClick={() => { void toggleFavorite() }}>
             {favoritePending ? t('favoritingThread') : favorited ? t('unfavoriteThread') : t('favoriteThread')}
           </Button>
+          <Button size="sm" variant="outline" disabled={pending || retroBusy}
+            aria-label={t('retroButton')}
+            onClick={() => { setRetroError(undefined); setRetroOpen(true) }}>
+            {retroBusy ? t('retroStarting') : t('retroButton')}
+          </Button>
         </div>}
       </header>
       {risks.length > 0 && <section className={threadCss.riskSection} aria-label={t('runtimeRisk')}>
@@ -1107,6 +1140,33 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
           </ul>
         </Modal>
       })()}
+      {/* The Thread retro dialog: one analysis-model pick, then the Host spins up
+          an independent Session whose scoped tool records the conclusion back here. */}
+      {retroOpen && (
+        <Modal
+          open={retroOpen}
+          onClose={() => { if (!retroBusy) setRetroOpen(false) }}
+          title={t('retroTitle')}
+          closeLabel={t('cancel')}
+          footer={<>
+            <Button variant="outline" disabled={retroBusy} onClick={() => { setRetroOpen(false) }}>{t('cancel')}</Button>
+            <Button variant="primary" disabled={retroBusy} onClick={() => { void submitRetro() }}>
+              {retroBusy ? t('retroStarting') : t('retroStart')}
+            </Button>
+          </>}
+        >
+          <p className={css.confirmBody}>{t('retroHint')}</p>
+          <ModelPickerField
+            model={retroModel}
+            onModelChange={setRetroModel}
+            loadModels={loadModels}
+            disabled={retroBusy}
+            t={t}
+            fieldLabel={t('retroModelLabel')}
+          />
+          {retroError !== undefined && <p className={css.confirmBody} role="alert">{retroError}</p>}
+        </Modal>
+      )}
       {/* The Human's edit dialog: one open textarea over the current body; the
           commit re-delivers the corrected instruction to everyone who read it. */}
       <Modal

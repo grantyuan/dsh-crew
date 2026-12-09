@@ -67,6 +67,8 @@ import type {
   AgentTeamConfirmationRequired,
   AgentTeamSummarizeThreadRequest,
   AgentTeamSummarizeThreadResult,
+  AgentTeamStartThreadRetroRequest,
+  AgentTeamStartThreadRetroResult,
   AgentTeamThreadHistory,
   AgentTeamThreadHistoryRequest,
   AgentTeamThreadObservations,
@@ -282,6 +284,10 @@ export type TeamPagePayload = PropsRuntime<'rightbar'> & PropsLocale<'team'> & T
   setThreadFavorite: (request: AgentTeamThreadFavoriteSetRequest) => Promise<RemoteResult<AgentTeamThreadFavoriteSetResult>>
   /** Human one-shot plain-language Thread digest: propose-only, commits nothing. */
   summarizeThread: (request: AgentTeamSummarizeThreadRequest, signal?: AbortSignal) => Promise<RemoteResult<AgentTeamSummarizeThreadResult>>
+  /** Human one-shot Thread retro (复盘): spins up an analyst Session in the Thread's Workspace; its scoped tool records the conclusion back into the Thread. */
+  startThreadRetro: (request: AgentTeamStartThreadRetroRequest) => Promise<RemoteResult<AgentTeamStartThreadRetroResult>>
+  /** Host model catalog for the retro model picker; session-independent, so suspended Members stay selectable too. */
+  loadModels: () => Promise<RemoteResult<TeamModelCatalog>>
   /** Agent-card session jump, shared by every slot; message member chips reuse it. */
   openMemberSession: (sessionId: AgentTeamClientMemberStatus['member']['sessionId']) => void
   /** Taskboard card jump shared by every slot; message chips with a `t-…` id reuse it. Absent when the Taskboard plugin is not loaded. */

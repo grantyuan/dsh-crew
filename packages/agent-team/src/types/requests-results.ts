@@ -1743,6 +1743,25 @@ export interface AgentTeamSummarizeThreadResult {
   readonly revision: number
 }
 
+/** Human request to spin up a dedicated retro (复盘) Session for one Thread. The
+ * Host creates a fresh agent Session scoped to the Thread's Workspace, seeds it
+ * with the full discussion transcript, and exposes a scoped tool so the agent can
+ * record its conclusion back into the Thread as an Assistant-voiced reply. */
+export interface AgentTeamStartThreadRetroRequest {
+  readonly workspaceId: WorkspaceId
+  readonly threadRef: AgentTeamThreadRef
+  /** Optional model override; defaults to the Thread's digest model routing. */
+  readonly model?: AgentTeamModelSelection
+}
+
+/** The retro Session the Host created: its id, display title, and the model route
+ * it runs on. The Client links back to this Session to watch the retro unfold. */
+export interface AgentTeamStartThreadRetroResult {
+  readonly sessionId: AgentTeamMemberSessionId
+  readonly sessionTitle: string
+  readonly modelUsed: AgentTeamModelSelection
+}
+
 /** Human-only observation of a durable personal Attention change. */
 export interface AgentTeamThreadAttentionObservation {
   readonly sequence: number

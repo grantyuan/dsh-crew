@@ -25,7 +25,7 @@ import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { ManualCompactionError } from '@deepseek-ai/dsh-compaction'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
-import type {} from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { SettingsPathOp } from '@deepseek-ai/dsh-settings'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
@@ -238,6 +238,8 @@ import type {
   AgentTeamQueueReassignResult,
   AgentTeamSummarizeThreadRequest,
   AgentTeamSummarizeThreadResult,
+  AgentTeamStartThreadRetroRequest,
+  AgentTeamStartThreadRetroResult,
   AgentTeamThreadAttentionRequest,
   AgentTeamThreadAttentionResult,
   AgentTeamThreadAttentionStatus,
@@ -699,6 +701,7 @@ export default class AgentTeam extends TypertRemoteService {
    */
   private readonly externalHeartbeats = new Map<AgentTeamMemberId, { at: number; note?: string; entries?: readonly AgentTeamExternalContextEntry[] }>()
   private readonly handles = new Map<AgentTeamMemberId, AgentHandle>()
+  private readonly retroHandles = new Map<SessionId, AgentHandle>()
   /** Live Member per session id; drives the root session/event listener. */
   private readonly memberBySessionId = new Map<SessionId, AgentTeamMemberId>()
   /** Agent ids with a turn in flight; restarts must wait for the boundary. */
@@ -5421,16 +5424,7 @@ export default class AgentTeam extends TypertRemoteService {
   async summarizeThread(request: AgentTeamSummarizeThreadRequest, signal?: AbortSignal): Promise<AgentTeamSummarizeThreadResult> {
     this.requireWorkspace(request.workspaceId)
     const ledger = this.requireLedger()
-    const history = ledger.threadHistory(agentTeamHumanActor(), { workspaceId: request.workspaceId, threadRef: request.threadRef, limit: DIGEST_MESSAGE_LIMIT })
-    const nameOf = (memberId: AgentTeamMemberId): string => ledger.actorFor(memberId).name
-    const replyFacts = history.facts.filter((fact): fact is Extract<AgentTeamThreadFact, { kind: 'message' }> =>
-      fact.kind === 'message' && fact.message.messageRef !== history.anchor.messageRef)
-    // A recalled instruction is audit-only: its body reaches the digest model as
-    // the withdrawal tombstone, never as the withdrawn text.
-    const transcript: readonly ThreadDigestMessage[] = [
-      { author: nameOf(history.anchor.sender), text: history.anchor.recalledAt === undefined ? history.anchor.body : AGENT_TEAM_RECALLED_BODY_TOMBSTONE, mentions: history.anchorMentions.map(nameOf) },
-      ...replyFacts.map(fact => ({ author: nameOf(fact.message.sender), text: fact.message.recalledAt === undefined ? fact.message.body : AGENT_TEAM_RECALLED_BODY_TOMBSTONE, mentions: fact.mentions.map(nameOf) })),
-    ]
+    const { history, transcript } = this.threadHistoryWithTranscript(ledger, request.workspaceId, request.threadRef)
     const awaitingReview = history.task !== undefined && history.task.resolution === 'open' && history.task.status === 'in_review'
     const llm = this.ctx.get('llm')
     if (llm === undefined) throw new Error('no LLM service is available for the Thread digest')
@@ -5472,6 +5466,145 @@ export default class AgentTeam extends TypertRemoteService {
       ...(parsed.optionSelection === undefined ? {} : { optionSelection: parsed.optionSelection }),
     })
     return Object.freeze({ digest, modelUsed: selection, revision: history.thread.revision })
+  }
+
+  /**
+   * Read a Thread's anchored history and render it as a flat author/text
+   * transcript for LLM consumption. The Thread digest and the retro analyst
+   * share this single projection so both models see the same message bodies.
+   * A recalled message contributes only the withdrawal tombstone, never its
+   * withdrawn body, so an audit-withdrawn instruction never re-enters a model.
+   */
+  private threadHistoryWithTranscript(
+    ledger: AgentTeamLedger,
+    workspaceId: WorkspaceId,
+    threadRef: AgentTeamThreadRef,
+  ): { history: AgentTeamThreadHistory; transcript: readonly ThreadDigestMessage[] } {
+    const history = ledger.threadHistory(agentTeamHumanActor(), { workspaceId, threadRef, limit: DIGEST_MESSAGE_LIMIT })
+    const nameOf = (memberId: AgentTeamMemberId): string => ledger.actorFor(memberId).name
+    const replyFacts = history.facts.filter((fact): fact is Extract<AgentTeamThreadFact, { kind: 'message' }> =>
+      fact.kind === 'message' && fact.message.messageRef !== history.anchor.messageRef)
+    const transcript: readonly ThreadDigestMessage[] = [
+      { author: nameOf(history.anchor.sender), text: history.anchor.recalledAt === undefined ? history.anchor.body : AGENT_TEAM_RECALLED_BODY_TOMBSTONE, mentions: history.anchorMentions.map(nameOf) },
+      ...replyFacts.map(fact => ({ author: nameOf(fact.message.sender), text: fact.message.recalledAt === undefined ? fact.message.body : AGENT_TEAM_RECALLED_BODY_TOMBSTONE, mentions: fact.mentions.map(nameOf) })),
+    ]
+    return { history, transcript }
+  }
+
+  /** Derive a short, human-scannable title for a Thread's retro Session. */
+  private retroSessionTitle(history: AgentTeamThreadHistory): string {
+    const firstLine = (history.anchor.body.split('\n').find(line => line.trim().length > 0) ?? '').trim()
+    const clipped = firstLine.length > 48 ? `${firstLine.slice(0, 48).trimEnd()}\u2026` : firstLine
+    return clipped.length === 0 ? 'Thread retro' : `Thread retro: ${clipped}`
+  }
+
+  /** Render the retro analyst's first user message: role, transcript, and the single tool it must call. */
+  private retroPrompt(sessionTitle: string, transcript: readonly ThreadDigestMessage[]): string {
+    const rendered = transcript.map(entry => {
+      const mentioned = entry.mentions.length === 0 ? '' : ` (mentions: ${entry.mentions.join(', ')})`
+      return `[${entry.author}]${mentioned}\n${entry.text}`
+    }).join('\n\n')
+    return [
+      `You are the retro (\u590d\u76d8) analyst for the Team Thread "${sessionTitle}".`,
+      'Below is the complete discussion transcript of that Thread, oldest message first.',
+      '',
+      '--- TRANSCRIPT START ---',
+      rendered,
+      '--- TRANSCRIPT END ---',
+      '',
+      'Your job:',
+      '1. Read the whole discussion carefully. Do not invent facts that are not in the transcript.',
+      '2. Produce a retro conclusion covering: what was decided, the key reasons and trade-offs, what worked and what did not, concrete lessons, and any open questions or follow-ups that still need a Human decision.',
+      '3. Write the conclusion in clear, plain language; the Human who reads it is not an expert in internal jargon.',
+      '4. When and only when the conclusion is complete, call the `record_thread_retro_conclusion` tool exactly once with the full conclusion text. Do not call it twice, and do not post the conclusion anywhere else.',
+    ].join('\n')
+  }
+
+  /**
+   * Start a one-off "retro" (\u590d\u76d8) analyst Session for a Thread. The Human clicks the
+   * Thread's retro button and optionally pins a model; the Host spins up a fresh
+   * agent in the Thread's Workspace, hands it the full discussion transcript, and
+   * gives it a scoped `record_thread_retro_conclusion` tool that writes the
+   * analyst's conclusion back into the Thread as an assistant-voiced reply. The
+   * returned sessionId is the link the Client keeps so the Human can reopen the
+   * analyst Session after the fact.
+   */
+  @Remote('startThreadRetro')
+  async startThreadRetro(request: AgentTeamStartThreadRetroRequest): Promise<AgentTeamStartThreadRetroResult> {
+    const authorizedBy = this.humanCall(request.workspaceId)
+    const workspace = this.requireWorkspace(request.workspaceId)
+    const ledger = this.requireLedger()
+    const { history, transcript } = this.threadHistoryWithTranscript(ledger, request.workspaceId, request.threadRef)
+    const selection = request.model ?? this.digestModelSelection(request.workspaceId)
+
+    const sessionId = SessionId(`agent-team-retro-${randomUUID()}`)
+    const sessionTitle = this.retroSessionTitle(history)
+
+    const retroTool = defineTool({
+      name: 'record_thread_retro_conclusion',
+      description: 'Record the finished Thread retro conclusion back into the Team Thread as the assistant. Call this exactly once, after the conclusion is written.',
+      parameters: {
+        conclusion: { type: 'string', required: true, description: 'The full retro conclusion text to post into the Thread.' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            recorded: { type: 'boolean', required: true, description: 'Whether the conclusion was recorded.' },
+            messageRef: { type: 'string', required: true, description: 'The Thread message reference the conclusion was recorded under.' },
+          },
+        },
+        render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+      },
+      async execute(args, exec) {
+        const requestId = `agent-team:retro:${sessionId}:${exec.callId}` as AgentTeamRequestId
+        const result = await ledger.threadRetroConclusion({
+          requestId,
+          workspaceId: request.workspaceId,
+          threadRef: request.threadRef,
+          body: args.conclusion,
+          actor: agentTeamAssistantActor(),
+          authorizedBy,
+        })
+        if (result.value.kind !== 'committed') throw new Error(`retro conclusion was not recorded (${result.value.kind})`)
+        return { recorded: true as const, messageRef: result.value.message.messageRef }
+      },
+    })
+
+    const setup = async (agentCtx: Context) => {
+      installModelSelection(agentCtx)
+      agentCtx.tools.register(retroTool)
+    }
+
+    const handle = await this.ctx.agents.create({
+      sessionId,
+      meta: { cwd: workspace.path },
+      agentOptions: {
+        provider: selection.provider,
+        model: selection.model,
+        ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+      },
+      setup,
+    })
+    let attached = false
+    try {
+      await workspace.attachSession(sessionId)
+      attached = true
+      this.retroHandles.set(sessionId, handle)
+      const titles = this.ctx.get('sessionTitle')
+      if (titles !== undefined) titles.rename(handle.agent.session, sessionTitle)
+      handle.agent.followup(createUserMessage({
+        content: [{ type: 'text', text: this.retroPrompt(sessionTitle, transcript) }],
+        source: { kind: AGENT_TEAM_PLUGIN_ID, form: 'notice', summary: `Thread retro analyst for ${sessionTitle}` },
+      }))
+    } catch (error) {
+      if (attached) await workspace.detachSession(sessionId).catch(() => {})
+      await handle.dispose().catch(() => {})
+      this.retroHandles.delete(sessionId)
+      throw error
+    }
+    return { sessionId, sessionTitle, modelUsed: selection }
   }
 
   /**

@@ -567,6 +567,25 @@ export interface AgentTeamAuthorizedAssistantReplyRequest {
   readonly actor: AgentTeamAssistantActor
 }
 
+/**
+ * Human-authorized Thread retro conclusion: the Team Assistant posts the
+ * conclusion of a Human-started 复盘 (retrospective) session back into the
+ * Thread under discussion. Unlike {@link AgentTeamAuthorizedAssistantReplyRequest}
+ * there is no anchor gate — the authority is the Human who started the retro
+ * ({@link authorizedBy}, asserted durable), while the message sender stays the
+ * fixed Team Assistant identity so the conclusion reads as Host output, not as
+ * a Member's or the Human's own words.
+ */
+export interface AgentTeamThreadRetroConclusionRequest {
+  readonly requestId: AgentTeamRequestId
+  readonly workspaceId: WorkspaceId
+  readonly threadRef: AgentTeamThreadRef
+  readonly body: string
+  readonly recipients?: readonly AgentTeamMemberId[]
+  readonly actor: AgentTeamAssistantActor
+  readonly authorizedBy: AgentTeamHumanActor
+}
+
 export interface AgentTeamAuthorizedClaimRequest extends AgentTeamClaimRequest {
   readonly actor: AgentTeamHumanActor | AgentTeamMemberActor
 }
@@ -2511,6 +2530,60 @@ export class AgentTeamLedger {
       // A named Member that never took part in this chain joins it here: the
       // Host voice carries the same invite-by-delivery rule a member reply
       // does, minus the Human confirmation gate the Assistant never needs.
+      const started = recipients
+        .filter(memberId => this.state.members.has(memberId) && !this.isFollowing(thread.threadRef, memberId))
+        .map(memberId => this.startAttention(memberId, thread.threadRef, sequence))
+      const inbox = this.messageInboxDelta(message, request.actor.memberId, recipients, started)
+      const operation: AgentTeamThreadRepliedOperation = Object.freeze({
+        ...base, kind: 'team/thread-replied',
+        data: Object.freeze({ workspaceId: request.workspaceId, baseRevision: thread.revision,
+          mentions: recipients, message, ...(task === undefined ? {} : { task }), thread: nextThread, inbox,
+          ...(redirects.length === 0 ? {} : { redirectedMentions: redirects }) }),
+      })
+      await this.table.put(operation.operationId, operation)
+      this.apply(operation)
+      return this.committed(this.replyResult(operation))
+    })
+  }
+
+  /**
+   * Post one Human-authorized Thread retro conclusion under the Team Assistant
+   * identity. Mirrors {@link assistantReply} minus the anchor gate: the Human
+   * who started the 复盘 session is the authority (`authorizedBy`), asserted
+   * durable here, and the conclusion lands in the Thread under discussion.
+   * Recipients, inbox delta, and the committed operation are identical to a
+   * member reply, so projections and wakes derive unchanged.
+   */
+  threadRetroConclusion(request: AgentTeamThreadRetroConclusionRequest): Promise<AgentTeamLedgerResult<AgentTeamReplyResult>> {
+    return this.enqueue(async () => {
+      this.assertAssistantActor(request.actor)
+      this.assertHumanActor(request.authorizedBy)
+      const body = request.body.trim()
+      if (body === '') throw new Error('message body must not be empty')
+      const { task, thread, channelRef } = this.threadContextFrom(this.state, request.workspaceId, { threadRef: request.threadRef })
+      const channel = this.requireActiveChannel(request.workspaceId, channelRef)
+      // Recipients are resolved before the request-id lookup, so a retry
+      // re-derives the same stored list for the collision check.
+      const redirects = this.redirectedMentions(request.actor.memberId, channel, body, request.requestId)
+      const recipients = this.mergeMentionRecipients(this.mergeBodyMentions(request.actor.memberId, channel.channelRef, body, this.normalizeRecipients(request.actor, request.recipients)), redirects)
+      const existing = this.state.byRequest.get(request.requestId)
+      if (existing !== undefined) {
+        if (existing.kind !== 'team/thread-replied' || existing.data.workspaceId !== request.workspaceId
+          || existing.data.thread.threadRef !== request.threadRef || existing.data.message.body !== body
+          || !this.sameList(existing.data.mentions, recipients)) this.throwRequestCollision(request.requestId)
+        return this.resolved(this.replyResult(existing))
+      }
+      this.assertMentionTargets(channel, recipients)
+      this.assertDeliveryReachable(request.actor, request.workspaceId, recipients)
+      if (task?.resolution === 'closed') throw new Error(`Task '${task.taskRef}' is closed; reopen it before recording a retro conclusion`)
+      const sequence = this.nextSequence()
+      const base = this.operationBase(request, sequence)
+      const message: AgentTeamMessage = Object.freeze({
+        messageRef: this.ref('message'), channelRef, threadRef: thread.threadRef,
+        ...(task === undefined ? {} : { taskRef: task.taskRef }), sender: request.actor.memberId, body,
+        topLevel: false, sequence, occurredAt: base.occurredAt,
+      })
+      const nextThread: AgentTeamThread = Object.freeze({ ...thread, revision: sequence })
       const started = recipients
         .filter(memberId => this.state.members.has(memberId) && !this.isFollowing(thread.threadRef, memberId))
         .map(memberId => this.startAttention(memberId, thread.threadRef, sequence))
