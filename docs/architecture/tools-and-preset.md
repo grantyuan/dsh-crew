@@ -2,7 +2,7 @@
 
 English | [中文](tools-and-preset.zh.md)
 
-The explicit `team-member` preset is the only Team Member composition. It adds coding capability rows (shell, filesystem/search, web search and fetch, background jobs, the skill loader tool, todo, compaction), collaboration guidance/tools, Harness Workspace instruction discovery, and bounded private-memory context. Skill discovery itself is not a preset row: each Member's provider is Host-registered on its agent scope (see Host authority). Ordinary Sessions remain outside this roster and receive no Team prompt sections, tools, or Member memory.
+The explicit `team-member` preset is the only Team Member composition. It adds coding capability rows (shell, filesystem/search, web search and fetch, background jobs, the skill loader tool, todo, compaction, the goal command and goal tools), collaboration guidance/tools, Harness Workspace instruction discovery, and bounded private-memory context. Skill discovery itself is not a preset row: each Member's provider is Host-registered on its agent scope (see Host authority). Ordinary Sessions remain outside this roster and receive no Team prompt sections, tools, or Member memory.
 
 Delegation adds one child preset: `team-subagent`, a plain delegated worker with full coding tools and no Team tools or identity (see Host authority). Harness's SubagentRuntime is a host-plane process singleton — it mints every child agent context in the host realm — so a spawned child resolves its pinned preset from the host-plane registry; the group-private registry the `team-member` preset lives in is unreachable from there.
 
@@ -16,7 +16,7 @@ The listener keys on the assembly's turn signal: the agent loop is the only call
 
 The whole prompt profile is per-Member ledger state, so it travels with the Member through ordinary lifecycle operations — restarts, suspend/resume, context renewals, archival and restore keep the profile, `leader` flag, and context policy verbatim instead of reverting to defaults (see Host authority).
 
-The protected set is defined once in `member-runtime.ts` (`isProtectedPromptSection`): the paragraph section itself, the deployment persona slots, and the Team tools' `tool:<name>` guidance sections — a drop request for a protected name is refused at consumption, rendering the row inert with the protected mark. The fourteen Team tools ship their guidance in tool descriptions rather than registered sections, so the `tool:*` entries are defensive: no live section carries those names, so they never render as dialog rows. Names that no live section provides are stored but inert — the dialog marks them stale.
+The protected set is defined once in `member-runtime.ts` (`isProtectedPromptSection`): the paragraph section itself, the deployment persona slots, and the Team tools' `tool:<name>` guidance sections — a drop request for a protected name is refused at consumption, rendering the row inert with the protected mark. The fifteen Team tools ship their guidance in tool descriptions rather than registered sections, so the `tool:*` entries are defensive: no live section carries those names, so they never render as dialog rows. Names that no live section provides are stored but inert — the dialog marks them stale.
 
 `sectionToolMapping` is the shared primitive behind the dialog's "no automatic signal" mark: it scans each section's text for whole-word matches of the Member scope's tool schema names, so a section no current tool name maps to is prose-only.
 
@@ -26,7 +26,9 @@ Auto-prune rides that projection. The profile's `autoPrune` switch (default off)
 
 The `autoExecutePrune` upgrade commits the drop itself through the same echo-complete shape under the Human actor, live-applies it at the settled boundary, and still posts the notice — every automatic drop stays ledger-recorded and announced. Prose-only and protected sections never become candidates.
 
-The tools are defined in `packages/tool-agent-team/src/`: fourteen Team tools in `index.ts` and four context tools in `context-tools.ts`. Their contract is in [`tools.md`](../team-collaboration/tools.md). `team_topic` provides the cross-Workspace public Topic bus, `team_set_status` declares closing work status, and `no_more_remind` ends the leader's idle check-in.
+The tools are defined in `packages/tool-agent-team/src/`: fifteen Team tools in `index.ts` and four context tools in `context-tools.ts`. Their contract is in [`tools.md`](../team-collaboration/tools.md). `team_topic` provides the cross-Workspace public Topic bus, `team_set_status` declares closing work status, `no_more_remind` ends the leader's idle check-in, and `team_assign_goal` is the leader-delegated goal lane.
+
+The preset also mounts the Harness goal rows: `command-goal` gives Members the `/goal` command, and `tool-goal` exposes `get_goal`, `create_goal`, and `update_goal`. The goal service and the goal-round driver stay on the host plane and drive any live Agent whose goal is active, so a Member with an assigned goal continues across rounds like an ordinary `/goal` session. `create_goal` requires a direct human turn on a top-level Agent, so a goal delegated through a Team message goes through `team_assign_goal` instead; a goal is Harness domain state on the Member's own Session log and never a ledger operation.
 
 The tools mount under the isolated `team-member` preset. The Web Client is the only Human control surface and delegates every mutation through `ctx.agentTeam` typed Remote; do not restore a slash-command adapter.
 

@@ -107,7 +107,7 @@ Team 是每个 DSH home 内唯一的协作域。append-only operation ledger 是
 
 ## Member capabilities 与 skills
 - Member capabilities（Member 实体上的 `capabilities` 字段：预留的 `tools.allow` 与 `skills.allow`）是随全部 lifecycle operation 原样流转的 durable intent。commit 时不做已知名白名单校验，保证 Harness 升级后旧 ledger 仍可重放；与已知名的偏差在 activation 时派生为不持久化的 `capabilityWarnings`。`tools.allow` 是有意的接口预留（无 UI 写入路径），供后续 Runtime Revision manifest 编排依赖，cleanup 时勿删。编辑语义与 `model` 一致（absent 即清除）；不管理 capabilities 的调用方必须回传已存储的值。`leader` 标记是唯一的 keeps-prior 字段：absent 保留现有指定，因此总是回显该值的编辑器保持幂等。
-- Activation 把 `tools.allow` 作为 scoped restriction 应用在已组合的 preset 面上，顺序为 mount → restrict → validate（validate 观察限制后的可见面），并在配置之上强制并集十四个 Team tools。未知名 drop + warning，不阻断 activation；restriction 失败只表现为该 Member 的 activation failure。
+- Activation 把 `tools.allow` 作为 scoped restriction 应用在已组合的 preset 面上，顺序为 mount → restrict → validate（validate 观察限制后的可见面），并在配置之上强制并集十五个 Team tools。未知名 drop + warning，不阻断 activation；restriction 失败只表现为该 Member 的 activation failure。
 - LLM 路由 failover 是建立在 durable pin 之上的 Host runtime 策略：`modelFallbacks` 是 Member 实体上的有序备用路由列表（与 `model` 同为 absent-clears，经 `sameMemberFacts` 在 renewal 与 rollover 中原样保留，至多四条，且不得与主路由重复）。
 - 当 Member 当前路由连续三个回合以服务端侧错误应答（限流、overload、瞬时网络——与 recovery 重试同一族），Host 通过该 session 自己的 durable model selection 提升下一条备用路由，并发出一条点名两条路由的 `@human` 通知；pinned 主路由不变，新的世代或手动编辑即回到主路由。streak 按路由计数且仅存进程内：干净回合清零，新世代从主路由重来，备用耗尽后由 supervision 的既有 remedy 接管。
 - 两项 runtime 能力随 Member 的 preset 组合走，而不进 ledger：后台 job（`team_job`——Host spawn 并看护长命子进程，把脚本回报与进程退出转成普通 Team Message，Host 停止时杀掉活着的子进程）与 subagent 委派（team-member preset 上挂载的 shipped `subagent`／control 工具，锁定到不携带任何 Team 工具的纯工作型 `team-subagent` 子 preset；它的双注册表注册是 Tools and preset 一侧的事实）。两者都是进程内执行；durable 的 Team 事实仍然只经 ledger 进入。

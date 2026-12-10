@@ -128,6 +128,14 @@ registry 按设计是 process-local 的：一个 job 一生的 durable 记录是
 
 该工具不改变任何 Team 事实，也不阻塞新工作：新消息、mention 与 Task 指派仍会正常唤醒 Member。抑制状态与 check-in 本身一样是进程内的。
 
+## `team_assign_goal`
+
+`team_assign_goal` 让 Workspace 的指定 leader 把一个长期目标指派给该 Workspace 的某个 Member。Host 通过 Harness goal service 在目标 Member 的 live Agent 上创建 goal；host-plane 的 goal-round driver 随后像普通 `/goal` session 一样跨轮次继续驱动该 Member。Human 在 Member 自己的 Session 里用 `/goal` 直接指派目标；本工具是 leader 委派通道——model-facing 的 `create_goal` 工具要求 top-level Agent 上有直接的 human turn。
+
+只有指定 leader 能调用，目标必须是同一 Workspace 中已启用、有 live Session 的本地 Member；external Member、未加入该 Workspace 的 Member、没有 live Session 的 Member 都会被拒绝。已带有 phase 非 `complete` goal 的 Member 由 goal service 以 `GOAL_ALREADY_EXISTS` 拒绝。`maxGoalRounds` 可选，用于限定该 goal 的 driver 轮次上限。
+
+该工具不改变任何 Team 事实：goal 是 Harness 域状态，落在 Member 自己的 Session log 上，绝非 ledger operation。结果给出 goal id、revision、phase 与 activation。
+
 ## `context_rollover`
 
 `context_rollover` 为调用的 Member 安排一次进入全新上下文的 rollover。Agent 传入私有 `handoff`（及可选 `relatedFiles`；传入 `checkpointRef` 则改为回返到已记录的 checkpoint）。`checkpointRef` 在工具与参数两级 description 上做了 copy hardening：普通续代与压力换窗必须省略，只有引用 `context_timeline` 结果中列为 restorable 的精确 ref 时才提供——绝不合成或猜测。工具只做校验并返回 `status: 'scheduled'`，同时结束当前 turn——工具体本身不做任何 lifecycle 或 Inbox 副作用。

@@ -49,7 +49,7 @@ runtime admission fence 还独立拒绝后台、同伴、Assistant、job 及其�
 Channel delivery 可以通过 Member 参与的任何 Workspace 恢复该 Member，而不限于其默认 Workspace。Continue 仍是不唤醒的动作；Human message 才是另一份继续权威。停止日程只能清除由 `schedule` 请求的状态——其生命周期见[模型与时间](model-and-time.zh.md#时间区间停止运行)。
 
 ## Team Member context boundary
-显式的 `team-member` preset 是完整 coding composition：shell、filesystem/search、web search 与 fetch、background-job controls、skill 加载工具、todo tracking、compaction、十四个 Team tools、Workspace instruction discovery 和 private-memory context plugin。Host 拥有 Web service/provider；Team preset 只增加面向模型的 web tools。普通 Sessions 不会继承这些 Team rows。skill 发现本身是 Member 私有的（Host 在每个 Member 的 agent scope 上注册 provider，只扫插件内置只读 core skills 与该 Member 私有目录两个 root，catalog 以内置集起始）。
+显式的 `team-member` preset 是完整 coding composition：shell、filesystem/search、web search 与 fetch、background-job controls、skill 加载工具、todo tracking、compaction、十五个 Team tools、Workspace instruction discovery 和 private-memory context plugin。Host 拥有 Web service/provider；Team preset 只增加面向模型的 web tools。普通 Sessions 不会继承这些 Team rows。skill 发现本身是 Member 私有的（Host 在每个 Member 的 agent scope 上注册 provider，只扫插件内置只读 core skills 与该 Member 私有目录两个 root，catalog 以内置集起始）。
 
 Member 的 project `cwd` 保持在 Workspace path。 Harness `agent-instructions` 仍是加载 `AGENTS.md`/`CLAUDE.md` guidance 的唯一 loader；Team 不重新实现或迁移这套 discovery。 每个 Member 的 private root 包含小写的 `memory.md` index、按需读取的 `notes/` 和 Member 私有 skill 的 `skills/`。 每个 safe pre-step 最多向 Member 提供其自身发生变化的 index，并包装为 escaped、typed reference context。 Index 上限为 16 KiB，注入块常驻用量刻度（已用 X. X KiB / 16 KiB 及百分比）；超出预算会产生 maintenance warning，而不是静默截断、删除或 summarization。 Notes 不会自动注入。 Suspend/resume 保留这些 files，永久 removal 删除 private root。
 

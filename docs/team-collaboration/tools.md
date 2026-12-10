@@ -160,6 +160,14 @@ The registry is process-local by design: the durable record of a job's life is t
 
 The tool changes no Team fact and does not block incoming work: new messages, mentions, and Task assignments still wake Members normally. The suppression is process-local, exactly like the check-in that it silences.
 
+## `team_assign_goal`
+
+`team_assign_goal` lets a Workspace's designated leader assign a long-running objective to one of that Workspace's Members. The Host creates the goal on the target Member's live Agent through the Harness goal service, and the host-plane goal-round driver then continues that Member across rounds exactly like an ordinary `/goal` session. The Human assigns goals directly with `/goal` inside the Member's own Session; this tool is the leader-delegated lane, because the model-facing `create_goal` tool requires a direct human turn on a top-level Agent.
+
+Only the designated leader may call it, and the target must be an enabled local Member of the same Workspace with a live Session; external Members, Members that have not joined the Workspace, and Members without a live Session are refused. A Member that already carries a goal whose phase is not `complete` is refused by the goal service with `GOAL_ALREADY_EXISTS`. `maxGoalRounds` is optional and bounds how many driver rounds the goal may take.
+
+The tool changes no Team fact: the goal is Harness domain state on the Member's own Session log, never a ledger operation. The result names the goal id, revision, phase, and activation.
+
 ## `context_rollover`
 
 `context_rollover` schedules one rollover of the calling Member into a fresh context. The Agent passes a private `handoff` (plus optional `relatedFiles`, or a `checkpointRef` to return to a recorded checkpoint instead). The `checkpointRef` is copy-hardened on both the tool and parameter descriptions: omit it for ordinary generation changes and pressure-driven handoffs, and supply it only when citing the exact ref a `context_timeline` result listed as restorable — never a synthesized or guessed one.
