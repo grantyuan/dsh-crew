@@ -18,6 +18,7 @@ import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-app-boot'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import type { GoalService } from '@deepseek-ai/dsh-goal'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { Session, SessionId, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
@@ -3947,6 +3948,37 @@ export default class AgentTeam extends TypertRemoteService {
     this.continuationWatcher.suppress(request.workspaceId)
     this.ctx.logger.info(`agent-team: idle check-ins stopped for workspace '${request.workspaceId}' by @${member.handle}`)
     return { workspaceId: request.workspaceId, stopped: true }
+  }
+
+  /**
+   * The designated Team leader assigns a long-running objective to one of its
+   * Members: the Host creates the goal on the Member's live Agent through the
+   * Harness goal service, and the goal-round driver then continues the Member
+   * exactly the way it drives a Human-assigned `/goal` session. The Human
+   * assigns a goal directly inside a Member session with `/goal`; this lane is
+   * for the leader delegating through the Team. A Member on vacation
+   * (`stopState`) is still a valid owner — the driver only acts at quiescence.
+   */
+  assignMemberGoalForAgent(agent: Agent, request: { readonly workspaceId: WorkspaceId; readonly memberRef: AgentTeamMemberId; readonly objective: string; readonly maxGoalRounds?: number }): { readonly memberId: AgentTeamMemberId; readonly goal: { readonly id: string; readonly revision: number; readonly objective: string; readonly phase: string; readonly maxGoalRounds: number; readonly activation: string } } {
+    const actor = this.memberCall(agent, request.workspaceId)
+    const actorMember = this.requireLedger().getMember(actor.memberId)
+    if (actorMember === undefined || actorMember.leader !== true) throw new Error('only the designated Team leader can assign goals')
+    const ledger = this.requireLedger()
+    const target = ledger.getMember(request.memberRef)
+    if (target === undefined) throw new Error(`member '${request.memberRef}' does not exist`)
+    if (target.state !== 'enabled') throw new Error(`member '${request.memberRef}' is not enabled`)
+    if (target.external === true) throw new Error(`member '${request.memberRef}' is an external Member without a Session`)
+    if (!ledger.workspacesOf(target.memberId).includes(request.workspaceId)) throw new Error(`member '${request.memberRef}' has not joined workspace '${request.workspaceId}'`)
+    const handle = this.handles.get(target.memberId)
+    if (handle === undefined) throw new Error(`member '${request.memberRef}' has no live Session in this Host`)
+    const goals = this.ctx.get('goals') as GoalService | undefined
+    if (goals === undefined) throw new Error('the goal service is not available in this deployment')
+    const view = goals.create(handle.agent, { objective: request.objective, ...(request.maxGoalRounds === undefined ? {} : { maxGoalRounds: request.maxGoalRounds }) })
+    this.ctx.logger.info(`agent-team: @${actorMember.handle} assigned goal '${view.id}' to @${target.handle} in workspace '${request.workspaceId}'`)
+    return {
+      memberId: target.memberId,
+      goal: { id: view.id, revision: view.revision, objective: view.objective, phase: view.phase, maxGoalRounds: view.maxGoalRounds, activation: view.activation },
+    }
   }
 
   /**

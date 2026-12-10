@@ -197,6 +197,20 @@
                 toolName: subagent
                 agentPreset: team-subagent
 
+            # The Human assigns a long-running objective directly inside a
+            # Member session with /goal; the model-facing goal tools let the
+            # Member track and complete it. The Host goal service and the
+            # goal-round driver stay on the host plane and drive any live
+            # Agent whose goal is active, so a Member session is driven exactly
+            # like a top-level one. Leader-delegated goals go through the
+            # team_assign_goal tool instead (create_goal requires a direct
+            # human turn, which a Team message is not).
+            - id: command-goal
+              name: '@deepseek-ai/dsh-command-goal'
+
+            - id: tool-goal
+              name: '@deepseek-ai/dsh-tool-goal'
+
             - id: compaction
               name: cordis:group
               group: true

@@ -2590,7 +2590,7 @@ describe('Agent Team Member lifecycle', () => {
   })
 
   it('validates the final Team tool marker during unpublished setup', async () => {
-    expect(AGENT_TEAM_TOOL_NAMES).toEqual(['team_inbox', 'team_thread', 'team_message', 'team_set_status', 'team_agree_agent_free', 'team_claim', 'team_queue', 'team_view', 'team_rate', 'team_supervise', 'team_watch', 'team_job', 'team_topic', 'no_more_remind', 'context_rollover', 'context_checkpoint', 'context_timeline', 'context_interrupt'])
+    expect(AGENT_TEAM_TOOL_NAMES).toEqual(['team_inbox', 'team_thread', 'team_message', 'team_set_status', 'team_agree_agent_free', 'team_claim', 'team_queue', 'team_view', 'team_rate', 'team_supervise', 'team_watch', 'team_job', 'team_topic', 'no_more_remind', 'team_assign_goal', 'context_rollover', 'context_checkpoint', 'context_timeline', 'context_interrupt'])
     const definition = markAgentTeamPreset({ name: 'team_message' })
     expect(Reflect.get(definition, Symbol.for('@grantyuan/dsh-crew.preset'))).toBe(true)
   })
@@ -7220,6 +7220,81 @@ describe('Agent Team carried system prompt across context renewals', () => {
     expect(rebuilt).not.toContain('The removed paragraph mark.')
     expect(rebuilt).toContain('carry-mark-B')
     expect(rebuilt).not.toBe(carried)
+    expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
+  })
+})
+
+describe('Agent Team leader goal assignment (team_assign_goal Host facade)', () => {
+  it('fences the assignment: non-leader caller, unknown member, and external member all reject', async () => {
+    const adapter = new ScriptedAdapter()
+    for (let turn = 0; turn < 4; turn += 1) adapter.enqueue(textResponse('Acknowledged.'))
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('goal-fence-channel'), workspaceId, name: 'engineering', description: 'Engineering work' })
+    const chief = await ctx.agentTeam.addMember({ requestId: requestId('goal-fence-chief'), workspaceId, handle: 'chief', description: 'Leads the team', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    await ctx.agentTeam.updateMember({ requestId: requestId('goal-fence-designate'), memberId: chief.status.member.memberId, handle: 'chief', description: 'Leads the team', leader: true })
+    const worker = await ctx.agentTeam.addMember({ requestId: requestId('goal-fence-worker'), workspaceId, handle: 'scout', description: 'Does the work', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const external = await ctx.agentTeam.addExternalMember({ requestId: requestId('goal-fence-external'), workspaceId, handle: 'remote', description: 'External worker', channelRefs: [channel.channel.channelRef] })
+    const chiefAgent = ctx.agents.get(chief.status.member.sessionId)!
+    const workerAgent = ctx.agents.get(worker.status.member.sessionId)!
+    await waitForIdle(ctx, chiefAgent)
+    await waitForIdle(ctx, workerAgent)
+
+    // The caller fence: only the designated leader may assign.
+    expect(() => ctx.agentTeam.assignMemberGoalForAgent(workerAgent, { workspaceId, memberRef: worker.status.member.memberId, objective: 'Ship the release notes' }))
+      .toThrow('only the designated Team leader can assign goals')
+    // Target validation runs before the goal service is consulted.
+    expect(() => ctx.agentTeam.assignMemberGoalForAgent(chiefAgent, { workspaceId, memberRef: 'member:ghost' as AgentTeamMemberId, objective: 'Ship the release notes' }))
+      .toThrow("member 'member:ghost' does not exist")
+    expect(() => ctx.agentTeam.assignMemberGoalForAgent(chiefAgent, { workspaceId, memberRef: external.status.member.memberId, objective: 'Ship the release notes' }))
+      .toThrow(`member '${external.status.member.memberId}' is an external Member without a Session`)
+    expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
+  })
+
+  it('rejects without the goal service and creates the goal on the Member live Agent with it', async () => {
+    const adapter = new ScriptedAdapter()
+    for (let turn = 0; turn < 4; turn += 1) adapter.enqueue(textResponse('Acknowledged.'))
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('goal-service-channel'), workspaceId, name: 'engineering', description: 'Engineering work' })
+    const chief = await ctx.agentTeam.addMember({ requestId: requestId('goal-service-chief'), workspaceId, handle: 'chief', description: 'Leads the team', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    await ctx.agentTeam.updateMember({ requestId: requestId('goal-service-designate'), memberId: chief.status.member.memberId, handle: 'chief', description: 'Leads the team', leader: true })
+    const worker = await ctx.agentTeam.addMember({ requestId: requestId('goal-service-worker'), workspaceId, handle: 'scout', description: 'Does the work', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const chiefAgent = ctx.agents.get(chief.status.member.sessionId)!
+    const workerAgent = ctx.agents.get(worker.status.member.sessionId)!
+    await waitForIdle(ctx, chiefAgent)
+    await waitForIdle(ctx, workerAgent)
+    const workerId = worker.status.member.memberId
+
+    // The test harness does not mount the goal service: the assignment
+    // rejects instead of half-applying.
+    expect(() => ctx.agentTeam.assignMemberGoalForAgent(chiefAgent, { workspaceId, memberRef: workerId, objective: 'Ship the release notes' }))
+      .toThrow('the goal service is not available in this deployment')
+
+    // A fake goal service records the create call: the goal lands on the
+    // Member's own live Agent, so the host goal-round driver continues it.
+    const calls: Array<{ agent: unknown; request: Record<string, unknown> }> = []
+    const goalView = { id: 'goal-fake-1', revision: 1, objective: 'Ship the release notes', phase: 'active', maxGoalRounds: 256, activation: 'armed', roundsStarted: 0, createdAt: 0, updatedAt: 0 }
+    let mode: 'ok' | 'conflict' = 'ok'
+    ctx.provide('goals', {
+      create: (agent: unknown, request: Record<string, unknown>) => {
+        calls.push({ agent, request })
+        if (mode === 'conflict') throw new Error('goal "goal-fake-1" already exists with phase "active"')
+        return goalView
+      },
+    })
+    const assigned = ctx.agentTeam.assignMemberGoalForAgent(chiefAgent, { workspaceId, memberRef: workerId, objective: 'Ship the release notes' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.agent).toBe(workerAgent)
+    expect(calls[0]!.request).toEqual({ objective: 'Ship the release notes' })
+    expect(assigned).toEqual({ memberId: workerId, goal: { id: 'goal-fake-1', revision: 1, objective: 'Ship the release notes', phase: 'active', maxGoalRounds: 256, activation: 'armed' } })
+
+    // maxGoalRounds passes through only when the caller set it, and the
+    // goal service's own rejection (an already-active goal) surfaces as-is.
+    const bounded = ctx.agentTeam.assignMemberGoalForAgent(chiefAgent, { workspaceId, memberRef: workerId, objective: 'Draft the RFC', maxGoalRounds: 12 })
+    expect(calls[1]!.request).toEqual({ objective: 'Draft the RFC', maxGoalRounds: 12 })
+    expect(bounded.goal.id).toBe('goal-fake-1')
+    mode = 'conflict'
+    expect(() => ctx.agentTeam.assignMemberGoalForAgent(chiefAgent, { workspaceId, memberRef: workerId, objective: 'Draft the RFC' }))
+      .toThrow('goal "goal-fake-1" already exists with phase "active"')
     expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
   })
 })

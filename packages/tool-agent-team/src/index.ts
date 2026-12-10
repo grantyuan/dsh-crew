@@ -1247,6 +1247,43 @@ const noMoreRemind = defineTool({
   },
 })
 
+const teamAssignGoal = defineTool({
+  name: 'team_assign_goal',
+  description: 'Assign a long-running goal to one of the Workspace\'s Members — Leader-only. A goal is a durable objective that the Host\'s goal-round driver continues the Member on across turns, automatically, until the Member completes or blocks it; it behaves exactly like a goal the Human assigned with /goal inside the Member\'s session. Use it when the Human or you decide a Member should own a multi-turn outcome end to end; the Member then tracks and completes the goal with its goal tools. One goal per Member at a time: an assignment is refused while the Member\'s current goal is still active, paused, or blocked. The Human can still assign or manage goals directly inside any Member session with /goal.',
+  parameters: {
+    memberRef: { type: 'string', required: true, description: "Full branded Member ref exactly as returned by Team tools, including the 'member:' prefix. The Member must be an enabled Agent Member of this Workspace." },
+    objective: { type: 'string', required: true, description: 'The goal objective: one concrete, verifiable outcome the Member should work toward across turns.' },
+    maxGoalRounds: { type: 'number', description: 'Optional cap on the automatic continuation rounds for this goal; omitted uses the deployment default.' },
+    workspace: workspaceParam,
+  },
+  output: {
+    schema: { type: 'object', additionalProperties: false, properties: {
+      memberId: { type: 'string', required: true },
+      goal: { type: 'object', required: true, additionalProperties: false, properties: {
+        id: { type: 'string', required: true },
+        revision: { type: 'number', required: true },
+        objective: { type: 'string', required: true },
+        phase: { type: 'string', required: true },
+        maxGoalRounds: { type: 'number', required: true },
+        activation: { type: 'string', required: true },
+      } },
+    } },
+    render: (_args, value) => [{ type: 'text', text: `Assigned goal '${value.goal.id}' (revision ${value.goal.revision}, phase ${value.goal.phase}, ${value.goal.activation}) to Member ${value.memberId}. The Host's goal-round driver will continue the Member toward "${value.goal.objective}" automatically; the Member completes or blocks the goal with its goal tools.` }],
+  },
+  async execute(args, exec) {
+    const agent = exec.agent
+    if (agent === undefined) throw new Error('team_assign_goal requires an Agent session')
+    const host = service(agent)
+    const result = host.assignMemberGoalForAgent(agent, {
+      workspaceId: workspaceOf(args, agent),
+      memberRef: args.memberRef as AgentTeamMemberId,
+      objective: args.objective,
+      ...(args.maxGoalRounds === undefined ? {} : { maxGoalRounds: args.maxGoalRounds }),
+    })
+    return { memberId: result.memberId, goal: result.goal }
+  },
+})
+
 const queueRow = (position: number, entry: { entryRef: string; taskRef: string; taskNumber: number; subject: string; note?: string; standing: string; addedBy: string }): string =>
   `${position}. ${entry.entryRef} · Task #${entry.taskNumber} "${entry.subject}" · ${entry.standing}${entry.note === undefined ? '' : ` — ${entry.note}`}`
 
@@ -1587,5 +1624,6 @@ export function apply(ctx: Context): void {
   ctx.tools.register(teamWatch)
   ctx.tools.register(teamJob)
   ctx.tools.register(noMoreRemind)
+  ctx.tools.register(teamAssignGoal)
   registerContextTools(ctx)
 }
