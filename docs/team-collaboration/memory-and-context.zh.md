@@ -37,6 +37,8 @@ pending-interrupt 栈是被打断工作的 durable 记忆：同一 append-only l
 
 carried section 受保护、不可 drop，并在 Prompt 对话框中按模型实际所得呈现。冻结在任一提示词形态的实时编辑（tool policy、角色段落、section drops）时释放——Human 的编辑必须抵达模型；下一次 renewal 再捕获重建后的提示词，其后每个 generation 重归逐字节稳定。存储日志读不出头部提示词时降级为正常重建，绝不阻塞 activation。
 
+输出 token 费用感知搭载在同一装配上，不触碰冻结前缀：一个 Host-only session projection 把 Session 的 durable Assistant usage 事件折叠为最新 settled 输出与累计总量，再由一个动态 operational context（PromptContext）把两个数字——按每 1,000,000 输出 token 6 元计价——带入已装配的 prompt。该费用是一个 PromptContext，作为独立的 user/message 被接纳，绝不是 system-prompt section，因此已提交的 system head 在 context 续期之间保持逐字节不变，provider 前缀缓存持续命中；费用只是 Session 状态，绝不是 ledger 记录，并在 Prompt 对话框中按模型实际所得呈现。
+
 `fresh` rollover 同样保持注入面去重；Member 只在事实确实变化时重写 memory 索引或复述前缀已携带的内容。
 
 ## Agent notification boundary

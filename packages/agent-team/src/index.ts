@@ -45,6 +45,7 @@ import { LedgerFence, ledgerFenceFor } from './ledger-fence.ts'
 import { AGENT_TEAM_TOOL_NAMES, BUNDLED_SKILLS_DIRECTORY, deepCopyCapabilities, deepCopyPrompt, isProtectedPromptSection, memberMemoryDirectoryName, memberMemoryDirectoryPath, MemberRuntime, promptSectionByteLength, sectionToolMapping } from './member-runtime.ts'
 import { carriedSystemPromptFromEvents, carriedSystemPromptFromSeed, carriedSystemPromptOfSession } from './member-prompt-carry.ts'
 import { PRUNE_WINDOW_DAYS, PRUNE_WINDOW_TURNS, countLineageTurns, foldLineageUsage, type UsageFold } from './member-section-usage.ts'
+import { applyTokenCostContext, memberTokenCostProjectionDefinition, type MemberTokenCostState } from './token-cost.ts'
 import { CURATE_MAX_TOKENS, CURATE_TIMEOUT_MS, buildCurateMessages, parseCurateProposal, type CuratePromptInput } from './member-prompt-curation.ts'
 import { DIGEST_MAX_TOKENS, DIGEST_MESSAGE_LIMIT, DIGEST_TIMEOUT_MS, buildDigestMessages, parseThreadDigest, type ThreadDigestMessage } from './thread-digest.ts'
 import { listPrivateSkillNames } from './member-skills.ts'
@@ -1135,6 +1136,8 @@ export default class AgentTeam extends TypertRemoteService {
   })
   /** The awaited Team context registration; its reader survives unregistration. */
   private contextProjectionHandle: ProjectionHandle<ContextProjectionState> | undefined
+  /** The awaited output-cost registration; its reader survives unregistration. */
+  private tokenCostProjectionHandle: ProjectionHandle<MemberTokenCostState> | undefined
   private lifecycleTail: Promise<void> = Promise.resolve()
   private accepting = true
   /**
@@ -1371,6 +1374,12 @@ export default class AgentTeam extends TypertRemoteService {
     // key (and its cached cells) from later drives and snapshots.
     this.contextProjectionHandle = await this.ctx.root.sessionProjections.register(
       createTeamContextProjectionDefinition(this.contextProjectionHost),
+    )
+    // The output-cost unit registers once per Host for the same reason: one
+    // fold per key drives every Session, and the prompt section reads the
+    // Member's Session state through its handle.
+    this.tokenCostProjectionHandle = await this.ctx.root.sessionProjections.register(
+      memberTokenCostProjectionDefinition,
     )
     this.ctx.on('agent/error', ({ agent, error }) => {
       const member = this.memberForAgent(agent)
@@ -5604,9 +5613,10 @@ export default class AgentTeam extends TypertRemoteService {
       },
     })
 
-    const setup = async (agentCtx: Context) => {
+    const setup = async (agentCtx: Context, agent: Agent) => {
       installModelSelection(agentCtx)
       agentCtx.tools.register(retroTool)
+      applyTokenCostContext(agentCtx, agent, this.tokenCostProjectionHandle)
     }
 
     const handle = await this.ctx.agents.create({
@@ -8000,6 +8010,14 @@ export default class AgentTeam extends TypertRemoteService {
           && this.memberRuntime.carriedPromptReflectsMemberPrompt(member, carriedSystemPrompt)) {
           this.memberRuntime.applyCarriedSystemPrompt(agentCtx, member.memberId, carriedSystemPrompt)
         }
+        // Output-token cost awareness, registered after the carried-prompt
+        // freeze. The cost is a dynamic PromptContext (systemPrompt.context),
+        // admitted as a separate user/message — never a system-prompt section —
+        // so it never enters the committed system head: the head stays
+        // byte-identical across context renewals and the provider's prefix
+        // cache keeps hitting. The cost is host-side Session state only —
+        // never a ledger record.
+        applyTokenCostContext(agentCtx, agent, this.tokenCostProjectionHandle)
         if (persisted) {
           // A resumed Session re-records the activating route: the persisted
           // fold owns the effective selection, and reasoning effort survives
