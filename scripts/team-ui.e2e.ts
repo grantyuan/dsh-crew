@@ -1293,11 +1293,12 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
     })
   }
 
-  // Clicking the Agent card keeps Team mode mounted and swaps only the right
-  // pane: the conversation shadow stands down so the shipped root renders the
-  // Member Session between the Team sidebars. A Member session has no human
-  // turns yet, so DSH renders its blank-session view — the hero composer
-  // carrying the Member's workspace + `team-member` preset chips.
+  // Clicking the Agent card keeps Team mode mounted and renders the Member
+  // Session in the center. The visited Team tab bodies are retained across the
+  // Session change, so the Channel page stays mounted in the right sidebar
+  // instead of standing down. A Member session has no human turns yet, so DSH
+  // renders its blank-session view — the hero composer carrying the Member's
+  // workspace + `team-member` preset chips.
   // The Human's own session is staged first on purpose: the embedded view then
   // carries a return target, so leaving Team later restores an ordinary
   // conversation instead of stranding the Member Session.
@@ -1306,7 +1307,9 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   await expect.poll(() => scaffold.ctx.sessions.list().length).toBeGreaterThanOrEqual(3)
   await builderRow.getByRole('button', { name: '打开 builder 的会话' }).click()
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.agentTeamMode ?? null)).toBe('team')
-  await expect.poll(() => page.locator('[data-team-channel]').count()).toBe(0)
+  // The retained Channel tab body stays mounted through the embedded-Member
+  // detour; the Member Session's own composer is asserted next.
+  await expect.poll(() => page.locator('[data-team-channel]').count()).toBeGreaterThanOrEqual(1)
   // rc.1: the shipped InputBar owns the composer entirely — the Team manages
   // no member-session input surface, so the journey only asserts the shipped
   // composer renders for the embedded Member Session.
@@ -1322,9 +1325,9 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   // ticket 04). The pane keeps rendering the Member's live Session — blank
   // hero, composer enabled, Team mode mounted.
   await expect.poll(() => page.evaluate(() => ({
-    channel: document.querySelectorAll('[data-team-channel]').length,
+    channelRetained: document.querySelectorAll('[data-team-channel]').length >= 1,
     mode: document.documentElement.dataset.agentTeamMode ?? null,
-  })), { timeout: 10_000 }).toEqual({ channel: 0, mode: 'team' })
+  })), { timeout: 10_000 }).toEqual({ channelRetained: true, mode: 'team' })
   await expect.poll(() => memberInput.isEnabled()).toBe(true)
   await page.screenshot({ path: join(UI04_SHOTS, 'agent-session-live.png'), fullPage: true })
   // Host side: the Member is still bound to its original Session id; no
@@ -1844,7 +1847,10 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   // raised, while the 11px time stays the fixed small grade. The axis is the
   // one variable the theme bootstrap publishes on body, so overriding it here
   // walks the same path a raised Settings size takes.
-  const senderName = page.locator('[data-team-thread] article [class*="nameRow"] strong').first()
+  // keepMounted retains earlier thread bodies, so a hidden [data-team-thread]
+  // can precede the active one in the DOM; scope the sender line to the visible
+  // surface so the font-axis check reads the thread actually on screen.
+  const senderName = page.locator('[data-team-thread]:visible article [class*="nameRow"] strong').first()
   await senderName.waitFor()
   const senderMetrics = async (): Promise<string> => await senderName.evaluate(node => {
     const { fontSize, lineHeight } = getComputedStyle(node)
@@ -1875,7 +1881,8 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   const replyPicker = page.waitForEvent('filechooser', { timeout: 5000 })
   await page.getByRole('button', { name: '添加附件' }).click()
   await replyPicker
-  await page.locator('[data-team-composer] input[type="file"]').setInputFiles([{ name: 'thread-evidence.png', mimeType: 'image/png', buffer: pngBytes }])
+  // keepMounted retains earlier composers, so scope the upload to the visible one.
+  await page.locator('[data-team-composer]:visible input[type="file"]').setInputFiles([{ name: 'thread-evidence.png', mimeType: 'image/png', buffer: pngBytes }])
   await page.getByText('thread-evidence.png').waitFor()
   await page.getByRole('textbox', { name: '消息内容' }).fill('这是带附件的 Thread 回复')
   await page.getByRole('button', { name: '发送', exact: true }).click()
@@ -3610,7 +3617,9 @@ it('configures the Human profile from Settings in real Web', async () => {
   await page.screenshot({ path: join(UI09_SHOTS, 'message-center-locate.png'), fullPage: true })
   await page.getByRole('button', { name: '返回消息中心' }).click()
   await center.waitFor()
-  await expect.poll(async () => await topicRows.count()).toBeGreaterThan(0)
+  // Back reveals the standing Message Center — the face the Human left (the
+  // Messages view), not a fresh Topics default piled beside a second copy.
+  await expect.poll(async () => await messageRows.count()).toBeGreaterThan(0)
 
   // 390×844: both faces keep the rail readable and add no horizontal overflow.
   await page.setViewportSize({ width: 390, height: 844 })
@@ -3620,6 +3629,11 @@ it('configures the Human profile from Settings in real Web', async () => {
     clientWidth: document.documentElement.clientWidth,
   }))
   expect(centerNarrow.scrollWidth).toBeLessThanOrEqual(centerNarrow.clientWidth)
+  await settleAnimations(page)
+  // Back left the Human on the Messages face, so the narrow leg switches to the
+  // Topics face explicitly before screenshotting it, then returns to Messages.
+  await center.getByRole('tab', { name: '所有讨论' }).click()
+  await expect.poll(async () => await topicRows.count()).toBeGreaterThan(0)
   await settleAnimations(page)
   await page.screenshot({ path: join(UI09_SHOTS, 'message-center-topics-narrow.png'), fullPage: true })
   await center.getByRole('tab', { name: '我的消息' }).click()

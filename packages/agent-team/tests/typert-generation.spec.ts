@@ -72,6 +72,7 @@ describe('Agent Team generated Typert boundary', () => {
       'setGatewayConfig',
       'setHumanProfile',
       'setThreadFavorite',
+      'startThreadRetro',
       'summarizeThread',
       'tasks',
       'threadFavorites',
