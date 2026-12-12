@@ -61,12 +61,18 @@ async function bench(persisted: string | null = null) {
   // collapsed so the restore path has nothing to do.
   const isExpanded = vi.fn(() => false)
   const toggleExpanded = vi.fn()
+  // Team-tab carryover registers its close handlers on the controller at
+  // apply time; this bench never switches sessions, so the read faces stay
+  // inert but must exist.
   ctx.provide('sidebarRight', {
     openResource,
     openTab,
     mounted: { getSnapshot: () => undefined, subscribe: () => () => {} },
     isExpanded,
     toggleExpanded,
+    registerCloseHandler: vi.fn(() => () => {}),
+    tabsIn: vi.fn(() => []),
+    tabDomain: { occurrence: vi.fn(() => { throw new Error('sidebarRight: no committed occurrence') }) },
   } as never)
   const tabTypes: { id: string; kind: string }[] = []
   ctx.provide('sidebarRightTabs', {

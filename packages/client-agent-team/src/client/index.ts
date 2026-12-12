@@ -82,6 +82,7 @@ import { openTeamTabFor, withTeamSidebarTabs } from './team-tab-open.ts'
 import { TeamSidebarTabBody } from './TeamSidebarTabBody.tsx'
 import { TeamSidebarTabTitle } from './TeamSidebarTabTitle.tsx'
 import { TEAM_TAB_IDS, TEAM_TITLE_IDS, teamTabDefinitions } from './team-tab-types.ts'
+import { TeamTabCarryOver } from './team-tab-carryover.ts'
 import { TeamWorkspaceBrowser } from './TeamWorkspaceBrowser.tsx'
 import { en, zh, type TeamKey } from './locales.ts'
 
@@ -528,6 +529,52 @@ function applyUi(ctx: ClientContext): void {
       for (const dispose of disposers) dispose()
     }
   }), 'agent-team: right-sidebar tab titles')
+
+  // The right column follows the Team pages, not the center Session: when the
+  // conversation moves to another Session — a Member's view, or any Session in
+  // the left sidebar — the Team tabs the Human was reading ride over to the
+  // arriving Session's surface instead of being replaced by it. The pass is
+  // runtime-only: a page reload restores each Session's own surface from the
+  // Sidebar's persistence. The rules live in team-tab-carryover.ts.
+  const carryOver = new TeamTabCarryOver(
+    {
+      onScreenSession: () => ctx.sidebarRight.mounted.getSnapshot(),
+      tabsIn: sessionId => ctx.sidebarRight.tabsIn(sessionId as never),
+      openResource: (address, options) => ctx.sidebarRight.openResource(address, options as never),
+      openTab: (kind, options) => ctx.sidebarRight.openTab(kind, options as never),
+      isExpanded: () => ctx.sidebarRight.isExpanded(),
+      registerCloseHandler: (kind, handler) => ctx.sidebarRight.registerCloseHandler(kind, handler),
+    },
+    {
+      paramsOf: (sessionId, tabId) => {
+        try {
+          return ctx.sidebarRight.tabDomain.occurrence(sessionId as never, { id: tabId as never }).navigation.getSnapshot().params
+        } catch {
+          // No committed occurrence yet (a Session whose store never adopted): the tab carries without params.
+          return undefined
+        }
+      },
+      isTeamMode: () => navigation.getSnapshot().mode === 'team',
+      schedule: fn => {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fn)
+        else setTimeout(fn, 16)
+      },
+    },
+  )
+  carryOver.registerCloseHandlers()
+  ctx.effect(() => {
+    let previous = ctx.sidebarRight.mounted.getSnapshot()
+    const unsubscribe = ctx.sidebarRight.mounted.subscribe(() => {
+      const current = ctx.sidebarRight.mounted.getSnapshot()
+      const from = previous
+      previous = current
+      carryOver.onScreenChanged(from, current)
+    })
+    return () => {
+      unsubscribe()
+      carryOver.dispose()
+    }
+  }, 'agent-team: team tab carryover')
 
   // The Human's new-message banner rides the frame's overlay seat, mounted in
   // both modes: an assistant notice or a teammate mention addressed to the

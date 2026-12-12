@@ -183,18 +183,47 @@ export async function runtimeWithTeam(options?: {
   // after the arriving Session's commit; specs shape both through these mocks.
   const isExpanded = vi.fn(() => true)
   const toggleExpanded = vi.fn()
+  // Team-tab carryover reads committed tabs, occurrence params, and close
+  // handlers off the controller; the bench serves them from the tab store.
+  const closeHandlers = new Map<string, (sessionId: string, tab: { readonly id: string }) => void>()
+  const registerCloseHandler = vi.fn((kind: string, handler: (sessionId: string, tab: { readonly id: string }) => void) => {
+    if (closeHandlers.has(kind)) throw new Error(`sidebarRight: close handler for "${kind}" already registered`)
+    closeHandlers.set(kind, handler)
+    return () => { closeHandlers.delete(kind) }
+  })
+  // The shipped tabsIn reads `this`; the mock throws without it so a destructured
+  // call cannot pass silently (the real-app dup-tab failure mode this pins).
+  const tabsIn = vi.fn(function (this: unknown) {
+    if (this === undefined) throw new TypeError("Cannot read properties of undefined (reading 'adopted')")
+    return tabStore.getSnapshot().tabs.map(tab => ({ id: tab.id, kind: tab.kind, contentId: tab.contentId }))
+  })
+  const tabDomain = {
+    occurrence: vi.fn((sessionId: string, { id }: { id: string }) => {
+      const tab = tabStore.getSnapshot().tabs.find(candidate => candidate.id === id)
+      if (tab === undefined) throw new Error(`sidebarRight: tab "${id}" has no committed occurrence in session "${sessionId}"`)
+      return { navigation: { getSnapshot: () => ({ address: tab.contentId, params: tab.params, revision: tab.revision }) } }
+    }),
+  }
   runtime.ctx.provide('sidebarRight', {
     openResource,
     openTab,
     mounted: { getSnapshot: () => 'ordinary-session', subscribe: () => () => {} },
     close: vi.fn(),
     active: vi.fn(() => undefined),
-    focus: vi.fn(),
+    // Focus activates the standing tab the way the controller does, so a
+    // reveal instead of a fresh open still switches what the bench renders.
+    focus: vi.fn((id: string) => {
+      const state = tabStore.getSnapshot()
+      if (state.tabs.some(tab => tab.id === id)) tabStore.set({ ...state, activeId: id })
+    }),
     isExpanded,
     toggleExpanded,
     split: vi.fn(),
     float: vi.fn(),
     dock: vi.fn(),
+    registerCloseHandler,
+    tabsIn,
+    tabDomain,
   } as never)
   runtime.ctx.provide('sidebarRightTabs', {
     register: (definition: (typeof tabTypes)[number]) => {
