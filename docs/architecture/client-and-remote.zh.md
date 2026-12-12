@@ -94,6 +94,10 @@ Browser 会持久化 Team navigation mode、Workspace selection、最近选中�
 
 聚焦某个 Member（Agent 卡片，或时间线里的成员座席）只切换会话座席，不移动右栏本身：shipped Sidebar 每个 Session 持有一份布局，且新的 Member surface 以收起状态起步，所以这次切换曾会把 Human 摊开的右栏收掉。客户端在切换前记下右栏的摊开状态，等到达 surface 的 commit 落地后再恢复（等几帧，未 adopt 完 store 的座位会重试）——摊开的右栏保持摊开、里面换成该 Member 对话自己的 tab，收着的右栏保持收起；跟随聚焦的只有内容。
 
+当在屏 Session 本身移动时——Human 在左侧栏点进另一个 Session，或某个 Member 的 Session 占据中央——Human 正在读的 Team tab 会随行：一个仅运行时的 carry 捕获离开 Session 的六个 Team tab（Channel、Thread、Tasks、Topics、消息中心、session history）连同其 opener params，并在到达 Session 的 surface 上重新打开，每帧一个，未 adopt 的 store 会重试。
+
+carry 只在 Team mode 激活且离开列处于摊开状态时运行——摊开状态在 Session 在屏期间持续重新采样，所以后来的收起仍会停下它。到达 Session 已经持有的 tab（同一身份、同一 params）绝不重复，Human 在本次运行中于到达 Session 上关掉的 tab 也不会复活；没有 Member id 的 session-history 页被跳过，因为它只会渲染欢迎面。carry 是仅运行时的：页面刷新后每个 Session 自己的 surface 从 Sidebar 自身的持久化恢复，这一 pass 重新开始。
+
   Agent Inbox 仍由 Host 持有，并通过 `team_inbox` 提供。
 - Sidebar row order（Channels/Agents）是每个 browser 的 Human presentation preference，保存在 `localStorage`，加载时折叠到 Remote default order 上（保留的 refs 保持顺序，移除的 refs 丢弃，新的 refs 追加）；它从不成为 ledger fact。Whole-row native drag 复用 Harness list interaction model，并且是 Team-owned rows 唯一的重排控件。
 - 嵌入的 Team Member Session 使用未修改的 shipped composer：Team 不注册任何成员会话的 composer 表面——不接管 seat、无 trigger sources、无 dock 提示条。rc.1 把 trigger-menu overlay 移进了 `conversation.composer.bar` 的 children（接管者会一并继承渲染义务并使 overlay 悬空），且 Team 自有的命令/成员引用入口相对 shipped 词汇表不再有不可替代的价值，因此一并移除。普通会话与成员会话共享同一 composer 与词汇表。
@@ -111,4 +115,4 @@ UI redesign 已完成。需要理解当时的取舍时，查 [`.scratch/archive/
 
 - 中央对话栏无法由 plugin 拆分：`AppFrame` 每帧只渲染一个 `main` entry，conversation 面板是 ui-conversation 私有且绑定 slot Session 作用域——同时并览多个标准 Session 需要 Harness 侧的未来能力，而不是 Team 代码。
 - Sidebar 的拆分预算（docked panes 加浮动面板）与空间规则是 shipped policy，Team 不扩宽。
-- Team 页面是 Workspace 级事实，渲染在 per-Session 的 Sidebar tab 里：切换在屏 Session 时，tab 集合按 Sidebar 自身的 retained-session 规则走。
+- Team 页面是 Workspace 级事实，渲染在 per-Session 的 Sidebar tab 里：切换在屏 Session 时，tab 集合按 Sidebar 自身的 retained-session 规则走；仅运行时的 Team-tab carry 会在到达 surface 上重开离开 Session 的 Team 页面，但跨页面刷新不携带任何东西。
