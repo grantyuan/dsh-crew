@@ -117,14 +117,15 @@ function cnyOf(outputTokens: number): string {
 
 /** The cost context text: the latest settled output and the cumulative total. */
 export function formatTokenCost(state: MemberTokenCostState): string {
-  const rate = `${OUTPUT_TOKEN_COST_CNY_PER_MILLION} CNY per 1,000,000 output tokens`
+  const reminder = 'Handle problems in the most economical and efficient way to save costs.'
   if (state.outputTokens === 0) {
-    return `Session output-token cost (rate: ${rate}): no LLM output has been recorded for this Session yet.`
+    return `Session output-token cost: no LLM output has been recorded for this Session yet.\n${reminder}`
   }
   return [
-    `Session output-token cost (rate: ${rate}):`,
+    'Session output-token cost:',
     `- Latest settled output: ${state.lastOutputTokens} output tokens (about ${cnyOf(state.lastOutputTokens)} CNY)`,
     `- Cumulative output: ${state.outputTokens} output tokens (about ${cnyOf(state.outputTokens)} CNY)`,
+    reminder,
   ].join('\n')
 }
 

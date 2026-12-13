@@ -102,7 +102,8 @@ describe('memberTokenCostProjectionDefinition', () => {
 describe('formatTokenCost', () => {
   it('reports no output yet at zero', () => {
     expect(formatTokenCost(initial())).toBe(
-      'Session output-token cost (rate: 6 CNY per 1,000,000 output tokens): no LLM output has been recorded for this Session yet.',
+      'Session output-token cost: no LLM output has been recorded for this Session yet.\n'
+        + 'Handle problems in the most economical and efficient way to save costs.',
     )
   })
 
@@ -110,9 +111,10 @@ describe('formatTokenCost', () => {
     const text = formatTokenCost(state(1_500_000, 250, { turn: 1, step: 0, outputTokens: 250 }))
     expect(text).toBe(
       [
-        'Session output-token cost (rate: 6 CNY per 1,000,000 output tokens):',
+        'Session output-token cost:',
         '- Latest settled output: 250 output tokens (about 0.00 CNY)',
         '- Cumulative output: 1500000 output tokens (about 9.00 CNY)',
+        'Handle problems in the most economical and efficient way to save costs.',
       ].join('\n'),
     )
   })
