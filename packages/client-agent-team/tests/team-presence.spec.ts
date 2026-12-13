@@ -8,10 +8,10 @@
  * below.
  */
 import { describe, expect, it } from 'vitest'
-import type { AgentTeamClientMemberStatus, AgentTeamMemberDiagnostic } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamClientMemberStatus, AgentTeamMemberDiagnostic, AgentTeamMemberWorkStatus } from '@grantyuan/dsh-crew/types'
 import { zh } from '../src/client/locales.ts'
 import type { TeamSidebarProps } from '../src/client/slots.ts'
-import { diagnosticText, presenceLabel } from '../src/client/TeamPresenceDot.tsx'
+import { diagnosticText, memberWorkStatus, presenceLabel } from '../src/client/TeamPresenceDot.tsx'
 
 const t = ((key: keyof typeof zh, params?: Record<string, string | number>) => {
   let value: string = zh[key]
@@ -22,6 +22,11 @@ const t = ((key: keyof typeof zh, params?: Record<string, string | number>) => {
 /** An unavailable Member carrying only the diagnostic facts these verdicts read. */
 function unavailable(diagnostic?: AgentTeamMemberDiagnostic): AgentTeamClientMemberStatus {
   return { presence: 'unavailable', ...(diagnostic === undefined ? {} : { diagnostic }) } as unknown as AgentTeamClientMemberStatus
+}
+
+/** A Member carrying the presence and declared work status these verdicts read. */
+function statusWith(presence: AgentTeamClientMemberStatus['presence'], workStatus?: AgentTeamMemberWorkStatus): AgentTeamClientMemberStatus {
+  return { presence, member: { workStatus } } as unknown as AgentTeamClientMemberStatus
 }
 
 describe('Member row diagnostics', () => {
@@ -39,5 +44,31 @@ describe('Member row diagnostics', () => {
   it('labels an unavailable Member with the reason, not a bare state', () => {
     expect(presenceLabel(unavailable(), t)).toBe('不可用')
     expect(presenceLabel(unavailable({ class: 'session-refused', detail: 'refused' }), t)).toBe('不可用: refused')
+  })
+})
+
+describe('Member status labels', () => {
+  it('labels a live Member with its work status, matching the row chip', () => {
+    expect(presenceLabel(statusWith('available'), t)).toBe('空闲')
+    expect(presenceLabel(statusWith('available', 'busy'), t)).toBe('专注')
+    expect(presenceLabel(statusWith('available', 'waiting'), t)).toBe('等待反馈')
+    expect(presenceLabel(statusWith('available', 'free'), t)).toBe('下班')
+    expect(presenceLabel(statusWith('working'), t)).toBe('工作中')
+    expect(presenceLabel(statusWith('working', 'idle'), t)).toBe('工作中')
+  })
+
+  it('labels an error Member with the error state', () => {
+    expect(presenceLabel(statusWith('error'), t)).toBe('错误')
+  })
+
+  it('appends the diagnostic to the work-status label', () => {
+    const busy = { ...statusWith('available', 'busy'), diagnostic: { class: 'runtime', detail: 'boom' } } as AgentTeamClientMemberStatus
+    expect(presenceLabel(busy, t)).toBe('专注: boom')
+  })
+
+  it('lets a live turn override the declared work status', () => {
+    expect(memberWorkStatus('working', 'idle')).toBe('working')
+    expect(memberWorkStatus('available', 'busy')).toBe('busy')
+    expect(memberWorkStatus('available', undefined)).toBe('idle')
   })
 })

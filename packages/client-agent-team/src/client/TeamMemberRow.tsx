@@ -2,6 +2,7 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { AgentTeamClientMemberStatus } from '@grantyuan/dsh-crew/types'
 import type { TeamSidebarProps } from './slots.ts'
 import { TeamMemberAvatar } from './TeamMemberAvatar.tsx'
+import { memberWorkStatus, workStatusLabel } from './TeamPresenceDot.tsx'
 import css from './member-row.module.css'
 
 /** One membership action: what it says and which Member it acts on. */
@@ -72,8 +73,8 @@ function WorkStatusChip({ member, presence, t }: {
   readonly presence: AgentTeamClientMemberStatus['presence']
   readonly t: TeamSidebarProps['t']
 }) {
-  const status = presence === 'working' ? 'working' : member.workStatus ?? 'idle'
-  return <small className={css.workStatus} data-status={status}>{t(`workStatus${status.charAt(0).toUpperCase()}${status.slice(1)}` as 'workStatusIdle')}</small>
+  const status = memberWorkStatus(presence, member.workStatus)
+  return <small className={css.workStatus} data-status={status}>{workStatusLabel(status, t)}</small>
 }
 
 /**

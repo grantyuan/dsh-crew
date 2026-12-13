@@ -1,14 +1,31 @@
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { AgentTeamClientMemberStatus } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamClientMemberStatus, AgentTeamMemberWorkStatus } from '@grantyuan/dsh-crew/types'
 import type { TeamSidebarProps } from './slots.ts'
 import { TeamStateDot } from './TeamStateDot.tsx'
 import type { TeamStateDotState } from './TeamStateDot.tsx'
 import css from './presence.module.css'
 
+/**
+ * The Member's work-status value for the row: a live turn (`presence: 'working'`)
+ * overrides the declared state, exactly as the work-status chip does. Both the
+ * avatar badge label and the chip read this, so the two surfaces cannot drift.
+ */
+export function memberWorkStatus(
+  presence: AgentTeamClientMemberStatus['presence'],
+  workStatus: AgentTeamMemberWorkStatus | undefined,
+): AgentTeamMemberWorkStatus {
+  return presence === 'working' ? 'working' : workStatus ?? 'idle'
+}
+
+/** The human label for a work-status value, mirroring the chip's key scheme. */
+export function workStatusLabel(workStatus: AgentTeamMemberWorkStatus, t: TeamSidebarProps['t']): string {
+  return t(`workStatus${workStatus.charAt(0).toUpperCase()}${workStatus.slice(1)}` as 'workStatusIdle')
+}
+
 export function presenceLabel(status: AgentTeamClientMemberStatus, t: TeamSidebarProps['t']): string {
-  const label = status.presence === 'available' ? t('statusAvailable')
-    : status.presence === 'working' ? t('statusWorking')
-      : status.presence === 'error' ? t('statusError') : t('statusUnavailable')
+  const label = status.presence === 'available' || status.presence === 'working'
+    ? workStatusLabel(memberWorkStatus(status.presence, status.member.workStatus), t)
+    : status.presence === 'error' ? t('statusError') : t('statusUnavailable')
   return status.diagnostic === undefined ? label : `${label}: ${diagnosticText(status)}`
 }
 

@@ -631,7 +631,8 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   await page.screenshot({ path: join(UI03_SHOTS, 'agent-create-modal-narrow.png'), fullPage: true })
   await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 1440, height: 960 })
-  await expect.poll(() => page.getByLabel('可用').count(), { timeout: 20_000 }).toBeGreaterThanOrEqual(2)
+  // Available Members with the default idle status read 空闲 on the badge.
+  await expect.poll(() => page.getByLabel('空闲').count(), { timeout: 20_000 }).toBeGreaterThanOrEqual(2)
   // The Agent list seats the shared Member identity in the row's second track.
   // A centred or over-wide identity walks the avatar right and pushes the row
   // past the sidebar; both are invisible to a hover-only glance, so they are
