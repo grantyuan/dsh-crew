@@ -21,6 +21,8 @@
 
 2026-11-25 新增：[Agent 停止/休假、停止日程强制与消息归档](active/agent-stop-and-message-archive/README.md) — 源码已实现未提交，按审查结论修正强制时点与收尾权限，构建与 dev profile 验收待做。
 
+2026-12-13 新增：[Subagent 结算反馈](active/subagent-settlement-feedback/README.md) — 本会话已实现并提交（全程跟踪 + 发起 Member 结算通知 + 异常结束一次性 continue），待人工验收后归档。
+
 已归档九项：2026-11 四项——[跨 Workspace Topic Pub/Sub](archive/2026-11/cross-workspace-topic-pubsub/README.md)（2026-11-27 归档）、[队列文字直派](archive/2026-11/queue-text-assignment/README.md)（2026-11-17 归档）、[成员私有任务队列](archive/2026-11/member-task-queue/README.md)（2026-11-17 归档）、[成员日程窗口生效周期](archive/2026-11/schedule-window-recurrence/README.md)（2026-11-14 归档）；2026-10 两项——[Agent 退役换代（历史承接 / Channel 公示 / 配置继承）](archive/2026-10/agent-retirement-handover/README.md)（2026-10-18 归档）、[Member prompt profile 与上下文控制](archive/2026-10/member-prompt-profile/README.md)（2026-10-10 归档）；2026-09 三项——[0.1.7 UI 设计语言再基线](archive/2026-09/ui-parity-0.1.7/README.md)（task:d3ec167b，2026-09-24 归档）、[Member Session 架构](archive/2026-09/member-session-architecture/README.md)、[Context continuity](archive/2026-09/context-continuity/README.md)。
 
 ## 临时材料和 UI 证据

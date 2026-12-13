@@ -61,6 +61,8 @@ import { buildQuestionAnalysisMessages, looksLikeQuestion, parseQuestionAnalysis
 import { CompletionLiaison, INTERRUPT_PUSH_SUMMARY, LIAISON_REPORT_CHECK_MARKER, liaisonFeedbackText, liaisonReportCheckText, liaisonResumePushText, liaisonTaskPushText, reportCheckTargetHandle, type LiaisonInterrupt, type LiaisonLeader } from './completion-liaison.ts'
 import { TruncationEscalator, truncationAutoContinueText, truncationEscalationText, type TruncationLeader } from './truncation-escalation.ts'
 import { MemberWatchMonitor, memberWatchNoticeText, type MemberWatchNotice, type MemberWatchSample, type MemberWatchTask } from './member-watch.ts'
+import { SubagentWatchMonitor, subagentContinuePromptText, subagentSettlementText, type SubagentContinueInput, type SubagentSettlementInput } from './subagent-watch.ts'
+import type { SubagentPromptRequestId } from '@deepseek-ai/dsh-subagent'
 import { queueAssignmentNotice, queueAdvanceNotice, queueReassignedNotice } from './queue-advance.ts'
 import { freeRequestNotice, freeDecisionNotice } from './free-request.ts'
 import { clearRouteStreak, modelFailoverNoticeText, noteRouteFailure, routeKeyOf, settlePromotion, supervisionExhaustedNoticeText, type RouteFailureState } from './model-failover.ts'
@@ -1020,6 +1022,21 @@ export default class AgentTeam extends TypertRemoteService {
     log: message => { this.ctx.logger.warn(`agent-team: ${message}`) },
   })
   /**
+   * Subagent lifecycle tracking: every launched subagent run is watched from
+   * start to settlement. On any end the launching Member (the root of the
+   * subagent tree) gets a Team Assistant settlement notice — normal and abnormal
+   * alike — and an abnormal end additionally earns exactly one bounded continue
+   * prompt that resumes the subagent. The read lambdas guard the pre-restore
+   * window exactly like the watchers' and the liaison's.
+   */
+  private readonly subagentWatch = new SubagentWatchMonitor({
+    ownerOf: run => this.subagentWatchOwnerOf(run.parentSessionId),
+    handleOf: memberId => this.ledger?.getMember(memberId)?.handle,
+    notify: async input => { await this.notifyMemberOfSubagentSettlement(input) },
+    continueRun: async input => { await this.continueSubagentRun(input) },
+    log: message => { this.ctx.logger.warn(`agent-team: ${message}`) },
+  })
+  /**
    * Time-interval model routing: re-derives each scheduled Member's desired
    * route every pass and lands a change through the shared context-renewal
    * (reset) path — every switch starts a fresh generation activating on the
@@ -1547,6 +1564,27 @@ export default class AgentTeam extends TypertRemoteService {
       // the projection (not this listener) decides what that means.
       this.contextManagement.onSessionEvent(memberId, handle.agent, event)
     })
+    // Subagent lifecycle observation: every launched run is tracked from start
+    // to settlement, and the launching Member is fed back on every end. The
+    // Harness emits these scoped events; the child session id is info.id and
+    // the direct creator is info.parentSessionId.
+    this.ctx.on('subagent/start', info => {
+      this.subagentWatch.onSubagentStart({
+        runId: String(info.runId),
+        provider: info.provider,
+        parentSessionId: String(info.parentSessionId),
+        childSessionId: String(info.id),
+      })
+    })
+    this.ctx.on('subagent/end', info => {
+      this.subagentWatch.onSubagentEnd({
+        runId: String(info.runId),
+        provider: info.provider,
+        parentSessionId: String(info.parentSessionId),
+        childSessionId: String(info.id),
+        stopReason: info.stopReason,
+      })
+    })
     // A Member Session disposed under a live handle — a grouping surface
     // closing or archiving it, a storage retirement, any teardown the Team
     // lifecycle did not drive — must not leave the handle standing: presence,
@@ -1558,6 +1596,9 @@ export default class AgentTeam extends TypertRemoteService {
     // disposes, and the dispose effect flips `accepting` first.
     this.ctx.on('session/disposed', session => {
       if (!this.accepting) return
+      // Retire any subagent runs this session owns or spawned, whether or not
+      // it maps to a Member: subagent sessions are not in memberBySessionId.
+      this.subagentWatch.forgetSession(session.id)
       const memberId = this.memberBySessionId.get(session.id)
       if (memberId === undefined) return
       const handle = this.handles.get(memberId)
@@ -1604,6 +1645,7 @@ export default class AgentTeam extends TypertRemoteService {
       this.continuationWatcher.dispose()
       this.completionLiaison.dispose()
       this.truncationEscalation.dispose()
+      this.subagentWatch.dispose()
       this.memberWatch.dispose()
       this.modelScheduleMonitor.dispose()
       this.stopScheduleMonitor.dispose()
@@ -4378,6 +4420,67 @@ export default class AgentTeam extends TypertRemoteService {
       recipients: [input.memberId],
       asTask: false,
     })
+  }
+
+  /**
+   * Subagent settlement delivery: the Team Assistant's voice posts the feedback
+   * notice into the launching Member's own Channel with the Member as the only
+   * explicit recipient, so the ordinary Inbox path wakes it. The subagent watch
+   * input carries no Workspace, so the Member's first Channel-bearing Workspace
+   * is resolved here; a throw stays retryable for the next settlement.
+   */
+  private async notifyMemberOfSubagentSettlement(input: SubagentSettlementInput): Promise<void> {
+    const ledger = this.requireLedger()
+    const workspaceId = this.subagentWatchWorkspaceOf(input.memberId)
+    if (workspaceId === undefined) throw new Error(`member '${input.memberHandle}' has no Workspace for the subagent settlement notice`)
+    const channelRef = ledger.channelsForMember(input.memberId, workspaceId)[0]
+    if (channelRef === undefined) throw new Error(`member '${input.memberHandle}' has no Channel in workspace '${workspaceId}'`)
+    await this.sendMessageAs(agentTeamAssistantActor(), {
+      requestId: randomUUID() as AgentTeamRequestId,
+      workspaceId,
+      channelRef,
+      body: subagentSettlementText({ memberHandle: input.memberHandle, childName: input.childName, stopReason: input.run.stopReason, abnormal: input.abnormal, continued: input.continued }),
+      recipients: [input.memberId],
+      asTask: false,
+    })
+  }
+
+  /**
+   * One-shot continue delivery: resume an abnormally-stopped subagent with a
+   * single continue prompt through the subagent runtime. An ended child
+   * cold-resumes; a not-resumable child throws and is contained by the monitor.
+   */
+  private async continueSubagentRun(input: SubagentContinueInput): Promise<void> {
+    const subagents = this.ctx.get('subagents')
+    if (subagents === undefined) throw new Error('the subagent runtime is not mounted; cannot send the continue prompt')
+    await subagents.prompt({
+      requestId: randomUUID() as SubagentPromptRequestId,
+      childSessionId: SessionId(input.run.childSessionId),
+      delivery: 'queue',
+      content: [{ type: 'text', text: subagentContinuePromptText({ stopReason: input.run.stopReason }) }],
+    }, new AbortController().signal)
+  }
+
+  /** The Member that owns a subagent tree from the run's direct creator upward. */
+  private subagentWatchOwnerOf(parentSessionId: string): AgentTeamMemberId | undefined {
+    const agentById = new Map(this.ctx.agents.list().map(agent => [agent.id, agent]))
+    let current: string | undefined = parentSessionId
+    for (let depth = 0; current !== undefined && depth < 64; depth += 1) {
+      const memberId = this.memberBySessionId.get(current as SessionId)
+      if (memberId !== undefined) return memberId
+      current = agentById.get(current as SessionId)?.session.header.parentSession
+    }
+    return undefined
+  }
+
+  /** The Member's first Channel-bearing Workspace, for notices with no Workspace input. */
+  private subagentWatchWorkspaceOf(memberId: AgentTeamMemberId): WorkspaceId | undefined {
+    const ledger = this.ledger
+    if (ledger === undefined) return undefined
+    for (const workspaceId of ledger.workspacesOf(memberId)) {
+      if (ledger.channelsForMember(memberId, workspaceId).length > 0) return workspaceId
+    }
+    return ledger.workspacesOf(memberId)[0]
   }
 
   /**
