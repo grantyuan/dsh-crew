@@ -165,6 +165,17 @@
               config:
                 refreshIntervalMs: 1800000
 
+            # Member output-token cost: a separate, source-attributed durable
+            # snapshot — not merged into the runtime context. The first model step
+            # of a turn lands it once the Session has recorded any output, and
+            # thereafter only when cumulative output has grown by the delta below
+            # since the last snapshot, so a quick turn stays quiet. Result-only
+            # figures (tokens + CNY) plus the cost-saving reminder.
+            - id: token-context
+              name: '@grantyuan/dsh-crew/token-context'
+              config:
+                injectDeltaOutputTokens: 100000
+
             - id: team-tools
               name: '@grantyuan/dsh-crew/tools'
 

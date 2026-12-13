@@ -126,6 +126,10 @@
       "types": "./packages/agent-team/lib/types/member-time-context.d.ts",
       "default": "./packages/agent-team/lib/member-time-context.js"
     },
+    "./token-context": {
+      "types": "./packages/agent-team/lib/types/token-context.d.ts",
+      "default": "./packages/agent-team/lib/token-context.js"
+    },
     "./time-format": {
       "types": "./packages/agent-team/lib/types/time-format.d.ts",
       "default": "./packages/agent-team/lib/time-format.js"

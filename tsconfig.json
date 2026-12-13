@@ -44,6 +44,9 @@
       "@grantyuan/dsh-crew/member-time-context": [
         "./packages/agent-team/src/member-time-context.ts"
       ],
+      "@grantyuan/dsh-crew/token-context": [
+        "./packages/agent-team/src/token-context.ts"
+      ],
       "@grantyuan/dsh-crew/time-format": [
         "./packages/agent-team/src/time-format.ts"
       ],

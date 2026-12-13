@@ -8010,14 +8010,10 @@ export default class AgentTeam extends TypertRemoteService {
           && this.memberRuntime.carriedPromptReflectsMemberPrompt(member, carriedSystemPrompt)) {
           this.memberRuntime.applyCarriedSystemPrompt(agentCtx, member.memberId, carriedSystemPrompt)
         }
-        // Output-token cost awareness, registered after the carried-prompt
-        // freeze. The cost is a dynamic PromptContext (systemPrompt.context),
-        // admitted as a separate user/message — never a system-prompt section —
-        // so it never enters the committed system head: the head stays
-        // byte-identical across context renewals and the provider's prefix
-        // cache keeps hitting. The cost is host-side Session state only —
-        // never a ledger record.
-        applyTokenCostContext(agentCtx, agent, this.tokenCostProjectionHandle)
+        // Output-token cost awareness for Members now rides the separate
+        // token-context preset row — a durable, less-frequent user/message
+        // snapshot folded over the Session's own events — not a per-turn
+        // PromptContext merged into the runtime context. See src/token-context.ts.
         if (persisted) {
           // A resumed Session re-records the activating route: the persisted
           // fold owns the effective selection, and reasoning effort survives

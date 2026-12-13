@@ -164,6 +164,7 @@ describe('Agent Team shipping contract', () => {
     expect(preset).toContain("name: '@deepseek-ai/dsh-agent-tool-presentation'")
     expect(preset).toContain('mode: native')
     expect(preset).toContain("name: '@grantyuan/dsh-crew/member-context'")
+    expect(preset).toContain("name: '@grantyuan/dsh-crew/token-context'")
     expect(preset).toContain("name: '@deepseek-ai/dsh-command-compact'")
     // Every lib directory that can enter the pack must be cleaned, so a
     // deleted source module cannot leave stale output behind.
