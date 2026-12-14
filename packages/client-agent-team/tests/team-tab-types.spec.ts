@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { AgentTeamChannelRef, AgentTeamMemberId, AgentTeamTaskRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamChannelRef, AgentTeamMemberId, AgentTeamMessageRef, AgentTeamTaskRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
 import type { TeamKey } from '../src/client/locales.ts'
 import { teamChannelAddress, teamThreadAddress } from '../src/client/team-address.ts'
 import {
@@ -94,8 +94,8 @@ describe('teamTabTargetOf', () => {
       .toEqual({ kind: TEAM_THREAD_KIND, workspaceId: workspace, threadRef })
     // The locate anchor rides params like the other context: a 「定位」 re-open
     // of a standing Thread tab re-navigates it with the new anchor.
-    expect(teamTabTargetOf({ kind: TEAM_THREAD_KIND, address: teamThreadAddress(workspace, threadRef), params: { focusSequence: 42 } }))
-      .toEqual({ kind: TEAM_THREAD_KIND, workspaceId: workspace, threadRef, focusSequence: 42 })
+    expect(teamTabTargetOf({ kind: TEAM_THREAD_KIND, address: teamThreadAddress(workspace, threadRef), params: { focusSequence: 42, locateMessageRef: 'message:42' as AgentTeamMessageRef } }))
+      .toEqual({ kind: TEAM_THREAD_KIND, workspaceId: workspace, threadRef, focusSequence: 42, locateMessageRef: 'message:42' })
   })
 
   it('keeps list pages parameterless and session history keyed by its Member', () => {

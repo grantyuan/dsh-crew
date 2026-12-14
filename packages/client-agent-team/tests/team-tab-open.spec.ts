@@ -25,9 +25,9 @@ describe('openTeamTabFor', () => {
 
   it('lands a Thread face with its context params and the locate anchor when given', () => {
     const { sidebarRight, openResource } = recorder()
-    openTeamTabFor({ kind: 'thread', workspaceId: workspace, threadRef, channelRef, taskNumber: 7 }, sidebarRight, 42)
+    openTeamTabFor({ kind: 'thread', workspaceId: workspace, threadRef, channelRef, taskNumber: 7 }, sidebarRight, 42, 'message:42' as never)
     expect(openResource).toHaveBeenCalledWith(teamThreadAddress(workspace, threadRef), {
-      params: { channelRef, taskNumber: 7, focusSequence: 42 },
+      params: { channelRef, taskNumber: 7, focusSequence: 42, locateMessageRef: 'message:42' },
     })
     openTeamTabFor({ kind: 'thread', workspaceId: workspace, threadRef }, sidebarRight)
     expect(openResource).toHaveBeenLastCalledWith(teamThreadAddress(workspace, threadRef), { params: {} })

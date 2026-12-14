@@ -367,6 +367,59 @@ describe('Message Center projection', () => {
     expect(opted.topics.map(row => row.channelName)).toEqual(['alpha-one'])
   })
 
+  it('locates an authorized archived Message without opening general Thread reads', async () => {
+    const { ledger } = await openLedger()
+    const { channelA, channelB } = await seedTeam(ledger)
+    const started = await ledger.sendMessage({ requestId: requestId('start-locate'), workspaceId: alpha,
+      channelRef: channelA, body: 'Archived locate thread', actor: human })
+    if (started.value.kind !== 'committed') throw new Error('expected committed start')
+    await ledger.readThread({ requestId: requestId('read-locate'), workspaceId: alpha,
+      taskRef: started.value.task!.taskRef, actor: scout })
+    const replied = await ledger.reply({ requestId: requestId('reply-locate'), workspaceId: alpha,
+      taskRef: started.value.task!.taskRef, body: 'Exact archived reply @human', baseRevision: started.value.thread.revision, actor: scout })
+    if (replied.value.kind !== 'committed') throw new Error('expected committed reply')
+    const internal = await ledger.reply({ requestId: requestId('reply-internal-locate'), workspaceId: alpha,
+      taskRef: started.value.task!.taskRef, body: 'Internal note for the Agent only', baseRevision: replied.value.thread.revision, actor: scout })
+    if (internal.value.kind !== 'committed') throw new Error('expected committed internal reply')
+    const unrelated = await ledger.sendMessage({ requestId: requestId('start-unrelated-locate'), workspaceId: alpha,
+      channelRef: channelB, body: 'Different authorized row', actor: human })
+    if (unrelated.value.kind !== 'committed') throw new Error('expected committed start')
+    const humanRead = await ledger.readThread({ requestId: requestId('read-human-locate'), workspaceId: alpha,
+      taskRef: started.value.task!.taskRef, actor: human })
+    const recalled = await ledger.reply({ requestId: requestId('reply-recalled-locate'), workspaceId: alpha,
+      taskRef: started.value.task!.taskRef, body: 'Human Message later recalled', baseRevision: humanRead.value.thread.revision, actor: human })
+    if (recalled.value.kind !== 'committed') throw new Error('expected committed Human reply')
+    await ledger.recallMessage({ requestId: requestId('recall-locate'), workspaceId: alpha,
+      threadRef: started.value.thread.threadRef, messageRef: recalled.value.message.messageRef, mode: 'retracted', actor: human })
+    await ledger.archiveChannel({ requestId: requestId('archive-locate'), workspaceId: alpha, channelRef: channelA, actor: human })
+
+    const rows = messagesOf(ledger.messageCenter(human, { workspaceId: alpha, view: 'messages', includeArchived: true })).messages
+    const row = rows.find(candidate => candidate.messageRef === replied.value.message.messageRef)
+    expect(row).toMatchObject({ direction: 'received', archived: true, threadRef: started.value.thread.threadRef, sequence: replied.value.message.sequence })
+    expect(rows.some(candidate => candidate.messageRef === internal.value.message.messageRef)).toBe(false)
+    const request = { workspaceId: alpha, threadRef: started.value.thread.threadRef,
+      locateMessageRef: replied.value.message.messageRef, limit: 100 }
+    const located = ledger.threadHistory(human, request)
+    expect(located.thread.threadRef).toBe(started.value.thread.threadRef)
+    expect(located.facts.some(fact => fact.kind === 'message' && fact.message.messageRef === replied.value.message.messageRef)).toBe(true)
+
+    expect(() => ledger.threadHistory(human, { workspaceId: alpha, threadRef: started.value.thread.threadRef }))
+      .toThrow(/is archived and no longer accepts Team work/)
+    await expect(ledger.readThread({ requestId: requestId('read-archived-general'), workspaceId: alpha,
+      threadRef: started.value.thread.threadRef, actor: human })).rejects.toThrow(/is archived and no longer accepts Team work/)
+    expect(() => ledger.threadObservations(human, { workspaceId: alpha, threadRef: started.value.thread.threadRef }))
+      .toThrow(/is archived and no longer accepts Team work/)
+    expect(() => ledger.threadHistory(scout, request)).toThrow(/Human/)
+    expect(() => ledger.threadHistory(human, { ...request, locateMessageRef: unrelated.value.message.messageRef }))
+      .toThrow(/does not belong to Thread/)
+    expect(() => ledger.threadHistory(human, { ...request, locateMessageRef: internal.value.message.messageRef }))
+      .toThrow(/not available in the Human Message Center/)
+    expect(() => ledger.threadHistory(human, { ...request, locateMessageRef: recalled.value.message.messageRef }))
+      .toThrow(/was recalled/)
+    expect(() => ledger.threadHistory(human, { ...request, workspaceId: beta })).toThrow(/does not belong to Workspace/)
+    expect(() => ledger.threadHistory(human, { ...request, locateMessageRef: 'message:missing' as never })).toThrow(/unknown Message/)
+  })
+
   it('reaches a direct Message only through an Agent reader', async () => {
     const { ledger } = await openLedger()
     await seedTeam(ledger)

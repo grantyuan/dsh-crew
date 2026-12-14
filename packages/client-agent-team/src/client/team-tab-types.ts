@@ -1,5 +1,5 @@
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { AgentTeamChannelRef, AgentTeamMemberId, AgentTeamTaskRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamChannelRef, AgentTeamMemberId, AgentTeamMessageRef, AgentTeamTaskRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
 import type { SidebarRightNavigationParams, SidebarRightTabDefinition } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { TeamKey } from './locales.ts'
 import type { TeamThreadOrigin } from './navigation.ts'
@@ -48,6 +48,8 @@ export interface TeamResourceParams {
   readonly threadOrigin?: TeamThreadOrigin
   /** One-shot locate anchor from a Message Center 「定位」 open; the page owns its replay. */
   readonly focusSequence?: number
+  /** Exact Message Center capability for an archived Thread locate. */
+  readonly locateMessageRef?: AgentTeamMessageRef
 }
 
 /** Navigation params the session-history page needs: which Member, which Workspace. */
@@ -133,6 +135,7 @@ export type TeamTabTarget =
     readonly taskNumber?: number
     readonly threadOrigin?: TeamThreadOrigin
     readonly focusSequence?: number
+    readonly locateMessageRef?: AgentTeamMessageRef
   }
   | { readonly kind: typeof TEAM_INBOX_KIND | typeof TEAM_TASKS_KIND | typeof TEAM_MESSAGES_KIND }
   | { readonly kind: typeof TEAM_SESSION_HISTORY_KIND; readonly memberId: AgentTeamMemberId; readonly workspaceId?: WorkspaceId }
@@ -170,6 +173,7 @@ export function teamTabTargetOf(input: {
         ...(params?.taskNumber === undefined ? {} : { taskNumber: params.taskNumber }),
         ...(params?.threadOrigin === undefined ? {} : { threadOrigin: params.threadOrigin }),
         ...(params?.focusSequence === undefined ? {} : { focusSequence: params.focusSequence }),
+        ...(params?.locateMessageRef === undefined ? {} : { locateMessageRef: params.locateMessageRef }),
       }
     }
     case TEAM_INBOX_KIND:

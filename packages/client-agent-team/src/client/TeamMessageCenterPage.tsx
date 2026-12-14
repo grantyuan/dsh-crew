@@ -191,6 +191,7 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
         ...(since === undefined ? {} : { since }),
         ...(until === undefined ? {} : { until }),
         ...(target === 'messages' && direction !== 'all' ? { direction } : {}),
+        ...(target === 'messages' ? { includeArchived: true } : {}),
         limit: PAGE_LIMIT,
         ...(cursor === undefined ? {} : { cursor }),
       })
@@ -293,9 +294,12 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
   const openMessage = useCallback((row: MessageRow): void => {
     if (row.message.threadRef === undefined) return
     // 「定位」 carries the row's ledger sequence: the Thread page walks its
-    // history to that fact, scrolls it into view, and flashes it once.
+    // history to that fact, scrolls it into view, and flashes it once. An
+    // archived row also carries its exact Message ref as the Host-authorized,
+    // read-only capability; ordinary Thread opens keep the durable read path.
     selectWorkspace(row.workspaceId)
-    selectThread(row.message.threadRef, row.message.channelRef, row.message.taskRef, row.message.taskNumber, 'messages', row.message.sequence)
+    selectThread(row.message.threadRef, row.message.channelRef, row.message.taskRef, row.message.taskNumber, 'messages', row.message.sequence,
+      row.message.archived === true ? row.message.messageRef : undefined)
   }, [selectThread, selectWorkspace])
 
   // The inline reply: one composer at a time, one notice per row, and the
@@ -308,7 +312,7 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
   const replyRequestRef = useRef<{ readonly id: AgentTeamRequestId; readonly token?: AgentTeamConfirmationToken }>()
 
   const openReply = useCallback((row: MessageRow): void => {
-    if (row.message.threadRef === undefined) return
+    if (row.message.threadRef === undefined || row.message.archived === true) return
     setReplySequence(row.message.sequence)
     setReplyDraft('')
     setReplyNotice(undefined)
@@ -338,7 +342,7 @@ export function TeamMessageCenterPage({ useWorkspaces, loadMessageCenter, loadCh
   const sendInlineReply = useCallback(async (row: MessageRow): Promise<void> => {
     const message = row.message
     const sequence = message.sequence
-    if (message.threadRef === undefined || replyPending || replyDraft.trim() === '') return
+    if (message.threadRef === undefined || message.archived === true || replyPending || replyDraft.trim() === '') return
     const body = replyDraft.trim()
     setReplyPending(true)
     setReplyNotice(undefined)
@@ -583,6 +587,7 @@ function MessageRowView({ row, onOpen, t, replyOpen, replyDraft, replyPending, r
 }) {
   const message = row.message
   const answerable = message.threadRef !== undefined
+  const replyable = answerable && message.archived !== true
   const processing = message.processing
   const processingLabel = processing === undefined
     ? undefined
@@ -603,7 +608,7 @@ function MessageRowView({ row, onOpen, t, replyOpen, replyDraft, replyPending, r
     </p>}
     <div className={centerCss.messageFoot}>
       {processingLabel !== undefined && <span className={centerCss.processingPill} data-state={processing?.state}>{processingLabel}</span>}
-      {answerable && <Button size="sm" variant="outline" aria-expanded={replyOpen} onClick={() => { if (replyOpen) onReplyClose(); else onReplyOpen(row) }}>{t('messagesReplyAction')}</Button>}
+      {replyable && <Button size="sm" variant="outline" aria-expanded={replyOpen} onClick={() => { if (replyOpen) onReplyClose(); else onReplyOpen(row) }}>{t('messagesReplyAction')}</Button>}
       {answerable && <Button size="sm" variant="outline" onClick={() => { onOpen(row) }}>{t('messagesLocate')}</Button>}
     </div>
     {replyOpen && <div className={centerCss.replyBox}>

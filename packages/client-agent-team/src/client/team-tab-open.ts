@@ -1,3 +1,4 @@
+import type { AgentTeamMessageRef } from '@grantyuan/dsh-crew/types'
 import type { ISidebarRight } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { TeamNavigationActions, TeamTabFace, TeamThreadOrigin } from './navigation.ts'
 import { teamChannelAddress, teamThreadAddress } from './team-address.ts'
@@ -26,9 +27,10 @@ export interface TeamThreadOpenParams {
   readonly taskNumber?: number
   readonly threadOrigin?: TeamThreadOrigin
   readonly focusSequence?: number
+  readonly locateMessageRef?: AgentTeamMessageRef
 }
 
-export function openTeamTabFor(face: TeamTabFace, sidebarRight: ISidebarRight, focusSequence?: number): void {
+export function openTeamTabFor(face: TeamTabFace, sidebarRight: ISidebarRight, focusSequence?: number, locateMessageRef?: AgentTeamMessageRef): void {
   try {
     switch (face.kind) {
       case 'channel':
@@ -43,6 +45,7 @@ export function openTeamTabFor(face: TeamTabFace, sidebarRight: ISidebarRight, f
               ...(face.taskNumber === undefined ? {} : { taskNumber: face.taskNumber }),
               ...(face.threadOrigin === undefined ? {} : { threadOrigin: face.threadOrigin }),
               ...(focusSequence === undefined ? {} : { focusSequence }),
+              ...(locateMessageRef === undefined ? {} : { locateMessageRef }),
             } satisfies TeamThreadOpenParams as never,
           })
         }
@@ -83,8 +86,8 @@ export function withTeamSidebarTabs(actions: TeamNavigationActions, land: () => 
       actions.selectChannel(channelRef)
       land()
     },
-    selectThread: (threadRef, channelRef, taskRef, taskNumber, origin, focusSequence) => {
-      actions.selectThread(threadRef, channelRef, taskRef, taskNumber, origin, focusSequence)
+    selectThread: (threadRef, channelRef, taskRef, taskNumber, origin, focusSequence, locateMessageRef) => {
+      actions.selectThread(threadRef, channelRef, taskRef, taskNumber, origin, focusSequence, locateMessageRef)
       land()
     },
     selectInbox: () => {

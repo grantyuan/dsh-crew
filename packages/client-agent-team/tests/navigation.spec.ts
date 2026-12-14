@@ -261,23 +261,26 @@ describe('TeamNavigation', () => {
     navigation.actions().enterTeam()
     // 「定位」 opens the Thread with the row's ledger sequence: a durable
     // navigation fact so a reload replays the scroll and the flash.
-    navigation.actions().selectThread('thread:1' as never, 'channel:1' as never, undefined, undefined, 'messages', 42)
-    expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', channelRef: 'channel:1', threadRef: 'thread:1', threadOrigin: 'messages', focusSequence: 42 })
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).toMatchObject({ threadRef: 'thread:1', focusSequence: 42 })
-    expect(new TeamNavigation().getSnapshot().focusSequence).toBe(42)
+    navigation.actions().selectThread('thread:1' as never, 'channel:1' as never, undefined, undefined, 'messages', 42, 'message:42' as never)
+    expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', channelRef: 'channel:1', threadRef: 'thread:1', threadOrigin: 'messages', focusSequence: 42, locateMessageRef: 'message:42' })
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).toMatchObject({ threadRef: 'thread:1', focusSequence: 42, locateMessageRef: 'message:42' })
+    expect(new TeamNavigation().getSnapshot().locateMessageRef).toBe('message:42')
 
     // Opening another Thread without an anchor leaves no stale one behind.
     navigation.actions().selectThread('thread:2' as never, 'channel:1' as never)
     expect(navigation.getSnapshot().focusSequence).toBeUndefined()
+    expect(navigation.getSnapshot().locateMessageRef).toBeUndefined()
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).not.toHaveProperty('focusSequence')
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).not.toHaveProperty('locateMessageRef')
 
     // Leaving the Thread for a Channel drops the anchor with the Thread.
-    navigation.actions().selectThread('thread:1' as never, 'channel:1' as never, undefined, undefined, 'messages', 42)
+    navigation.actions().selectThread('thread:1' as never, 'channel:1' as never, undefined, undefined, 'messages', 42, 'message:42' as never)
     navigation.actions().selectChannel('channel:2' as never)
     expect(navigation.getSnapshot().focusSequence).toBeUndefined()
+    expect(navigation.getSnapshot().locateMessageRef).toBeUndefined()
 
     // Back out of the Thread drops both.
-    navigation.actions().selectThread('thread:1' as never, 'channel:1' as never, undefined, undefined, 'messages', 42)
+    navigation.actions().selectThread('thread:1' as never, 'channel:1' as never, undefined, undefined, 'messages', 42, 'message:42' as never)
     navigation.actions().backFromThread()
     expect(navigation.getSnapshot()).toEqual({ mode: 'team', workspaceId: 'workspace:one', messages: true })
   })

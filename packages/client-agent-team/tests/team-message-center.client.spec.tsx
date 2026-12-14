@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { runtimeWithTeam } from './harness.tsx'
@@ -192,6 +192,64 @@ describe('Team Message Center surfaces', () => {
     ))
     await waitFor(() => expect(b.view.container.querySelector('[data-team-tab="team-thread"]')).not.toBeNull())
     await b.runtime.dispose()
+  })
+
+  it('locates an authorized archived Message through a read-only history capability', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1', initialChannels: true,
+      seededMessages: [{ body: 'latest active seed', occurredAt: '2026-09-13T05:00:00.000Z' }],
+    })
+    const prototype = window.HTMLElement.prototype as { scrollIntoView?: (options?: { block?: string }) => void }
+    const originalScrollIntoView = prototype.scrollIntoView
+    const scrollIntoView = vi.fn()
+    prototype.scrollIntoView = scrollIntoView
+    try {
+      const target = { kind: 'message', sequence: 1, occurredAt: '2026-09-13T04:00:00.000Z', message: {
+        messageRef: 'message:12', channelRef: 'channel:engineering', threadRef: 'thread:1', taskRef: 'task:1',
+        sender: 'member:builder', body: 'archived locate target', topLevel: false, sequence: 1, occurredAt: '2026-09-13T04:00:00.000Z',
+      }, mentions: ['member:human'] }
+      const anchor = { messageRef: 'message:latest', channelRef: 'channel:engineering', threadRef: 'thread:1', taskRef: 'task:1',
+        sender: 'member:human', body: 'latest active seed', topLevel: true, sequence: 2, occurredAt: '2026-09-13T05:00:00.000Z' }
+      b.readThread.mockResolvedValue({ ok: false as const, error: { message: 'Channel is archived and no longer accepts Team work' } })
+      b.threadObservations.mockResolvedValue({ ok: false as const, error: { message: 'Channel is archived and no longer accepts Team work' } } as never)
+      b.loadThreadHistory.mockImplementation(async (request: { locateMessageRef?: string }) => {
+        if (request.locateMessageRef !== 'message:12') return { ok: false as const, error: { message: 'Channel is archived and no longer accepts Team work' } } as never
+        return { ok: true as const, value: {
+          task: { taskRef: 'task:1', channelRef: 'channel:engineering', threadRef: 'thread:1', status: 'todo', resolution: 'open' },
+          thread: { threadRef: 'thread:1', taskRef: 'task:1', revision: 2 }, anchor, anchorMentions: [], claims: [],
+          facts: [target], cursor: 1, hasMore: false,
+        } } as never
+      })
+      b.seedMessageCenterMessages([messageRow('w1', 1, { archived: true, threadRef: 'thread:1', messageRef: 'message:12' })])
+      await openCenter(b)
+      fireEvent.click(b.view.getByRole('tab', { name: '我的消息' }))
+      await waitFor(() => expect(b.messageCenter).toHaveBeenCalledWith(expect.objectContaining({ view: 'messages', includeArchived: true })))
+      const row = await firstMessageRow(b)
+      b.viewChannels.mockClear()
+      fireEvent.click(within(row).getByRole('button', { name: '定位到讨论' }))
+      await waitFor(() => expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')).toMatchObject({
+        threadRef: 'thread:1', threadOrigin: 'messages', focusSequence: 1, locateMessageRef: 'message:12',
+      }))
+      await waitFor(() => expect(b.openResource).toHaveBeenCalledWith(
+        expect.stringContaining('dsh-resource://team/thread/'),
+        expect.objectContaining({ params: expect.objectContaining({ focusSequence: 1, locateMessageRef: 'message:12' }) }),
+      ))
+      expect(await b.view.findByText('archived locate target')).toBeTruthy()
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' }))
+      expect(b.readThread).not.toHaveBeenCalled()
+      expect(b.threadObservations).not.toHaveBeenCalled()
+      expect(b.loadThreadHistory).toHaveBeenCalledWith(expect.objectContaining({ locateMessageRef: 'message:12' }))
+      expect(b.view.queryByRole('textbox', { name: '消息内容' })).toBeNull()
+      expect(b.view.queryByRole('textbox', { name: '回复' })).toBeNull()
+      expect(b.view.queryByRole('button', { name: '验收' })).toBeNull()
+      for (const [request] of b.viewChannels.mock.calls) {
+        expect(request).not.toHaveProperty('channelRef')
+        expect(request).not.toHaveProperty('threadRef')
+      }
+    } finally {
+      if (originalScrollIntoView === undefined) delete prototype.scrollIntoView
+      else prototype.scrollIntoView = originalScrollIntoView
+      await b.runtime.dispose()
+    }
   })
 
   it('answers a row inline through the reply path and reports the commit on the row', async () => {

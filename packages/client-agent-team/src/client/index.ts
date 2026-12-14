@@ -401,7 +401,7 @@ function applyUi(ctx: ClientContext): void {
   const landCurrentFace = (): void => {
     const snapshot = navigation.getSnapshot()
     const face = faceOfSnapshot(snapshot)
-    if (face !== undefined) openTeamTabFor(face, ctx.sidebarRight, face.kind === 'thread' ? snapshot.focusSequence : undefined)
+    if (face !== undefined) openTeamTabFor(face, ctx.sidebarRight, face.kind === 'thread' ? snapshot.focusSequence : undefined, face.kind === 'thread' ? snapshot.locateMessageRef : undefined)
   }
   const tabLandingActions = withTeamSidebarTabs(navigation.actions(), landCurrentFace)
 

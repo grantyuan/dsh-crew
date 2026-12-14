@@ -1596,6 +1596,12 @@ export interface AgentTeamThreadHistoryRequest {
   readonly taskRef?: AgentTeamTaskRef
   readonly beforeSequence?: number
   readonly limit?: number
+  /**
+   * Human-only locate capability for one exact Message visible in the Message
+   * Center. It permits history reads for that Message's Thread even when its
+   * Channel is archived; it does not permit general Thread reads or mutations.
+   */
+  readonly locateMessageRef?: AgentTeamMessageRef
 }
 
 export interface AgentTeamThreadHistory {
@@ -1998,6 +2004,8 @@ export interface AgentTeamMessageRow {
   readonly threadRef?: AgentTeamThreadRef
   /** The Thread's opening line, so a row names its Thread without a Thread view. */
   readonly threadSubject?: string
+  /** Archived Thread rows retain locate access without making the Channel browsable. */
+  readonly archived?: boolean
   readonly taskRef?: AgentTeamTaskRef
   readonly taskNumber?: number
   /** Absent on a direct Message, which has no Message ref in any Thread timeline. */

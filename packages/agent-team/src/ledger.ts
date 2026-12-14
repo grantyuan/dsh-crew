@@ -3517,7 +3517,9 @@ export class AgentTeamLedger {
 
   threadHistory(actor: AgentTeamHumanActor | AgentTeamMemberActor, request: AgentTeamThreadHistoryRequest): AgentTeamThreadHistory {
     const authorized = this.assertActorForWorkspace(actor, request.workspaceId)
-    const { task, thread } = this.threadContextForActor(authorized, request.workspaceId, request)
+    const { task, thread } = request.locateMessageRef === undefined
+      ? this.threadContextForActor(authorized, request.workspaceId, request)
+      : this.threadContextForMessageLocate(authorized, request.workspaceId, request)
     const limit = request.limit ?? 20
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('history limit must be an integer between 1 and 100')
     const before = request.beforeSequence ?? this.currentTail(thread.threadRef) + 1
@@ -3631,6 +3633,7 @@ export class AgentTeamLedger {
       rows.push(Object.freeze({
         workspaceId: request.workspaceId, channelRef: message.channelRef, channelName: channel.name,
         threadRef: message.threadRef, threadSubject,
+        archived: channel.state === 'archived',
         ...(task === undefined ? {} : { taskRef: task.taskRef }),
         ...(task === undefined ? {} : { taskNumber: taskNumbers.get(task.taskRef) ?? 0 }),
         messageRef: message.messageRef, sequence: fact.sequence, occurredAt: fact.occurredAt,
@@ -6678,10 +6681,31 @@ export class AgentTeamLedger {
     return resolved
   }
 
+  private threadContextForMessageLocate(
+    actor: AgentTeamHumanActor | AgentTeamMemberActor,
+    workspaceId: WorkspaceId,
+    request: AgentTeamThreadHistoryRequest & { readonly locateMessageRef: AgentTeamMessageRef },
+  ): { readonly task?: AgentTeamTask; readonly thread: AgentTeamThread; readonly channelRef: AgentTeamChannelRef } {
+    this.assertHumanActor(actor)
+    const context = this.threadContextFrom(this.state, workspaceId, request, { allowArchived: true })
+    const message = this.state.messagesByRef.get(request.locateMessageRef)
+    if (message === undefined) throw new Error(`unknown Message ref '${request.locateMessageRef}'`)
+    if (message.threadRef !== context.thread.threadRef || message.channelRef !== context.channelRef) {
+      throw new Error(`Message '${request.locateMessageRef}' does not belong to Thread '${context.thread.threadRef}'`)
+    }
+    if (message.recalledAt !== undefined) throw new Error(`Message '${request.locateMessageRef}' was recalled`)
+    const humanMemberId = this.initialization().data.humanMemberId
+    if (message.sender !== humanMemberId && !(this.state.mentionsByMessage.get(message.messageRef) ?? []).includes(humanMemberId)) {
+      throw new Error(`Message '${request.locateMessageRef}' is not available in the Human Message Center`)
+    }
+    return context
+  }
+
   private threadContextFrom(
     projection: Projection,
     workspaceId: WorkspaceId,
     request: { threadRef?: AgentTeamThreadRef | undefined; taskRef?: AgentTeamTaskRef | undefined },
+    options: { readonly allowArchived?: boolean } = {},
   ): { readonly task?: AgentTeamTask; readonly thread: AgentTeamThread; readonly channelRef: AgentTeamChannelRef } {
     if (request.threadRef === undefined && request.taskRef === undefined) throw new Error('Thread addressing requires threadRef or taskRef')
     let thread: AgentTeamThread | undefined
@@ -6710,7 +6734,9 @@ export class AgentTeamLedger {
     // unreachable by ref, for reads as for writes. Replay stays honest —
     // operations predating the archival resolve against the then-active
     // Channel because replay applies in sequence.
-    if (projection.channels.get(channelRef)?.state === 'archived') {
+    // Only an exact Message Center locate capability may bypass this guard;
+    // every bare ref-addressed read and every mutation still rejects archival.
+    if (options.allowArchived !== true && projection.channels.get(channelRef)?.state === 'archived') {
       throw new Error(`Channel '${channelRef}' is archived and no longer accepts Team work`)
     }
     if (task !== undefined && task.channelRef !== channelRef) throw new Error(`Task '${task.taskRef}' does not belong to Thread '${thread.threadRef}'`)
