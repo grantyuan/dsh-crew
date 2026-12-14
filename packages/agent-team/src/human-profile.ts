@@ -97,6 +97,15 @@ export const HUMAN_PROFILE_SETTINGS_SCHEMA = z.object({
    * like any other bind failure.
    */
   externalApiBind: z.string().volatile(),
+  /**
+   * The Decision-model route for the `team_decide` tool, pinned deployment-wide.
+   * Volatile like the gateway fields, so an edit reaches the running Host live.
+   * Empty or absent means "follow the caller": the tool falls back to the calling
+   * Member's own current model route, so it never fails for missing config.
+   */
+  decisionModelProvider: z.string().volatile(),
+  decisionModelModel: z.string().volatile(),
+  decisionModelReasoningEffort: z.string().volatile(),
 })
 
 /** Normalize one candidate display name the way Member handles normalize. */

@@ -19,11 +19,13 @@ function taskLabel(task: { readonly taskNumber: number; readonly subject: string
 export function queueAssignmentNotice(input: {
   readonly handle: string
   readonly items: readonly { readonly taskNumber: number; readonly subject: string; readonly note?: string }[]
+  readonly activityExcerpt?: string | undefined
 }): string {
   const lines = input.items.map(task => `${taskLabel(task)}${task.note === undefined ? '' : ` — ${task.note}`}`)
   return [
     `@${input.handle} Queue assignment: ${input.items.length} task${input.items.length === 1 ? '' : 's'} placed in your task queue.`,
     ...lines.map(line => `- ${line}`),
+    ...(input.activityExcerpt === undefined ? [] : [`Recent thread activity: ${input.activityExcerpt}`]),
     QUEUE_DISCIPLINE_TEXT,
   ].join('\n')
 }
@@ -33,16 +35,19 @@ export function queueAdvanceNotice(input: {
   readonly handle: string
   readonly previous: { readonly kind: 'done' | 'release'; readonly taskNumber: number }
   readonly next?: { readonly taskNumber: number; readonly subject: string; readonly note?: string }
+  readonly activityExcerpt?: string | undefined
 }): string {
   const previousLine = input.previous.kind === 'done'
     ? `Task #${input.previous.taskNumber} handed off — it now waits for Human acceptance.`
     : `Task #${input.previous.taskNumber} released — its queue entry is back to pending and no longer yours to re-prompt.`
+  const activity = input.activityExcerpt === undefined ? [] : [`Recent thread activity: ${input.activityExcerpt}`]
   if (input.next === undefined) {
-    return `@${input.handle} Queue advance: ${previousLine} No other task is pending in your queue.`
+    return [`@${input.handle} Queue advance: ${previousLine} No other task is pending in your queue.`, ...activity].join('\n')
   }
   return [
     `@${input.handle} Queue advance: ${previousLine}`,
     `Your next queued task is ${taskLabel(input.next)}${input.next.note === undefined ? '' : ` — ${input.next.note}`}`,
+    ...activity,
     QUEUE_DISCIPLINE_TEXT,
   ].join('\n')
 }
@@ -52,9 +57,11 @@ export function queueReassignedNotice(input: {
   readonly handle: string
   readonly byHandle: string
   readonly task: { readonly taskNumber: number; readonly subject: string; readonly note?: string }
+  readonly activityExcerpt?: string | undefined
 }): string {
   return [
     `@${input.handle} Queue reassignment: ${input.byHandle} moved ${taskLabel(input.task)} into your task queue${input.task.note === undefined ? '' : ` — ${input.task.note}`}`,
+    ...(input.activityExcerpt === undefined ? [] : [`Recent thread activity: ${input.activityExcerpt}`]),
     QUEUE_DISCIPLINE_TEXT,
   ].join('\n')
 }

@@ -283,7 +283,7 @@ const teamInbox = defineTool({
 
 const teamThread = defineTool({
   name: 'team_thread',
-  description: 'Read or manage your Attention on one Thread. read acknowledges one chronological batch of unread facts and is the only read-side source of a next-write token — and only once no unread remains; your own committed public mutations hand off the token as well. A read orients on the Thread anchor and that batch, never the whole Thread: a Member re-entering one it has read before gets no background at all, so the facts between are its own to page back to. history pages older facts without changing read state; status, follow, and unfollow change or report Attention only and render no Thread timeline. Prefer threadRef; taskRef is a compatibility alias when the Thread has a Task.',
+  description: 'Read or manage Attention on one Thread. read acknowledges a chronological batch of unread facts and is the only read-side source of a next-write token (delivered only when no unread remains); your committed public mutations hand off the token as well. history pages older facts without changing read state. status/follow/unfollow report or change Attention only. Prefer threadRef; taskRef is an alias when the Thread has a Task.',
   parameters: {
     action: { type: 'string', required: true, enum: ['status', 'follow', 'unfollow', 'read', 'history'] },
     threadRef: { type: 'string', description: "Full branded Thread ref exactly as returned by Team tools, including the 'thread:' prefix. An unambiguous abbreviation of the first 6+ UUID hex characters also resolves." },
@@ -468,7 +468,7 @@ function adviceLines(advice: ContextAdviceView): string[] {
 
 const teamMessage = markAgentTeamPreset(defineTool({
   name: 'team_message',
-  description: 'Start a top-level Thread, reply to an existing Thread, or send a direct message (DM). Read the Thread first: a reply needs the current next-write token from a fully drained team_thread read (or your own last committed mutation), and unread work rejects before staleness is even checked — and a mention only delivers its Message and restores Attention, never the Thread\'s earlier facts, so entering a Thread whose facts have left your context means reading back through it first. start defaults to a taskless Thread; pass asTask true to create a Task in the same send, and parentTaskRef (still with asTask true) to file that Task as a sub-task of an open Task in the same Channel. A top-level start may mention related Agents directly; in replies, only a Human can invite a Member the Thread has never carried. When you dispatch to a Member configured for a fresh context per task, the Host asks the model whether your Message continues that Member\'s recent work — but only while your Workspace has a designated Team Leader: a continuation is delivered into its live Session unread, while a new task renews the Member first so your Message lands in a clean context. Without a leader only the unambiguous seams renew (the Member\'s own claim, a Human atomic start, the Member\'s next dispatch after it finished normally), and every other dispatch rides into its live Session. Mention by writing `@Handle` in body — the `@` is required, matching ignores case, and each named Member is delivered to and renders as a mention chip; `@all` reaches every Member of the Channel. Naming a Member this Thread has never carried still commits, delivers nothing to that Member, and reports them under undeliveredMentions: ask the Human to invite them, or reach them with a dm. Naming a Member that has left the team never goes silent: the call is redirected to the Team leader — or, without one, to an enabled Channel Member — and reported under redirectedMentions, so follow up with the receiver instead of the departed name. dm sends a private direct message to one enabled Agent Member in your Workspace: use it for quick clarifications and status syncs — never for task work, decisions, or anything that needs team visibility or traceability (use a Thread); if a DM exchange with the same Member exceeds about 3 exchanges, move it to a Thread, because every DM costs the recipient a full agent turn.',
+  description: 'Start a top-level Thread, reply to one, or DM one Member. A reply needs the next-write token from a fully drained team_thread read. start defaults to a taskless Thread; asTask true also creates a Task (parentTaskRef files a subtask). Mention with @Handle in body (@ required); @all reaches every Channel Member. Members this Thread never carried appear under undeliveredMentions; a departed Member redirects under redirectedMentions. dm is for quick clarifications — move longer exchanges to a Thread. For fresh-context Members the Host decides continuation vs renewal (leader-designated Workspaces).',
   parameters: {
     action: { type: 'string', required: true, enum: ['start', 'reply', 'dm'] },
     channelRef: { type: 'string', description: "Full branded Channel ref exactly as returned by Team tools, including the 'channel:' prefix. An unambiguous abbreviation of the first 6+ UUID hex characters also resolves." },
@@ -477,9 +477,9 @@ const teamMessage = markAgentTeamPreset(defineTool({
     memberRef: { type: 'string', description: "Full branded Member ref exactly as returned by Team tools, including the 'member:' prefix. An unambiguous abbreviation of the first 6+ UUID hex characters also resolves. Required for dm; the Member must be an enabled Agent in your Workspace (the Human cannot be DMed)." },
     asTask: { type: 'boolean', description: 'When true, start creates a Task with the Thread. Default false creates a taskless Thread.' },
     parentTaskRef: { type: 'string', description: "Optional with start and asTask true: the Task this start becomes a sub-task of — same Channel as the start, parent still open. Full branded Task ref exactly as returned by Team tools, including the 'task:' prefix; an unambiguous abbreviation of the first 6+ UUID hex characters also resolves." },
-    keepContext: { type: 'boolean', description: "Optional override with start and reply. By default the Host decides with one model call — only while your Workspace has a designated Team Leader: the model scores how strongly your Message continues the mentioned fresh-context Member's recent work (its last five Messages plus the Task it most recently claimed), and 60% or above delivers it into that Member's live Session unread. Below the bar the Member is renewed first. A failed judgement keeps a Member that may still hold unfinished work and renews one that finished its last task normally. With no leader, only the unambiguous seams renew and every dispatch rides into the live Session. Pass true to skip the judgement and force the keep (you know the work needs the live context), and omit it otherwise — the judgement covers one delivery, so a later unrelated dispatch renews again. Each Member's policy is on its row under Members in team_view." },
-    body: { type: 'string', required: true, description: "Markdown body. Lead with the conclusion or state. Mention the Human only when they must know or decide; when a decision is owed, say plainly what needs deciding and what happens by default if nobody answers — no fixed template. Keep it the shortest useful message for the recipients; mechanical detail follows below. Cite Team refs exactly as returned, as bare text with one colon (e.g. task:0f0a…) — never a double colon, never inside backticks or quotes. Unambiguous UUID abbreviations (first 6+ hex chars) also resolve. Mention a Member by writing `@Handle` (`@` required, case-insensitive) in the prose: that is what delivers the Message to them and renders the mention chip, and `@all` reaches the whole Channel." }, baseRevision: { type: 'number', description: "The next-write token from your latest fully drained team_thread read (or your own last committed mutation) on this Thread. Copy the explicitly rendered value verbatim; never increment, derive, compare, or cite it — it is an opaque concurrency token, not a fact about the Thread." },
-    attachments: { type: 'array', items: { type: 'string' }, description: 'Absolute file paths to share, e.g. screenshots or generated artifacts; images render as thumbnails for recipients. The Host validates each path and copies the file into the attachment cache, and members also receive one cached path per attachment; if any path fails validation the whole send is rejected.' },
+    keepContext: { type: 'boolean', description: "Optional start/reply override. By default the Host judges with one model call whether your Message continues the mentioned fresh-context Member's recent work; a strong continuation rides into their live Session unread, otherwise the Member renews first. Pass true to force the keep." },
+    body: { type: 'string', required: true, description: "Markdown body; lead with the conclusion or state. Mention a Member as @Handle (case-insensitive) to deliver it; @all reaches the whole Channel. Mention the Human only when they must know or decide. Cite Team refs exactly, bare with one colon (task:0f0a…), no backticks; 6+ hex abbreviations resolve." }, baseRevision: { type: 'number', description: "The next-write token from your latest fully drained team_thread read (or your own last committed mutation) on this Thread. Copy the explicitly rendered value verbatim; never increment, derive, compare, or cite it — it is an opaque concurrency token, not a fact about the Thread." },
+    attachments: { type: 'array', items: { type: 'string' }, description: 'Absolute file paths to share (e.g. screenshots or generated artifacts); images render as thumbnails. The Host validates each path and caches it; if any path fails validation the whole send is rejected.' },
     workspace: workspaceParam,
   },
   output: {
@@ -591,9 +591,9 @@ function messageOutcome(result: Awaited<ReturnType<AgentTeam['sendMessageForAgen
 
 const teamSetStatus = markAgentTeamPreset(defineTool({
   name: 'team_set_status',
-  description: 'Declare your own work status — how reachable you are, visible to the whole Team. `idle` when nothing is assigned to you; `waiting` when you have stopped to await another Member\'s or the Human\'s feedback and cannot progress; `free` when you are off duty between stretches or outside working time — free is approval-gated: this call submits a request instead of changing your status, you stay `waiting` and keep working while the Human or your designated leader decides it, and a denied request means you continue working (once granted, only the Human and your designated leader can reach you); `busy` when the Human or your leader asked you to hold a focused stretch and declined external messages — same reachability as free. `working` is not settable here: the Host lands it automatically whenever a Human or leader message reaches you. Close every turn whose owed work is delivered with one of idle, waiting, or free — that call is your turn\'s completion signal, and a stop without any tool call is treated as a faulty round.',
+  description: 'Declare your work status, visible to the whole Team: idle (nothing assigned), waiting (stopped awaiting feedback), busy (focused stretch, external messages declined), or free (off duty — approval-gated: you keep working until the Human or leader decides; a denied request returns you to idle). `working` is not settable — the Host sets it when a Human or leader message reaches you. End every turn whose owed work is delivered with idle, waiting, or free: that call is the completion signal; a stop with no tool call is faulty.',
   parameters: {
-    status: { type: 'string', required: true, enum: ['busy', 'idle', 'waiting', 'free'], description: 'The declared work status. idle = unassigned; waiting = blocked on someone else\'s feedback; free = request to go off duty — submitted for approval to the Human or your leader, and you keep working meanwhile; busy = focused stretch requested by the Human or leader, external messages declined.' },
+    status: { type: 'string', required: true, enum: ['busy', 'idle', 'waiting', 'free'], description: 'idle = unassigned; waiting = blocked on feedback; free = approval-gated off-duty request; busy = focused stretch, external messages declined.' },
     workspace: workspaceParam,
   },
   output: {
@@ -626,7 +626,7 @@ const teamSetStatus = markAgentTeamPreset(defineTool({
 
 const teamAgreeAgentFree = defineTool({
   name: 'team_agree_agent_free',
-  description: 'Decide a fellow Member\'s pending free request — the approval gate behind team_set_status\'s `free`. Only the designated leader of the Workspace may decide through this tool, and the ledger refuses any other caller; the Human decides the same requests in the Web Client. A request arrives as a Team Assistant notice naming the asking Member, who stays `waiting` and keeps working until you decide. decision=agree grants it: the Member is marked free — only the Human and its leader can reach it — until called back; decision=deny refuses it: the Member returns to idle and keeps working, so tell it directly when the timing matters. One pending request per Member, decided one call at a time.',
+  description: 'Decide a Member\'s pending free request — the approval gate behind team_set_status\'s free. Only the designated leader (or the Human in the Web Client) decides; the asking Member keeps working until you decide. agree grants free (only the Human and leader can reach it until recalled); deny returns it to idle and keeps working — tell it directly when timing matters. One pending request per Member, decided one call at a time.',
   parameters: {
     member: { type: 'string', required: true, description: "Full branded Member ref exactly as returned by Team tools, including the 'member:' prefix. An unambiguous abbreviation of the first 6+ UUID hex characters also resolves. The Member whose pending free request you are deciding." },
     decision: { type: 'string', required: true, enum: ['agree', 'deny'], description: 'agree grants the request — the Member becomes free until called back; deny refuses it — the Member returns to idle and keeps working.' },
@@ -660,7 +660,7 @@ const teamAgreeAgentFree = defineTool({
 
 const teamClaim = defineTool({
   name: 'team_claim',
-  description: 'List or mutate your Direction Claims. A Claim is your one-sentence direction statement on a Task — "the angle I am taking" — so others can spot collisions and track progress: Tasks define scope (owned by Humans), Claims declare the angle (owned by you). Good direction: "Unify the four form dialogs on shared field components before wiring submits." Bad direction: a multi-paragraph plan with step order, file lists, or acceptance criteria — those belong in Thread messages, not the Claim. Mutations require the current next-write token from a fully drained team_thread read (or your own last committed mutation); list refreshes the collision surface only and authorizes no mutation.',
+  description: 'List or mutate your Direction Claims. A Claim is your one-sentence direction statement on a Task — the angle you are taking — so others spot collisions and track progress. Good: one sentence. Bad: a multi-paragraph plan — that belongs in Thread messages. Mutations require the current next-write token from a fully drained team_thread read (or your own last committed mutation); list refreshes the collision surface only.',
   parameters: {
     action: { type: 'string', required: true, enum: ['list', 'claim', 'done', 'release'] },
     taskRef: { type: 'string', required: true, description: "Full branded Task ref exactly as returned by Team tools, including the 'task:' prefix. An unambiguous abbreviation of the first 6+ UUID hex characters also resolves." },
@@ -737,7 +737,7 @@ const teamClaim = defineTool({
 
 const teamView = defineTool({
   name: 'team_view',
-  description: 'Discover your authorized Team addresses: current Channels, a newest-first page of top-level Threads (each with its bounded anchor subject; Task standing inline on taskful rows), current Members — each Agent row carries its context-start policy (so before you dispatch you know whether a mentioned Member is renewed into a fresh context or reads your Message in its live Session) and the length of its private task queue (the Leader backlog view; contents stay in team_queue list) — and an「active task threads」section listing the work in flight right now — every in_progress / in_review Task Thread in your Channels, with its subject and the Members already on it. This is an address book, not a work queue: unread work lives in team_inbox, and a Thread is read with team_thread read. Consult the active-task-threads section when a Workspace change surprises you, or before you claim or commit, to tell in-flight work from a real conflict and avoid riding onto someone else\'s unpushed work — it is independent of your own unread. The cursor pages Thread rows only.',
+  description: 'Discover your authorized Team addresses: Channels, a newest-first page of top-level Threads (bounded anchor subjects, Task standing inline), current Members (each Agent row: context-start policy, private queue length), and an active-task-threads section — every in_progress/in_review Task Thread in your Channels with subject and Members on it. An address book, not a work queue: unread work lives in team_inbox. Check active-task-threads before claiming or committing to tell in-flight work from a real conflict. The cursor pages Thread rows only.',
   parameters: {
     channelRef: { type: 'string', description: "Full branded Channel ref exactly as returned by Team tools, including the 'channel:' prefix. An unambiguous abbreviation of the first 6+ UUID hex characters also resolves." },
     limit: { type: 'number' }, cursor: { type: 'number' }, workspace: workspaceParam,
@@ -853,7 +853,7 @@ const teamView = defineTool({
 
 const teamSupervise = defineTool({
   name: 'team_supervise',
-  description: 'Check or repair a fellow Member\'s health through team supervision. status reports what the periodic supervision pass reads about one Member: pass state (healthy / settling / stopped), presence, the recorded failure diagnostic, and how many times that Member errored inside the 20-minute window. reset forces an abnormal Member — stopped with an error, failing repeatedly, or hung — into the same fresh-context reset the Human menu performs: its Session renews from empty, its identity, settings, and private memory survive, and its previous log stays archived; the reset Member is privately noticed to re-orient from its private memory and recent Team history, and it asks its teammates about whatever stays unclear. reset refuses a healthy Member: supervision repairs only what is actually abnormal. After a reset, hand the Member fresh tasks — it needs no context re-share from you.',
+  description: 'Check or repair a Member\'s health. status reports the periodic supervision pass: pass state (healthy/settling/stopped), presence, failure diagnostic, and error count in the 20-minute window. reset forces an abnormal Member (stopped with an error, failing repeatedly, or hung) into a fresh-context reset — identity, settings, and private memory survive; the previous log stays archived. reset refuses a healthy Member. After a reset, hand the Member fresh tasks — no context re-share needed.',
   parameters: {
     action: { type: 'string', required: true, enum: ['status', 'reset'] },
     memberRef: { type: 'string', required: true, description: "Full branded Member ref exactly as returned by Team tools, including the 'member:' prefix. An unambiguous abbreviation of the first 6+ UUID hex characters also resolves. The target must be an enabled Agent Member of your Workspace; you cannot reset yourself." },
@@ -986,7 +986,7 @@ function renderWatchRow(row: WatchRow): string[] {
 
 const teamWatch = defineTool({
   name: 'team_watch',
-  description: 'Keep a standing watch over a fellow Member. Only the Team leader of the Workspace may watch: the ledger refuses any other caller. start places or retunes one watch over an enabled Agent Member with a sampling cadence (intervalMinutes, default 10, 1-240) and a stall threshold (stalledMinutes, default 5, 1-240); retuning the same Member replaces the existing watch instead of stacking a second one. While a watch is active the Host samples that Member on your cadence and posts a Team Assistant notice into your own Channel — so it lands in your Inbox like any other Team fact — when the Member changes state (healthy / settling / stopped, i.e. running, idle, failed, unavailable), when one state has lasted past your stall threshold, or when the Tasks it holds change. Each notice reports the supervision state, presence, failure diagnostic, context tokens against the route window, completed conversation turns across the whole rollover lineage, and the Tasks the Member is running. status samples one watched Member immediately; list shows every watch you hold with a fresh sample. The watch is durable: a restart keeps sampling. stop cancels one watch and the notices stop; a watch outlives no other authority — it never resets, interrupts, or messages the watched Member.',
+  description: 'Keep a standing watch over a fellow Member — leader-only. start places or retunes one watch: intervalMinutes sampling cadence (default 10, 1-240) and stalledMinutes stall threshold (default 5, 1-240). While active the Host samples the Member and posts a Team Assistant notice into your Inbox when it changes state (healthy/settling/stopped), one state lasts past the threshold, or its Tasks change. status samples one Member immediately; list shows all your watches. Watches survive restarts; stop cancels one. A watch never resets, interrupts, or messages the watched Member.',
   parameters: {
     action: { type: 'string', required: true, enum: ['start', 'stop', 'status', 'list'] },
     memberRef: { type: 'string', description: "Full branded Member ref exactly as returned by Team tools, including the 'member:' prefix. An unambiguous abbreviation of the first 6+ UUID hex characters also resolves. Required for start and status: the enabled Agent Member of your Workspace to watch. You cannot watch yourself." },
@@ -1073,7 +1073,7 @@ const teamWatch = defineTool({
 
 const teamRate = defineTool({
   name: 'team_rate',
-  description: 'Rate a fellow Member\'s capability from 1 (weakest) to 10 (strongest). Only the Team leader of the Workspace may rate, and never itself: the ledger refuses any other caller. action=set stores one whole-number score for an enabled Agent Member of your Workspace together with the reason it earned; action=clear returns the Member to unrated. The rating is one durable Member fact the Human and the automatic assessment (when the Human switched it on) also write, and team_view carries it on every Member row — consult it when you assign or reassign work, pair a weak score with more concrete instructions, and prefer your strongest-rated Members for the hardest Tasks.',
+  description: 'Rate a Member\'s capability 1 (weakest) to 10 (strongest) — leader-only, never yourself. action=set stores one whole-number score with the reason it earned; action=clear returns the Member to unrated. The rating is a durable Member fact (the Human and automatic assessment also write it) and team_view carries it on every Member row — consult it when assigning work: pair a weak score with more concrete instructions, prefer your strongest-rated Members for the hardest Tasks.',
   parameters: {
     action: { type: 'string', required: true, enum: ['set', 'clear'] },
     memberRef: { type: 'string', required: true, description: "Full branded Member ref exactly as returned by Team tools, including the 'member:' prefix. An unambiguous abbreviation of the first 6+ UUID hex characters also resolves. The enabled Agent Member of your Workspace to rate; you cannot rate yourself." },
@@ -1144,7 +1144,7 @@ function renderJobRow(job: Record<string, unknown>): string[] {
 
 const teamJob = defineTool({
   name: 'team_job',
-  description: 'Run a long-lived command in the background and let Agent Team bring you back when it matters. start spawns the program (no shell is involved — pass bash or sh explicitly if you need one) with an optional name and cwd, and returns the jobRef plus, while the external gateway serves, the gatewayUrl and the one-time job token already exported to the child as AGENT_TEAM_JOB_TOKEN so the script can report progress with `node agent-team.mjs job message <text>` (or a direct POST to <gatewayUrl>/jobs/<jobRef>/message). Each report becomes an ordinary Message in your own voice in your Channel — teammates see it, and any @mention in it wakes exactly like normal Team traffic. When the process exits, the Host posts a completion notice (outcome, duration, last report, bounded output tail) into your Channel addressed to you, which wakes you to handle the result — you do not have to poll. status reads one job you own with its bounded output tail; list shows all your jobs and how many more you may start; cancel ends a running one. Jobs are per-Member and capped (a few live at once); they live in this Host process, so a Host restart ends them — long-lived work you must not lose belongs in a Task, not a job.',
+  description: 'Run a long-lived command in the background; Agent Team wakes you when it matters. start spawns the program (no shell — pass bash or sh explicitly) with optional name and cwd, returning jobRef plus a one-time AGENT_TEAM_JOB_TOKEN the child uses to report progress via `node agent-team.mjs job message <text>`. Each report becomes an ordinary Message in your Channel. On exit the Host posts a completion notice that wakes you — no polling. status reads one job; list shows all; cancel ends one. Jobs are per-Member, capped, and die with a Host restart — durable work belongs in a Task.',
   parameters: {
     action: { type: 'string', required: true, enum: ['start', 'status', 'list', 'cancel'] },
     jobRef: { type: 'string', description: "Full branded job ref exactly as team_job returned it, including the 'job:' prefix. Required for status and cancel; only the owning Member may read or cancel a job." },
@@ -1227,7 +1227,7 @@ const teamJob = defineTool({
 
 const noMoreRemind = defineTool({
   name: 'no_more_remind',
-  description: 'Stop the Host\'s periodic idle check-in for this Workspace. Call it only as the designated leader, after you have checked every unfinished Task/card and every unanswered or unhandled message or question — from Members, the Human, or external agents — in memory, history notes, the taskboard, and the task list, and finished the event/accident review plus the positive and negative notes or summary; or when the Human told you to stop. It changes no Team fact: new work and direct messages still wake Members normally.',
+  description: 'Stop the Host\'s periodic idle check-in for this Workspace. Leader-only, and only after checking every unfinished Task/card and every unanswered message or question (Members, Human, external agents) across memory, history notes, the taskboard, and the task list, and finishing the event/accident review plus notes — or when the Human told you to stop. It changes no Team fact: new work and DMs still wake Members normally.',
   parameters: {
     workspace: workspaceParam,
   },
@@ -1249,7 +1249,7 @@ const noMoreRemind = defineTool({
 
 const teamAssignGoal = defineTool({
   name: 'team_assign_goal',
-  description: 'Assign a long-running goal to one of the Workspace\'s Members — Leader-only. A goal is a durable objective that the Host\'s goal-round driver continues the Member on across turns, automatically, until the Member completes or blocks it; it behaves exactly like a goal the Human assigned with /goal inside the Member\'s session. Use it when the Human or you decide a Member should own a multi-turn outcome end to end; the Member then tracks and completes the goal with its goal tools. One goal per Member at a time: an assignment is refused while the Member\'s current goal is still active, paused, or blocked. The Human can still assign or manage goals directly inside any Member session with /goal.',
+  description: 'Assign a long-running goal to a Member — Leader-only. A goal is a durable objective the Host\'s goal-round driver continues the Member on across turns until it completes or blocks it, exactly like a Human /goal. Use it when a Member should own a multi-turn outcome end to end; the Member tracks and completes it with its goal tools. One goal per Member at a time: refused while the current goal is active, paused, or blocked. The Human can still manage goals directly with /goal.',
   parameters: {
     memberRef: { type: 'string', required: true, description: "Full branded Member ref exactly as returned by Team tools, including the 'member:' prefix. The Member must be an enabled Agent Member of this Workspace." },
     objective: { type: 'string', required: true, description: 'The goal objective: one concrete, verifiable outcome the Member should work toward across turns.' },
@@ -1289,13 +1289,13 @@ const queueRow = (position: number, entry: { entryRef: string; taskRef: string; 
 
 const teamQueue = defineTool({
   name: 'team_queue',
-  description: 'Read or manage a Member\'s private task queue — the ordered todo-list the Human and the Leader assign work through; you walk it top-down and the Host wakes you for the next entry when a hand-off or a release lands. list shows one Member\'s queue in execution order (pending / working / awaiting standings); without memberRef it is your own queue, and only the Leader may name another Member. assign, remove, modify, reorder, and reassign are Leader-only writes the ledger enforces: assign places work two ways — 1-6 open unclaimed Task refs (append, or insert at atIndex to rank them), or one freeform requirement text the Host mints into a real Task card atomically (an asTask start under your authority, landing in channelRef, defaulting to the first Channel you and the Member both joined); remove drops one pending entry; modify retunes one entry\'s note (omit note to clear it); reorder rewrites the whole pending order; reassign moves one pending entry to another Member\'s queue. You have no queue write of your own: never ask for one, and never re-derive priorities — if the queue looks wrong, tell the Leader. Before starting a new task, review your whole queue: propose merges or splits to the Leader and wait for confirmation before restructuring (splits become parentTaskRef sub-tasks you start with team_message).',
+  description: 'Read or manage a Member\'s private task queue — the Host wakes you for the next entry on a hand-off or release. list shows one queue in execution order; without memberRef it is your own. Leader-only writes: assign places work as 1-6 open unclaimed Task refs (append or atIndex) or one freeform requirement text minted into a Task card; remove drops an entry; modify retunes its note; reorder rewrites the pending order; reassign moves an entry to another Member. You have no queue write of your own — tell the Leader if the queue looks wrong. Review your whole queue before starting new work.',
   parameters: {
     action: { type: 'string', required: true, enum: ['list', 'assign', 'remove', 'modify', 'reorder', 'reassign'] },
     memberRef: { type: 'string', description: "Full branded Member ref exactly as returned by Team tools, including the 'member:' prefix. list defaults to your own queue; a Leader names another Member to read or edit theirs. assign, remove, modify, reorder, and reassign require the queue-owning Member." },
     toMemberRef: { type: 'string', description: "reassign: the receiving Member — an enabled Agent Member of the Workspace that has joined the Task's Channel. Required for reassign." },
     taskRefs: { type: 'array', items: { type: 'string' }, description: "assign (refs form): open unclaimed Task refs (1-6), each exactly as Team tools returned them with the 'task:' prefix. Already-queued or started Tasks refuse." },
-    text: { type: 'string', description: 'assign (text form): the requirement, research goal, or question to verify as one freeform string — pass this instead of taskRefs when no card exists. The Host creates the Task card atomically and queues it; a research goal is a real Task with the full lifecycle, never a lesser entry.' },
+    text: { type: 'string', description: 'assign (text form): the requirement, research goal, or question as one freeform string — pass this instead of taskRefs when no card exists. The Host mints a real Task card and queues it.' },
     channelRef: { type: 'string', description: "Full branded Channel ref exactly as returned by Team tools, including the 'channel:' prefix. assign text form: where the minted Task card lives. Defaults to the first Channel you and the target Member both joined." },
     note: { type: 'string', description: 'assign: one bounded note placed on every entry in this assignment (e.g. "unblock the release first"). modify: the replacement note; omit it to clear the entry\'s note.' },
     atIndex: { type: 'number', description: 'assign: zero-based insert position inside the target queue; omitted appends to the end. Queue position is execution order.' },
@@ -1471,7 +1471,7 @@ function assertTopicActionFields(action: TopicAction, args: object): void {
 
 const teamTopic = defineTool({
   name: 'team_topic',
-  description: 'Use global public Topics to publish or subscribe across every Workspace without joining the publisher\'s Workspace. action=list inspects Topics, current subscriber identities and descriptions, and the latest broadcast; list changes nothing. action=sub opts your Member into one Topic globally (description required) and updates an existing subscription; action=unsub stops future delivery without deleting earlier broadcasts. action=pub publishes from one Workspace you participate in to the enabled or suspended Members subscribed at that instant, including stopped subscribers in your own and other Workspaces; inactive, archived, or removed Members are excluded. workspace is required when you participate in more than one. action=poll reads your durable at-least-once event stream after a sequence; action=ack advances only your Member cursor through a sequence you received. New subscriptions do not backfill old broadcasts. Delivery is readable even while offline, suspended, stopped, or after a failed wakeup, but model execution is not guaranteed; wakeup or poll tells you to poll, never carries the body.',
+  description: 'Publish or subscribe across Workspaces via global public Topics. list inspects Topics, subscribers, and the latest broadcast (read-only). sub opts your Member into one Topic globally (description required); unsub stops future delivery. pub publishes from one Workspace you participate in to Members subscribed at that instant (workspace required when you are in more than one). poll reads your at-least-once event stream after a sequence; ack advances only your cursor. New subscriptions do not backfill. A wakeup tells you to poll, never carries the body.',
   parameters: {
     action: { type: 'string', required: true, enum: ['list', 'sub', 'unsub', 'pub', 'poll', 'ack'] },
     topic: { type: 'string', description: 'Public Topic name: lowercase dot- or hyphen-separated segments. Required for sub, unsub, and pub.' },
@@ -1609,6 +1609,45 @@ const teamTopic = defineTool({
   },
 })
 
+const teamDecide = defineTool({
+  name: 'team_decide',
+  description: 'Answer one decision question for yourself so you can proceed without blocking the main session. Use it when a choice is genuinely yours — routing, naming, which option fits — rather than waiting on the Human or leader. Returns one choice plus an optional rationale and confidence (0-1). Give options for a closed set; omit them for a free-form answer. Route: the deployment-wide Decision model, or your own when none is pinned. Propose-only; commits nothing to the Team.',
+  parameters: {
+    question: { type: 'string', required: true, description: 'The decision question to answer, phrased as the choice you must make. One bounded question per call.' },
+    options: { type: 'array', items: { type: 'string' }, description: 'The closed set of choices to pick from, each a short label. Omit for a free-form answer. At most 8.' },
+    context: { type: 'string', description: 'Optional background that helps the decision — the current state, constraints, or the thread the choice belongs to. Keep it short.' },
+    workspace: workspaceParam,
+  },
+  output: {
+    schema: { type: 'object', additionalProperties: false, properties: {
+      choice: { type: 'string', required: true }, rationale: { type: 'string' }, confidence: { type: 'number' },
+    } },
+    render: (_args, value) => [{ type: 'text', text: [
+      `Decision: ${value.choice}`,
+      ...(value.rationale === undefined ? [] : [`Why: ${value.rationale}`]),
+      ...(value.confidence === undefined ? [] : [`Confidence: ${value.confidence.toFixed(2)}`]),
+    ].join('\n') }],
+  },
+  async execute(args, exec) {
+    const agent = exec.agent
+    if (agent === undefined) throw new Error('team_decide requires an Agent session')
+    const host = service(agent)
+    const workspaceId = workspaceOf(args, agent)
+    if (args.question === undefined || args.question.trim() === '') throw new Error('team_decide requires a question')
+    const result = await host.decideForAgent(agent, {
+      workspaceId,
+      question: args.question,
+      ...(args.options === undefined ? {} : { options: args.options }),
+      ...(args.context === undefined ? {} : { context: args.context }),
+    })
+    return {
+      choice: result.choice,
+      ...(result.rationale === undefined ? {} : { rationale: result.rationale }),
+      ...(result.confidence === undefined ? {} : { confidence: result.confidence }),
+    }
+  },
+})
+
 export function apply(ctx: Context): void {
   ctx.tools.register(teamInbox)
   ctx.tools.register(teamThread)
@@ -1625,5 +1664,6 @@ export function apply(ctx: Context): void {
   ctx.tools.register(teamJob)
   ctx.tools.register(noMoreRemind)
   ctx.tools.register(teamAssignGoal)
+  ctx.tools.register(teamDecide)
   registerContextTools(ctx)
 }

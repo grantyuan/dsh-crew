@@ -1743,6 +1743,45 @@ export interface AgentTeamSummarizeThreadResult {
   readonly revision: number
 }
 
+/** The deployment-wide Decision-model route the `team_decide` tool uses, as read
+ * back for the global settings page. `configured` is false when no model is pinned,
+ * in which case the tool falls back to each calling Member's own model route. */
+export interface AgentTeamDecisionModelConfig {
+  readonly provider?: string
+  readonly model?: string
+  readonly reasoningEffort?: string
+  readonly configured: boolean
+}
+
+/** Human request to pin (or clear) the deployment-wide Decision model. An omitted
+ * field is left unchanged; sending an empty provider+model pair clears the pin. */
+export interface AgentTeamSetDecisionModelRequest {
+  readonly provider?: string
+  readonly model?: string
+  readonly reasoningEffort?: string
+}
+
+export type AgentTeamSetDecisionModelResult = AgentTeamDecisionModelConfig
+
+/** Member request for the `team_decide` tool: one bounded decision question the
+ * Member answers itself so it can proceed without blocking the main session thread.
+ * `options` lists the alternatives to choose from; `context` is optional background. */
+export interface AgentTeamDecideRequest {
+  readonly workspaceId: WorkspaceId
+  readonly question: string
+  readonly options?: readonly string[]
+  readonly context?: string
+}
+
+/** The structured recommendation `team_decide` returns. `modelUsed` is the route
+ * the one-shot call resolved to (the configured Decision model, or the caller's own). */
+export interface AgentTeamDecideResult {
+  readonly choice: string
+  readonly rationale?: string
+  readonly confidence?: number
+  readonly modelUsed: AgentTeamModelSelection
+}
+
 /** Human request to spin up a dedicated retro (复盘) Session for one Thread. The
  * Host creates a fresh agent Session scoped to the Thread's Workspace, seeds it
  * with the full discussion transcript, and exposes a scoped tool so the agent can

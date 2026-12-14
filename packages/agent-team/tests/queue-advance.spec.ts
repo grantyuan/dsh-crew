@@ -49,3 +49,43 @@ describe('task-queue notice prose', () => {
     expect(text).toContain(QUEUE_DISCIPLINE_TEXT)
   })
 })
+
+describe('queue wake activity excerpt', () => {
+  it('inserts the recent thread activity line before the discipline line when present', () => {
+    const text = queueAssignmentNotice({
+      handle: 'builder',
+      items: [{ taskNumber: 12, subject: 'Task' }],
+      activityExcerpt: 'lead: started the migration · builder: reviewed',
+    })
+    expect(text).toContain('Recent thread activity: lead: started the migration · builder: reviewed')
+    expect(text).toContain(QUEUE_DISCIPLINE_TEXT)
+    expect(text.indexOf('Recent thread activity')).toBeLessThan(text.indexOf(QUEUE_DISCIPLINE_TEXT))
+  })
+
+  it('omits the activity line when no excerpt is supplied', () => {
+    const text = queueAssignmentNotice({ handle: 'builder', items: [{ taskNumber: 12, subject: 'Task' }] })
+    expect(text).not.toContain('Recent thread activity')
+  })
+
+  it('carries the activity excerpt on every advance branch', () => {
+    const withNext = queueAdvanceNotice({
+      handle: 'builder', previous: { kind: 'done', taskNumber: 12 },
+      next: { taskNumber: 13, subject: 'Next' }, activityExcerpt: 'peer: replied',
+    })
+    expect(withNext).toContain('Recent thread activity: peer: replied')
+    const noNext = queueAdvanceNotice({
+      handle: 'builder', previous: { kind: 'release', taskNumber: 7 }, activityExcerpt: 'peer: replied',
+    })
+    expect(noNext).toContain('Recent thread activity: peer: replied')
+    expect(noNext).not.toContain(QUEUE_DISCIPLINE_TEXT)
+  })
+
+  it('carries the activity excerpt on the reassignment wake', () => {
+    const text = queueReassignedNotice({
+      handle: 'reviewer', byHandle: 'lead', task: { taskNumber: 9, subject: 'Review' },
+      activityExcerpt: 'lead: moved it',
+    })
+    expect(text).toContain('Recent thread activity: lead: moved it')
+    expect(text).toContain(QUEUE_DISCIPLINE_TEXT)
+  })
+})

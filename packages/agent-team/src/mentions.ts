@@ -88,6 +88,27 @@ export function unaddressedSendNoticeText(input: {
 }
 
 /**
+ * The context-injection pointer for one unaddressed send whose body names no
+ * Member: posted in the Team Assistant's voice into each Thread-active Member's
+ * own Channel, it quotes the sender's excerpt and names the Thread so a Member
+ * already active there gains the surrounding context without an explicit
+ * @-mention, a long delay, or a fresh Human prompt.
+ */
+export function threadActivityDigestNoticeText(input: {
+  readonly memberHandle: string
+  readonly senderName: string
+  readonly excerpt: string
+  readonly threadRef: string
+}): string {
+  const lines = [
+    `@${input.memberHandle} Thread activity digest: ${input.senderName} posted a message without naming any Member in a Thread you are active in:`,
+    `"${input.excerpt}"`,
+    `Open the Thread for context: ${input.threadRef}`,
+  ]
+  return lines.join('\n')
+}
+
+/**
  * Every `@Handle` occurrence in one body that names one of `handles`:
  * case-insensitive, on Unicode word boundaries, longest handle first, outside
  * code. Writing `@` is required: bare handles are ordinary words. This is the

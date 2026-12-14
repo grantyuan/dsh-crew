@@ -37,6 +37,7 @@
 | [`frontend-design/message-center.zh.md`](frontend-design/message-center.zh.md) | Human 的消息中枢：讨论行与消息行、共用筛选栏、行内回复与定位 | 修改消息中枢页面或其行 |
 | [`frontend-design/refresh-copy-accessibility.zh.md`](frontend-design/refresh-copy-accessibility.zh.md) | 刷新语义、文案、可访问性与演进 | 修改刷新行为、文案或可访问性 |
 | [`harness-navigation.zh.md`](harness-navigation.zh.md) | 本仓库与 `../deepseek-harness` 的查阅路线、源码入口、已知接入陷阱 | 不确定应该查哪个 Harness 文档/package/source 时 |
+| [`plans/2026-12-14-team-refine-design.zh.md`](plans/2026-12-14-team-refine-design.zh.md) | Team 精简波次设计：prompt、decision-model 工具、非阻塞 manager、上下文注入 | 审阅当前精简波次的设计决策 |
 
 ## 文档规则
 

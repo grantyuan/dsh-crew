@@ -58,6 +58,7 @@ export const AGENT_TEAM_TOOL_NAMES = Object.freeze([
   'team_topic',
   'no_more_remind',
   'team_assign_goal',
+  'team_decide',
   'context_rollover',
   'context_checkpoint',
   'context_timeline',
@@ -70,6 +71,13 @@ export const AGENT_TEAM_TOOL_NAMES = Object.freeze([
  * or preset-owned name.
  */
 export const MEMBER_PROMPT_SECTION_NAME = 'team:member-prompt'
+
+/**
+ * Section name the designated Leader's standing workflow guidance registers
+ * under. It is the Leader's non-blocking dispatch discipline, independent of
+ * any custom role paragraph: dispatch, end the turn, wake on Inbox notices.
+ */
+export const LEADER_PROMPT_SECTION_NAME = 'team:leader-prompt'
 
 /**
  * Names the section-drop seam refuses, fixed in one place for both the
@@ -86,6 +94,7 @@ export const MEMBER_PROMPT_SECTION_NAME = 'team:member-prompt'
  */
 const PROTECTED_PROMPT_SECTIONS: ReadonlySet<string> = new Set([
   MEMBER_PROMPT_SECTION_NAME,
+  LEADER_PROMPT_SECTION_NAME,
   CARRIED_PROMPT_SECTION_NAME,
   ...AGENT_TEAM_TOOL_NAMES.map(toolName => `tool:${toolName}`),
 ])
@@ -132,6 +141,20 @@ export function sectionToolMapping(
  * paragraph reads as the Member's own closing word.
  */
 export const MEMBER_PROMPT_SECTION_ORDER = 10300
+
+/**
+ * The Leader's guidance sits just before the custom role paragraph (10300) so
+ * the standing dispatch discipline frames whatever role paragraph follows.
+ */
+export const LEADER_PROMPT_SECTION_ORDER = 10290
+
+/**
+ * The designated Leader's non-blocking workflow: dispatch work and end the
+ * turn rather than holding the session thread, then wake on the Host's Inbox
+ * notices. Keeps the main thread free so Members can always message the
+ * Leader back.
+ */
+export const LEADER_PROMPT_GUIDANCE = 'Team Leader: dispatch work with team_message, team_queue, or team_assign_goal and then end your turn — never block the session thread waiting on a Member. Members answer in the Thread and the Host wakes you through Inbox notices, so route replies without polling; use team_watch to follow long-running work event-driven. Resolve a Member\'s open question with team_decide rather than holding the thread.'
 
 /** Copy a Remote-supplied capability overlay into owned frozen storage. */
 export function deepCopyCapabilities(capabilities: AgentTeamMemberCapabilities): AgentTeamMemberCapabilities {
@@ -211,6 +234,7 @@ export class MemberRuntime {
   private readonly skillProviderDisposals = new Map<AgentTeamMemberId, () => void>()
   /** Live per-Member custom role paragraph disposers; released with the Member's agent scope. */
   private readonly memberPromptSections = new Map<AgentTeamMemberId, () => void>()
+  private readonly memberLeaderPromptSections = new Map<AgentTeamMemberId, () => void>()
   /** Live per-Member section-drop waterfall disposers; released with the Member's agent scope. */
   private readonly memberSectionDrops = new Map<AgentTeamMemberId, () => void>()
   /** Live per-Member carried-prompt freeze disposers; released with the Member's agent scope. */
@@ -288,12 +312,22 @@ export class MemberRuntime {
   }
 
   /**
-   * Register one Member's custom role paragraph as a scoped prompt section on
-   * the freshly composed agent scope. Scoping is the isolation: the section
-   * joins only this Member's assembled prompt, never a sibling Member or an
-   * ordinary Session. A blank stored paragraph registers nothing.
+   * Register one Member's prompt sections on the freshly composed agent scope.
+   * A designated Leader always gets the standing non-blocking dispatch
+   * guidance; the custom role paragraph (when present) joins it as the
+   * Member's own closing word. Scoping is the isolation: both sections join
+   * only this Member's assembled prompt, never a sibling Member or an
+   * ordinary Session. A blank stored paragraph registers only the Leader
+   * guidance.
    */
   applyMemberPromptSection(agentCtx: Context, member: AgentTeamAgentMember): void {
+    if (member.leader === true) {
+      this.memberLeaderPromptSections.set(member.memberId, agentCtx.systemPrompt.section({
+        name: LEADER_PROMPT_SECTION_NAME,
+        order: LEADER_PROMPT_SECTION_ORDER,
+        text: LEADER_PROMPT_GUIDANCE,
+      }))
+    }
     const customPrompt = member.prompt?.customPrompt
     if (customPrompt === undefined || customPrompt.trim() === '') return
     this.memberPromptAppliedText.set(member.memberId, customPrompt)
@@ -311,12 +345,17 @@ export class MemberRuntime {
     this.applyMemberPromptSection(this.deps.liveMemberContext(member.memberId), member)
   }
 
-  /** Release one Member's custom role paragraph disposer; safe to call twice. */
+  /** Release one Member's prompt-section disposers (custom paragraph and Leader guidance); safe to call twice. */
   releaseMemberPromptSection(memberId: AgentTeamMemberId): void {
     const dispose = this.memberPromptSections.get(memberId)
     if (dispose !== undefined) {
       this.memberPromptSections.delete(memberId)
       dispose()
+    }
+    const leaderDispose = this.memberLeaderPromptSections.get(memberId)
+    if (leaderDispose !== undefined) {
+      this.memberLeaderPromptSections.delete(memberId)
+      leaderDispose()
     }
   }
 
@@ -563,6 +602,8 @@ export class MemberRuntime {
     this.memberRestrictions.clear()
     for (const dispose of this.memberPromptSections.values()) dispose()
     this.memberPromptSections.clear()
+    for (const dispose of this.memberLeaderPromptSections.values()) dispose()
+    this.memberLeaderPromptSections.clear()
     for (const dispose of this.memberSectionDrops.values()) dispose()
     this.memberSectionDrops.clear()
     for (const dispose of this.memberCarriedPrompts.values()) dispose()

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { AgentTeamGatewayConfig } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamDecisionModelConfig, AgentTeamGatewayConfig, AgentTeamModelSelection } from '@grantyuan/dsh-crew/types'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useHumanIdentity, type TeamHumanIdentityFace } from './human-identity.ts'
 import { EnvironmentCheck } from './EnvironmentCheck.tsx'
 import type { TeamEnvironmentSource } from './environment-check.ts'
 import { useAvatarImage } from './avatar-image.ts'
+import { ModelPickerField } from './TeamMemberEditor.tsx'
+import type { TeamSidebarProps } from './slots.ts'
 import css from './human-settings.module.css'
 
 /**
@@ -40,12 +42,27 @@ export interface HumanSettingsSectionInjected {
    * listener is doing now) and throw with the Host's own reason when refused.
    */
   gateway: TeamGatewayConfigFace
+  /**
+   * The deployment-wide Decision-model route the `team_decide` tool uses when a
+   * Member needs a recommendation. Reads and saves answer the Host's fresh view
+   * and throw with the Host's own reason when refused; an undefined choice
+   * clears the pin and the Host falls back to each caller's own model route.
+   */
+  decisionModel: TeamDecisionModelConfigFace
+  /** Host model catalog for the Decision-model picker; session-independent. */
+  loadModels: TeamSidebarProps['loadModels']
 }
 
 /** Read+write seat for the gateway's volatile settings row. */
 export interface TeamGatewayConfigFace {
   read: () => Promise<AgentTeamGatewayConfig>
   save: (patch: { enabled?: boolean; port?: number; token?: string }) => Promise<AgentTeamGatewayConfig>
+}
+
+/** Read+write seat for the deployment-wide Decision-model settings row. */
+export interface TeamDecisionModelConfigFace {
+  read: () => Promise<AgentTeamDecisionModelConfig>
+  save: (choice: AgentTeamModelSelection | undefined) => Promise<AgentTeamDecisionModelConfig>
 }
 
 export type HumanSettingsSectionProps =
@@ -143,6 +160,49 @@ export function HumanSettingsSection(props: HumanSettingsSectionProps) {
       setNotice(t('humanSettingsGatewayFailed', { message: error instanceof Error ? error.message : String(error) }))
     } finally {
       setSavingGateway(false)
+    }
+  }
+
+  // The Decision-model row loads once and then edits against the loaded view;
+  // the draft is null until the reader touches the picker, so a background
+  // refresh can never clobber what they are choosing.
+  const [decision, setDecision] = useState<AgentTeamDecisionModelConfig | undefined>(undefined)
+  const [decisionError, setDecisionError] = useState<string | null>(null)
+  const [decisionDraft, setDecisionDraft] = useState<AgentTeamModelSelection | undefined | null>(null)
+  const [savingDecision, setSavingDecision] = useState(false)
+  useEffect(() => {
+    let alive = true
+    props.decisionModel.read().then(view => {
+      if (alive) { setDecision(view); setDecisionError(null) }
+    }).catch(error => {
+      if (alive) setDecisionError(error instanceof Error ? error.message : String(error))
+    })
+    return () => { alive = false }
+  }, [props.decisionModel])
+
+  const decisionLoaded = (view: AgentTeamDecisionModelConfig): AgentTeamModelSelection | undefined =>
+    view.configured && view.provider !== undefined && view.model !== undefined
+      ? { provider: view.provider, model: view.model, ...(view.reasoningEffort === undefined ? {} : { reasoningEffort: view.reasoningEffort as NonNullable<AgentTeamModelSelection['reasoningEffort']> }) }
+      : undefined
+  const decisionCurrent = decisionDraft === null ? (decision === undefined ? undefined : decisionLoaded(decision)) : decisionDraft
+  const sameDecision = (a: AgentTeamModelSelection | undefined, b: AgentTeamModelSelection | undefined): boolean =>
+    a === undefined || b === undefined ? a === b
+      : a.provider === b.provider && a.model === b.model && (a.reasoningEffort ?? '') === (b.reasoningEffort ?? '')
+  const decisionDirty = decision !== undefined && decisionDraft !== null
+    && !sameDecision(decisionCurrent, decisionLoaded(decision))
+
+  const submitDecision = async (): Promise<void> => {
+    if (decision === undefined || decisionDraft === null || !decisionDirty || savingDecision) return
+    setSavingDecision(true)
+    setNotice(null)
+    try {
+      const saved = await props.decisionModel.save(decisionCurrent)
+      setDecision(saved)
+      setDecisionDraft(null)
+    } catch (error) {
+      setNotice(t('humanSettingsDecisionModelFailed', { message: error instanceof Error ? error.message : String(error) }))
+    } finally {
+      setSavingDecision(false)
     }
   }
 
@@ -335,6 +395,34 @@ export function HumanSettingsSection(props: HumanSettingsSectionProps) {
               onClick={() => { void submitGateway() }}
             >
               {savingGateway ? t('humanSettingsSaving') : t('humanSettingsGatewaySave')}
+            </Button>
+          </div>
+        </div>
+        <div className={`${css.row} ${css.decisionRow}`}>
+          <div className={css.rowText}>
+            <div className={css.title}>{t('humanSettingsDecisionModel')}</div>
+            <div className={css.desc}>{t('humanSettingsDecisionModelHint')}</div>
+            {decisionError !== null
+              ? <p className={css.notice} role="alert">{t('humanSettingsDecisionModelLoadFailed', { message: decisionError })}</p>
+              : decision === undefined
+                ? <p className={css.state} role="status">{t('humanSettingsLoading')}</p>
+                : null}
+          </div>
+          <div className={css.decisionControls}>
+            <ModelPickerField
+              model={decisionCurrent}
+              onModelChange={(choice) => { setDecisionDraft(choice) }}
+              loadModels={props.loadModels}
+              disabled={decision === undefined || savingDecision}
+              t={t}
+              defaultLabel={t('humanSettingsDecisionModelFollowDefault')}
+            />
+            <Button
+              variant="primary"
+              disabled={decision === undefined || decisionDraft === null || !decisionDirty || savingDecision}
+              onClick={() => { void submitDecision() }}
+            >
+              {savingDecision ? t('humanSettingsSaving') : t('humanSettingsDecisionModelSave')}
             </Button>
           </div>
         </div>

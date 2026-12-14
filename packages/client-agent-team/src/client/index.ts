@@ -54,6 +54,7 @@ import type {
   AgentTeamQueueReassignRequest,
   AgentTeamUpdateChannelRequest,
   AgentTeamUpdateMemberRequest,
+  AgentTeamModelSelection,
   AgentTeamViewRequest,
 } from '@grantyuan/dsh-crew/types'
 import agentTeamRemote from '@grantyuan/dsh-crew/remote'
@@ -621,6 +622,23 @@ function applyUi(ctx: ClientContext): void {
           return saved.value
         },
       },
+      decisionModel: {
+        read: async () => {
+          const read = await ctx.remote.agentTeam.decisionModelConfig()
+          if (!read.ok) throw new Error(read.error.message)
+          return read.value
+        },
+        save: async (choice: AgentTeamModelSelection | undefined) => {
+          const saved = await ctx.remote.agentTeam.setDecisionModelConfig(
+            choice === undefined
+              ? { provider: '', model: '', reasoningEffort: '' }
+              : { provider: choice.provider, model: choice.model, reasoningEffort: choice.reasoningEffort ?? '' }
+          )
+          if (!saved.ok) throw new Error(saved.error.message)
+          return saved.value
+        },
+      },
+      loadModels: sharedRemotes.loadModels,
       saveName: async (name: string) => {
         const saved = await ctx.remote.agentTeam.setHumanProfile({ name })
         if (!saved.ok) return saved.error.message

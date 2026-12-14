@@ -48,15 +48,16 @@ import { PRUNE_WINDOW_DAYS, PRUNE_WINDOW_TURNS, countLineageTurns, foldLineageUs
 import { applyTokenCostContext, memberTokenCostProjectionDefinition, type MemberTokenCostState } from './token-cost.ts'
 import { CURATE_MAX_TOKENS, CURATE_TIMEOUT_MS, buildCurateMessages, parseCurateProposal, type CuratePromptInput } from './member-prompt-curation.ts'
 import { DIGEST_MAX_TOKENS, DIGEST_MESSAGE_LIMIT, DIGEST_TIMEOUT_MS, buildDigestMessages, parseThreadDigest, type ThreadDigestMessage } from './thread-digest.ts'
+import { DECISION_MAX_TOKENS, DECISION_TIMEOUT_MS, buildDecideMessages, parseDecideProposal } from './decision-model.ts'
 import { listPrivateSkillNames } from './member-skills.ts'
-import { BlockAssembler, LlmError } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, LlmError, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { MemberSkillSelectionRef } from './member-skills.ts'
 import { classifyRecoverableError, RecoveryCoordinator, RECOVERY_MAX_CONSECUTIVE_ERRORS } from './recovery.ts'
 import { assistantPlainText, classifyAssistantResponse, classifyStoppedTurnTail, RESPONSE_GUARD_MAX_CONSECUTIVE, RESPONSE_GUARD_NOTICE_SUMMARY, ResponseGuardCoordinator, TEAM_SET_STATUS_TOOL_NAME } from './response-guard.ts'
 import { buildRelevanceJudge, CONTEXT_RELEVANCE_THRESHOLD, DISPATCH_HISTORY_MESSAGE_LIMIT, parseRelevanceScore, RELEVANCE_JUDGE_MAX_TOKENS, RELEVANCE_JUDGE_TIMEOUT_MS } from './context-relevance.ts'
 import { MemberSupervisor, supervisionResetNotice, SUPERVISION_FAILURE_WINDOW_MS, SUPERVISION_HUNG_MS, SUPERVISION_MAX_CONSECUTIVE_FAILURES, SUPERVISION_MAX_RESTART_ATTEMPTS, SUPERVISION_WINDOW_FAILURES, type MemberSupervisionState, type SupervisionTrigger } from './supervisor.ts'
 import { CONTINUATION_NUDGE_MARKER, TaskContinuationWatcher, continuationNudgeText, type ContinuationLeader, type ContinuationTask } from './continuation-watcher.ts'
-import { sanitizeQuotedText, unaddressedSendNoticeText } from './mentions.ts'
+import { sanitizeQuotedText, threadActivityDigestNoticeText, unaddressedSendNoticeText } from './mentions.ts'
 import { buildQuestionAnalysisMessages, looksLikeQuestion, parseQuestionAnalysis, QUESTION_ANALYSIS_MAX_TOKENS, QUESTION_ANALYSIS_TIMEOUT_MS } from './question-memory.ts'
 import { CompletionLiaison, INTERRUPT_PUSH_SUMMARY, LIAISON_REPORT_CHECK_MARKER, liaisonFeedbackText, liaisonReportCheckText, liaisonResumePushText, liaisonTaskPushText, reportCheckTargetHandle, type LiaisonInterrupt, type LiaisonLeader } from './completion-liaison.ts'
 import { TruncationEscalator, truncationAutoContinueText, truncationEscalationText, type TruncationLeader } from './truncation-escalation.ts'
@@ -113,6 +114,11 @@ import type {
   AgentTeamModelSelection,
   AgentTeamCreateChannelRequest,
   AgentTeamCreateChannelResult,
+  AgentTeamDecideRequest,
+  AgentTeamDecideResult,
+  AgentTeamDecisionModelConfig,
+  AgentTeamSetDecisionModelRequest,
+  AgentTeamSetDecisionModelResult,
   AgentTeamDiagnoseMemberRequest,
   AgentTeamDiagnoseMemberResult,
   AgentTeamEnvironmentRequest,
@@ -673,6 +679,15 @@ export interface Config {
   externalApiToken: Volatile<string | undefined>
   /** Bind address for the listener; empty keeps the loopback-only default. */
   externalApiBind: Volatile<string | undefined>
+  /**
+   * The deployment-wide Decision-model route for `team_decide` (see
+   * decisionModelSelection). Volatile like the gateway fields. Absent or empty
+   * provider+model means "follow the caller": the tool falls back to the calling
+   * Member's own current model route.
+   */
+  decisionModelProvider: Volatile<string | undefined>
+  decisionModelModel: Volatile<string | undefined>
+  decisionModelReasoningEffort: Volatile<string | undefined>
 }
 
 /** Host owner of the single Agent Team in one dshHome. */
@@ -4737,6 +4752,7 @@ export default class AgentTeam extends TypertRemoteService {
       await this.announceQueueNotice(request.workspaceId, channelRef, request.memberId, queueAssignmentNotice({
         handle: member.handle,
         items: placed.map(entry => ({ taskNumber: entry.task.taskNumber, subject: entry.task.subject, ...(entry.note === undefined ? {} : { note: entry.note }) })),
+        activityExcerpt: this.threadActivityExcerpt(placed[0]!.task.threadRef),
       }))
     } catch (error) {
       this.ctx.logger.warn(`agent-team: queue assignment notice was not delivered: ${error instanceof Error ? error.message : String(error)}`)
@@ -4747,7 +4763,8 @@ export default class AgentTeam extends TypertRemoteService {
   private async announceQueueAdvance(memberId: AgentTeamMemberId, workspaceId: WorkspaceId, channelRef: AgentTeamChannelRef,
     input: { readonly previous: { readonly kind: 'done' | 'release'; readonly taskNumber: number }
       readonly skipTaskRef?: AgentTeamTaskRef | undefined
-      readonly next?: { readonly taskNumber: number; readonly subject: string; readonly note?: string } | undefined }): Promise<void> {
+      readonly next?: { readonly taskNumber: number; readonly subject: string; readonly note?: string } | undefined
+      readonly threadRef?: AgentTeamThreadRef | undefined }): Promise<void> {
     try {
       const ledger = this.requireLedger()
       const member = ledger.getMember(memberId)
@@ -4756,6 +4773,7 @@ export default class AgentTeam extends TypertRemoteService {
         handle: member.handle,
         previous: input.previous,
         ...(input.next === undefined ? {} : { next: input.next }),
+        ...(input.threadRef === undefined ? {} : { activityExcerpt: this.threadActivityExcerpt(input.threadRef) }),
       }))
     } catch (error) {
       this.ctx.logger.warn(`agent-team: queue advance notice was not delivered: ${error instanceof Error ? error.message : String(error)}`)
@@ -4771,6 +4789,7 @@ export default class AgentTeam extends TypertRemoteService {
         handle: member.handle,
         byHandle,
         task: { taskNumber: result.entry.task.taskNumber, subject: result.entry.task.subject, ...(result.entry.note === undefined ? {} : { note: result.entry.note }) },
+        activityExcerpt: this.threadActivityExcerpt(result.entry.task.threadRef),
       }))
     } catch (error) {
       this.ctx.logger.warn(`agent-team: queue reassignment notice was not delivered: ${error instanceof Error ? error.message : String(error)}`)
@@ -5258,6 +5277,58 @@ export default class AgentTeam extends TypertRemoteService {
     if (ops.length !== 0) await settings.mutate(HUMAN_PROFILE_SETTINGS_NAMESPACE, ops)
     await this.reconcileExternalApi()
     return this.gatewayConfigForClient()
+  }
+
+  /**
+   * The deployment-wide Decision-model pin for `team_decide`, as a read-only
+   * view for the settings Client. `configured` is true only when both a
+   * provider and a model are pinned; otherwise the Host falls back to each
+   * Member's own current model route. Mirrors {@link gatewayConfigForClient}.
+   */
+  @Remote('decisionModelConfig')
+  decisionModelConfigForClient(): AgentTeamDecisionModelConfig {
+    const provider = this.config.decisionModelProvider.get()?.trim() ?? ''
+    const model = this.config.decisionModelModel.get()?.trim() ?? ''
+    const reasoningEffort = this.config.decisionModelReasoningEffort.get()?.trim() ?? ''
+    return Object.freeze({
+      ...(provider === '' ? {} : { provider }),
+      ...(model === '' ? {} : { model }),
+      ...(reasoningEffort === '' ? {} : { reasoningEffort }),
+      configured: provider !== '' && model !== '',
+    })
+  }
+
+  /**
+   * Overwrite the deployment-wide Decision-model pin — the same ownership
+   * story as {@link setGatewayConfig}: the pin is the Host row's own volatile
+   * Config, the schema supplies the shape, this method supplies the judgement
+   * (trim, keep provider and model consistent), and the settings service
+   * persists and applies the result live. An empty provider or model clears the
+   * pin so `team_decide` falls back to each Member's own route.
+   */
+  @Remote('setDecisionModelConfig')
+  async setDecisionModelConfig(request: AgentTeamSetDecisionModelRequest): Promise<AgentTeamSetDecisionModelResult> {
+    this.requireAccepting()
+    const settings = this.ctx.get('settings')
+    if (settings === undefined) throw new Error('the settings service is unavailable')
+    const nextProvider = (request.provider ?? this.config.decisionModelProvider.get() ?? '').trim()
+    const nextModel = (request.model ?? this.config.decisionModelModel.get() ?? '').trim()
+    const nextEffort = (request.reasoningEffort ?? this.config.decisionModelReasoningEffort.get() ?? '').trim()
+    if (request.provider !== undefined && typeof request.provider !== 'string') {
+      throw new Error('the decision-model provider must be a string')
+    }
+    if (request.model !== undefined && typeof request.model !== 'string') {
+      throw new Error('the decision-model model id must be a string')
+    }
+    if (request.reasoningEffort !== undefined && typeof request.reasoningEffort !== 'string') {
+      throw new Error('the decision-model reasoning effort must be a string')
+    }
+    const ops: SettingsPathOp[] = []
+    if (request.provider !== undefined) ops.push({ op: 'set', path: ['decisionModelProvider'], value: nextProvider })
+    if (request.model !== undefined) ops.push({ op: 'set', path: ['decisionModelModel'], value: nextModel })
+    if (request.reasoningEffort !== undefined) ops.push({ op: 'set', path: ['decisionModelReasoningEffort'], value: nextEffort })
+    if (ops.length !== 0) await settings.mutate(HUMAN_PROFILE_SETTINGS_NAMESPACE, ops)
+    return this.decisionModelConfigForClient()
   }
 
   /**
@@ -5773,6 +5844,72 @@ export default class AgentTeam extends TypertRemoteService {
     return pinned?.model ?? hostDefault()
   }
 
+  /**
+   * Agent-only Decision-model seam for the `team_decide` tool: one bounded
+   * decision question the calling Member answers itself so it can proceed
+   * without blocking the main session thread. Propose-only — it commits nothing
+   * to the ledger, the same ephemeral shape as the Thread digest and Prompt
+   * curation. The route resolves to the deployment-wide Decision model when the
+   * operator pinned one (`decisionModelSelection`), otherwise to the calling
+   * Member's own current model route, so the tool never fails for missing config.
+   */
+  async decideForAgent(agent: Agent, request: AgentTeamDecideRequest): Promise<AgentTeamDecideResult> {
+    const actor = this.memberCall(agent, request.workspaceId)
+    const llm = this.ctx.get('llm')
+    if (llm === undefined) throw new Error('no LLM service is available for the decision model')
+    const { system, messages } = buildDecideMessages({
+      question: request.question,
+      ...(request.options === undefined ? {} : { options: request.options }),
+      ...(request.context === undefined ? {} : { context: request.context }),
+    })
+    const selection = this.decisionModelSelection() ?? this.currentModelSelectionOf(actor.memberId)
+    const timeout = AbortSignal.timeout(DECISION_TIMEOUT_MS)
+    const assembler = new BlockAssembler()
+    try {
+      for await (const chunk of llm.stream({
+        provider: selection.provider,
+        model: selection.model,
+        messages: [...messages],
+        system,
+        maxTokens: DECISION_MAX_TOKENS,
+        signal: timeout,
+      })) assembler.push(chunk)
+    } catch (error) {
+      if (timeout.aborted) throw new Error('decision call was cancelled or timed out')
+      throw error
+    }
+    if (timeout.aborted) throw new Error('decision call was cancelled or timed out')
+    const finish = assembler.finish
+    if (finish.kind === 'error' || finish.kind === 'aborted') throw LlmError.fromFailure(finish.failure)
+    if (finish.kind === 'max-tokens') throw new Error('decision reply was truncated at the token cap')
+    const text = assembler.blocks().filter(block => block.type === 'text').map(block => block.text).join('')
+    const parsed = parseDecideProposal(text)
+    return Object.freeze({
+      choice: parsed.choice,
+      ...(parsed.rationale === undefined ? {} : { rationale: parsed.rationale }),
+      ...(parsed.confidence === undefined ? {} : { confidence: parsed.confidence }),
+      modelUsed: selection,
+    })
+  }
+
+  /**
+   * The deployment-wide Decision-model route for `team_decide`, or `undefined`
+   * when the operator has not pinned one. A pin exists only when both provider
+   * and model are non-empty; reasoningEffort rides along when set. With no pin
+   * the caller (`decideForAgent`) falls back to the Member's own route.
+   */
+  private decisionModelSelection(): AgentTeamModelSelection | undefined {
+    const provider = this.config.decisionModelProvider.get()
+    const model = this.config.decisionModelModel.get()
+    if (provider === undefined || provider.trim() === '' || model === undefined || model.trim() === '') return undefined
+    const effort = this.config.decisionModelReasoningEffort.get()
+    return Object.freeze({
+      provider: provider.trim(),
+      model: model.trim(),
+      ...(effort === undefined || effort.trim() === '' ? {} : { reasoningEffort: effort.trim() as ReasoningEffortId }),
+    })
+  }
+
   /** Return the existing bounded public Workspace discovery projection. */
   @Remote('view')
   view(request: AgentTeamViewRequest): AgentTeamView {
@@ -5843,6 +5980,7 @@ export default class AgentTeam extends TypertRemoteService {
           previous: { kind: request.action, taskNumber: ledger.taskNumberOf(request.taskRef, request.workspaceId) },
           skipTaskRef,
           next,
+          threadRef: result.value.task.threadRef,
         })
       }
     }
@@ -7637,14 +7775,23 @@ export default class AgentTeam extends TypertRemoteService {
       // opted-in Member the task starts; the switch-off default never does.
       for (const marker of outcome.directMarkers) this.scheduleAutoPruneSweep(marker.memberId)
     }
-    // A Human top-level send that named nobody lands out of band when the
-    // designated Leader sits outside this Channel: the ledger's implicit
-    // delivery only reaches Leaders who can hear the Channel, so the Host
-    // points the Leader at the send through their own Channel instead — the
-    // ordinary assistant voice, fire-and-forget, never blocking the reply.
-    if (actor.kind === 'human' && outcome.kind === 'committed' && outcome.directMarkers.every(marker => marker.memberId === AGENT_TEAM_HUMAN_MEMBER_ID || this.ledger?.getMember(marker.memberId) === undefined)) {
-      const leader = this.designatedLeaderOf(request.workspaceId)
-      if (leader !== undefined) void this.announceUnaddressedSend({ workspaceId: request.workspaceId, leader, body: outcome.message.body, threadRef: outcome.message.threadRef })
+    // A send that named no Member lands out of band: the ledger's implicit
+    // delivery only reaches Members who can hear the Channel, so the Host
+    // points the designated Leader at it (Human sends) and offers every
+    // Thread-active Member a digest through their own Channel — the ordinary
+    // assistant voice, fire-and-forget, never blocking the reply. This keeps
+    // context injection event-driven: a Member already active on the Thread
+    // gains the surrounding context without an @-mention, a polling delay, or
+    // a fresh Human prompt.
+    if (outcome.kind === 'committed' && outcome.directMarkers.every(marker => marker.memberId === AGENT_TEAM_HUMAN_MEMBER_ID || this.ledger?.getMember(marker.memberId) === undefined)) {
+      if (actor.kind === 'human') {
+        const leader = this.designatedLeaderOf(request.workspaceId)
+        if (leader !== undefined) void this.announceUnaddressedSend({ workspaceId: request.workspaceId, leader, body: outcome.message.body, threadRef: outcome.message.threadRef })
+      }
+      const senderName = actor.kind === 'human'
+        ? this.requireLedger().actorFor(AGENT_TEAM_HUMAN_MEMBER_ID).name
+        : actor.handle
+      void this.announceThreadActivityDigest({ workspaceId: request.workspaceId, threadRef: outcome.message.threadRef, senderName, body: outcome.message.body, senderMemberId: actor.kind === 'member' ? actor.memberId : undefined })
     }
     return outcome
   }
@@ -7875,6 +8022,52 @@ export default class AgentTeam extends TypertRemoteService {
     } catch (error) {
       this.ctx.logger.warn(`agent-team: unaddressed-send notice for leader '${input.leader.handle}' failed to post: ${error instanceof Error ? error.message : String(error)}`)
     }
+  }
+
+  /**
+   * The context-injection lane for one unaddressed send: every Member already
+   * active on the Thread (a Task holder or a follower) is offered a short digest
+   * through their own Channel, so they gain the surrounding context without an
+   * @-mention, a polling delay, or a fresh Human prompt. Fire-and-forget; a
+   * throw is logged because the send itself is already durable. The digest
+   * carries recipients, so it never re-enters the unaddressed path.
+   */
+  private async announceThreadActivityDigest(input: { readonly workspaceId: WorkspaceId; readonly threadRef: AgentTeamThreadRef; readonly senderName: string; readonly body: string; readonly senderMemberId?: AgentTeamMemberId | undefined }): Promise<void> {
+    try {
+      const ledger = this.requireLedger()
+      const recipients = ledger.threadActiveMembers(input.workspaceId, input.threadRef)
+        .filter(memberId => memberId !== input.senderMemberId)
+      if (recipients.length === 0) return
+      const excerpt = sanitizeQuotedText(input.body.slice(0, 200))
+      for (const memberId of recipients) {
+        const member = ledger.getMember(memberId)
+        if (member === undefined) continue
+        const channelRef = ledger.channelsForMember(memberId, input.workspaceId)[0]
+        if (channelRef === undefined) continue
+        await this.sendMessageAs(agentTeamAssistantActor(), {
+          requestId: randomUUID() as AgentTeamRequestId,
+          workspaceId: input.workspaceId,
+          channelRef,
+          body: threadActivityDigestNoticeText({ memberHandle: member.handle, senderName: input.senderName, excerpt, threadRef: input.threadRef }),
+          recipients: [memberId],
+          asTask: false,
+        })
+      }
+    } catch (error) {
+      this.ctx.logger.warn(`agent-team: thread activity digest was not delivered: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * A bounded one-line excerpt of a Thread's recent activity for a wake notice,
+   * so a Member woken by the queue also sees the surrounding conversation
+   * without a separate fetch. Returns undefined when the Thread has no messages
+   * yet; the caller omits the excerpt line rather than showing an empty one.
+   */
+  private threadActivityExcerpt(threadRef: AgentTeamThreadRef): string | undefined {
+    const activity = this.requireLedger().recentThreadActivity(threadRef, 3)
+    if (activity.length === 0) return undefined
+    return activity.map(entry => `${entry.sender}: ${entry.body}`).join(' · ').slice(0, 200)
   }
 
   /** Shared existing-Thread reply commit: same upload resolution and outcome emission. */

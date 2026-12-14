@@ -127,6 +127,22 @@
   color: var(--dsw-alias-state-business-primary);
 }
 
+/* The Decision-model row stacks its text above its controls like the gateway
+ * row: the model picker and its Save button group together and wrap as a unit
+ * on narrow columns. */
+.decisionRow {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.decisionControls {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 /* The Human's own face, drawn at the identity language's 40px seat: the
  * uploaded bytes when there are any, the business-tinted initial otherwise.
  * The static white is the platform's own white (`--dsw-static-*`), the same

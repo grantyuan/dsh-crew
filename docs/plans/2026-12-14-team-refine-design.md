@@ -1,3 +1,5 @@
+English | [中文](2026-12-14-team-refine-design.zh.md)
+
 # Team Refinement Wave — Design
 
 Date: 2026-12-14 · Status: proposed (implementation in progress) · Branch: feat/team-refine

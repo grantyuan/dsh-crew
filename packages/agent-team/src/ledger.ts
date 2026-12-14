@@ -1990,6 +1990,43 @@ export class AgentTeamLedger {
   }
 
   /**
+   * The enabled Members already active on one Thread: those holding an active
+   * Claim whose Task lives on it, plus those following it. This is the
+   * read-only input for offering an unaddressed send's context to the Members
+   * who would benefit without an explicit @-mention, a long delay, or a fresh
+   * Human prompt.
+   */
+  threadActiveMembers(workspaceId: WorkspaceId, threadRef: AgentTeamThreadRef): readonly AgentTeamMemberId[] {
+    const active = new Set<AgentTeamMemberId>()
+    for (const claim of this.state.claims.values()) {
+      if (claim.threadRef === threadRef && claim.state === 'active') active.add(claim.owner)
+    }
+    for (const memberId of this.state.attentionByThread.get(threadRef) ?? []) active.add(memberId)
+    return Object.freeze([...active].filter(memberId => {
+      const member = this.state.members.get(memberId)
+      return member !== undefined && member.state === 'enabled' && this.participatesIn(memberId, workspaceId)
+    }))
+  }
+
+  /**
+   * The most recent message facts on one Thread, oldest-first and capped: the
+   * lightweight source for a wake notice's "recent thread activity" excerpt.
+   * Senders render as the Human handle or the Member's handle so the excerpt
+   * reads as conversation without decoding refs.
+   */
+  recentThreadActivity(threadRef: AgentTeamThreadRef, limit = 3): readonly { readonly sender: string; readonly body: string }[] {
+    const messages = this.threadFacts(threadRef)
+      .filter((fact): fact is Extract<AgentTeamThreadFact, { kind: 'message' }> => fact.kind === 'message')
+      .slice(-limit)
+    return Object.freeze(messages.map(fact => Object.freeze({
+      sender: fact.message.sender === AGENT_TEAM_HUMAN_MEMBER_ID
+        ? this.humanDisplayHandle()
+        : this.state.members.get(fact.message.sender)?.handle ?? fact.message.sender,
+      body: fact.message.body,
+    })))
+  }
+
+  /**
    * The seed envelope of this Member's most recent rollover, when that
    * rollover was a checkpoint return: the recorded source Session, the
    * exclusive end of its seeded prefix, and the checkpoint ref. A fresh

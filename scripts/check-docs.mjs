@@ -112,6 +112,7 @@ const BLOCK_CHARACTER_CEILINGS = {
   'team-collaboration/memory-and-context.md': [581, 573],
   'team-collaboration/model-and-time.md': [530, 598],
   'team-collaboration/tools.md': [573, 564],
+  'plans/2026-12-14-team-refine-design.md': [450, 350],
 }
 
 const args = process.argv.slice(2)

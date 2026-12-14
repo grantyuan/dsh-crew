@@ -42,6 +42,14 @@ const INERT_ENVIRONMENT_SOURCE = {
 const GATEWAY_OFF = { enabled: false, port: 43110, token: '', bind: '127.0.0.1', listening: false }
 const GATEWAY_ON = { enabled: true, port: 43110, token: 'boot-secret', bind: '127.0.0.1', listening: true, boundPort: 43110 }
 
+/** The decision-model row's default seat: nothing pinned, so Members use their own model. */
+const DECISION_DEFAULT = { configured: false }
+/** One provider group so the model picker has something to render. */
+const MODEL_CATALOG = {
+  groups: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5' }] }],
+  failures: [],
+}
+
 /** Render the page with the faces a test cares about; the rest stay inert. */
 function renderSection(injected: Record<string, unknown> = {}) {
   const { identity } = identityWith()
@@ -57,6 +65,11 @@ function renderSection(injected: Record<string, unknown> = {}) {
       read: vi.fn(async () => GATEWAY_OFF),
       save: vi.fn(async () => GATEWAY_OFF),
     },
+    decisionModel: {
+      read: vi.fn(async () => DECISION_DEFAULT),
+      save: vi.fn(async () => DECISION_DEFAULT),
+    },
+    loadModels: vi.fn(async () => ({ ok: true as const, value: MODEL_CATALOG })),
     saveName: vi.fn(async () => undefined),
     uploadAvatar: vi.fn(async () => undefined),
     removeAvatar: vi.fn(async () => undefined),

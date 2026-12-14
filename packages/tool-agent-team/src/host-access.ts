@@ -28,7 +28,7 @@ export function member(agent: TeamToolAgent) {
 /** A collaboration address, never a cwd or Session switch. */
 export const workspaceParam = {
   type: 'string' as const,
-  description: 'Target Workspace id exactly as listed in your participation context or team_view. Required when you participate in more than one Workspace; only a sole participation can be inferred. This does not change your Session cwd.',
+  description: 'Target Workspace id exactly as listed in your participation context or team_view. Required only when you belong to multiple Workspaces; a sole membership is inferred. Does not change your Session cwd.',
 }
 
 /** Reject ambiguous routing before a tool reads facts or attempts a mutation. */
