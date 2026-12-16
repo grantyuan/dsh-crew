@@ -1229,6 +1229,8 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
   const [handle, setHandle] = useState(status.member.handle)
   const [description, setDescription] = useState(status.member.description)
   const [model, setModel] = useState<AgentTeamModelSelection | undefined>(status.member.model)
+  const [compressionModel, setCompressionModel] = useState<AgentTeamModelSelection | undefined>(status.member.compressionModel)
+  const [decisionModel, setDecisionModel] = useState<AgentTeamModelSelection | undefined>(status.member.decisionModel)
   const [fallbacks, setFallbacks] = useState<readonly AgentTeamModelSelection[]>(status.member.modelFallbacks ?? [])
   const [leader, setLeader] = useState(status.member.leader === true)
   const [promptOpen, setPromptOpen] = useState(false)
@@ -1274,7 +1276,7 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
   const capabilityChanged = 'capabilityScore' in capabilitySend
   const autoAssessmentChanged = autoAssessment !== (status.member.autoCapabilityAssessment === true)
   const dirty = handle.trim() !== status.member.handle || description.trim() !== status.member.description
-    || !sameModel(model, status.member.model) || leader !== storedLeader
+    || !sameModel(model, status.member.model) || !sameModel(compressionModel, status.member.compressionModel) || !sameModel(decisionModel, status.member.decisionModel) || leader !== storedLeader
     || policy !== (status.member.contextStartPolicy ?? 'continue') || parsedWindow !== status.member.contextWindow
     || JSON.stringify(fallbacks) !== JSON.stringify(status.member.modelFallbacks ?? [])
     || scheduleChanged
@@ -1290,6 +1292,8 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
       handle: normalizedHandle,
       description: normalizedDescription,
       ...(model === undefined ? {} : { model }),
+      ...(compressionModel === undefined ? {} : { compressionModel }),
+      ...(decisionModel === undefined ? {} : { decisionModel }),
       // The editor owns the backup list: an emptied list clears the pin
       // (absent-clears, like `model`), a non-empty one rides in order.
       ...(fallbacks.length === 0 ? {} : { modelFallbacks: fallbacks }),
@@ -1320,6 +1324,8 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
     const samePending = pendingRequest.current !== undefined && pendingRequest.current.memberId === payload.memberId
       && pendingRequest.current.handle === payload.handle && pendingRequest.current.description === payload.description
       && sameModel(pendingRequest.current.model, model)
+      && sameModel(pendingRequest.current.compressionModel, compressionModel)
+      && sameModel(pendingRequest.current.decisionModel, decisionModel)
       && JSON.stringify(pendingRequest.current.modelFallbacks ?? []) === JSON.stringify(fallbacks)
       && (pendingRequest.current.contextStartPolicy ?? 'continue') === policy
       && pendingRequest.current.contextWindow === parsedWindow
@@ -1356,6 +1362,8 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
           <Input className={createCss.input!} value={description} placeholder={t('agentDescriptionPlaceholder')} onChange={event => { setDescription(event.target.value); pendingRequest.current = undefined }} disabled={saving} />
         </label>
         <ModelPickerField model={model} onModelChange={choice => { pendingRequest.current = undefined; setModel(choice) }} loadModels={loadModels} disabled={saving} t={t} />
+        <ModelPickerField model={compressionModel} onModelChange={choice => { pendingRequest.current = undefined; setCompressionModel(choice) }} loadModels={loadModels} disabled={saving} t={t} fieldLabel={t('agentCompressionModel')} defaultLabel={t('agentCompressionModelFollowDefault')} />
+        <ModelPickerField model={decisionModel} onModelChange={choice => { pendingRequest.current = undefined; setDecisionModel(choice) }} loadModels={loadModels} disabled={saving} t={t} fieldLabel={t('agentDecisionModel')} defaultLabel={t('agentDecisionModelFollowDiagnosis')} />
         <ModelFallbackPickerField fallbacks={fallbacks} onChange={next => { pendingRequest.current = undefined; setFallbacks(next) }} primary={model} loadModels={loadModels} disabled={saving} t={t} />
         <ModelScheduleField
           draft={schedule}

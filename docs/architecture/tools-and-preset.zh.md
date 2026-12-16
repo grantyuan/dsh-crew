@@ -56,7 +56,7 @@ unit 自带 fork cut，seed 子代的继承前缀折叠回同一引用。换窗�
 
 恢复由日志派生：重启重放 pending 意图并完成换窗；落在 rollover 的 durable commit 与新 Session 激活之间的重启，会从 ledger 记录的上一 Session 重建 handoff——即使新 Session 在崩溃前从未落盘——且重建幂等（自身日志已含 handoff 的一代不再收到第二条）。重启后的 carried-input 重放是有界的：当前代一旦已开始自身 turn 即跳过重放（其携带输入已在运行中被投递或取代）；上一代 Session 不可读时，属日志损坏类（`corrupt session log`，Host 会修复 torn tail）或确定性格式拒绝类（`SessionFormatUnsupportedError`，重试无法改变结果）的以 warn 放行，缺失/IO 及未知原因仍 fail-closed——当前代一旦运行过，其激活不再受退役代可读性阻塞。Member Session 是否有 durable 持久内容，通过 session-persistence inspection 判定（会等待进行中的 retirement drain），绝不使用会与 suspend 终末 flush 竞争的裸元数据列表。
 
-上下文压力是第二个 Host 持有的 coordinator（`pressure-policy.ts`），且 Host 不盯上下文大小：该 coordinator 只剩 provider 溢出自救一条车道——provider 因上下文装不下而拒绝的请求，每次开放故障链获得一条有界 compact-and-retry，只有成功请求才重新武装；被路由 proxy 接管压缩的车道（`dsh_compaction_refused` 拒绝）从不尝试。
+上下文压力是第二个 Host 持有的 coordinator（`pressure-policy.ts`），且 Host 不盯上下文大小：该 coordinator 跑两条车道：provider 溢出自救——provider 因上下文装不下而拒绝的请求，每次开放故障链获得一条有界 compact-and-retry，只有成功请求才重新武装，被路由 proxy 接管压缩的车道（`dsh_compaction_refused` 拒绝）从不尝试——与基于比率的强制压缩，保留最近若干请求全文、总结其前内容（见 Memory, context pressure）。
 
 Member 按需读到的预算阈值（验收建议、`context_timeline`、checkpoint 回返守卫）从当前 route 自身的模型信息派生。Member 通过 `context_rollover` 与 `context_checkpoint` 自管上下文，仍然上浮的溢出交给 supervision 的故障计数。原地 compaction 绝不取消 owner，因此豁免于拒绝持有 running 或未上报 terminal jobs 的 rollover job guard。
 

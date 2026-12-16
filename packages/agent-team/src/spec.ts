@@ -189,6 +189,13 @@ const memberSchema = z.object({
   model: modelSelectionSchema.optional(),
   // Ledgers written before route failover existed omit the field.
   modelFallbacks: z.array(modelSelectionSchema).max(MEMBER_MODEL_FALLBACK_MAX).optional(),
+  // Ledgers written before the per-Member compression model existed omit the
+  // field; absent reads as "summarize with the Member's own route".
+  compressionModel: modelSelectionSchema.optional(),
+  // Ledgers written before the per-Member decision model existed omit the
+  // field; absent reads as "the token-error diagnosis falls through to the
+  // compression model, then to the Team Manager".
+  decisionModel: modelSelectionSchema.optional(),
   // Ledgers written before the time-interval schedule existed omit the field.
   modelSchedule: memberModelScheduleSchema.optional(),
   // Durable stop-run intent on the same window shape (with or without a

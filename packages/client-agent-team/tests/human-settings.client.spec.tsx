@@ -44,6 +44,8 @@ const GATEWAY_ON = { enabled: true, port: 43110, token: 'boot-secret', bind: '12
 
 /** The decision-model row's default seat: nothing pinned, so Members use their own model. */
 const DECISION_DEFAULT = { configured: false }
+/** The forced-compaction row's default seat: the Host's factory ratio. */
+const FORCED_DEFAULT = { ratio: 0.8 }
 /** One provider group so the model picker has something to render. */
 const MODEL_CATALOG = {
   groups: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5' }] }],
@@ -68,6 +70,10 @@ function renderSection(injected: Record<string, unknown> = {}) {
     decisionModel: {
       read: vi.fn(async () => DECISION_DEFAULT),
       save: vi.fn(async () => DECISION_DEFAULT),
+    },
+    forcedCompaction: {
+      read: vi.fn(async () => FORCED_DEFAULT),
+      save: vi.fn(async () => FORCED_DEFAULT),
     },
     loadModels: vi.fn(async () => ({ ok: true as const, value: MODEL_CATALOG })),
     saveName: vi.fn(async () => undefined),

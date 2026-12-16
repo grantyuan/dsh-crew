@@ -195,7 +195,7 @@ describe('Team agent surfaces', () => {
     // The agents panel is the readiness line: no page tab stands for the
     // overview, and the roster loads underneath the selector.
     expect(await b.view.findByText('builder')).toBeTruthy()
-    expect(b.view.getByRole('img', { name: '可用' })).toBeTruthy()
+    expect(b.view.getByRole('img', { name: '空闲' })).toBeTruthy()
     expect(b.view.getByRole('img', { name: '工作中' })).toBeTruthy()
     expect(b.view.getByRole('img', { name: '错误: model failed' })).toBeTruthy()
     expect(b.view.getByRole('img', { name: '不可用: preset missing' })).toBeTruthy()

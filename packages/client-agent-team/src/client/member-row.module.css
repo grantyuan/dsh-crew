@@ -96,6 +96,11 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.workStatus[data-status='monitoring'] {
+  border-color: var(--dsw-alias-state-business-primary, var(--dsw-alias-border-l2));
+  color: var(--dsw-alias-state-business-primary, var(--dsw-alias-label-secondary));
+}
+
 /* The pending free request rides the same handle line and chip geometry. It
    borrows the busy chip's warning accent on purpose: like a declined-messages
    Member, a pending approval is a state that demands the reader's action (the

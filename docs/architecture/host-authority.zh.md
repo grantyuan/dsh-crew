@@ -98,7 +98,7 @@ Team 是每个 DSH home 内唯一的协作域。append-only operation ledger 是
 ## Session 策略与上下文压力
 - Team 管理的 Agent sessions 使用显式 Team preset 和可信的 `danger-full-access` policy，这是面向可信 Workspace 的有意产品边界。
 - Host 激活 Member 时，会通过 session-title service 用其 handle 命名没有标题的 Member session，使普通 Session list 显示 Member identity。显式 rename 或任何已有 title 始终优先，命名失败不会导致 activation 失败。
-- 已接受 Task 的自动 compaction 已退役，且 Host 不再盯上下文大小：压力 coordinator 只剩 provider 溢出自救一条车道（见 Tools and preset）——对 provider 因上下文装不下而拒绝的请求，每次开放故障链给一条有界 compact-and-retry，只有成功请求才重新武装；被路由 proxy 接管压缩的车道从不尝试。Member 按需读到的一切——验收建议、`context_timeline` 工具、checkpoint 回返守卫——都按当前 route 定价，绝不参与请求决策。Pending/error bookkeeping 只在进程内维护；只有进入 transaction 的 compactions 才会写入 durable Session history，绝不写入 Team ledger。
+- 已接受 Task 的自动 compaction 已退役，且 Host 不再盯上下文大小：压力 coordinator 跑两条车道：provider 溢出自救——对 provider 因上下文装不下而拒绝的请求，每次开放故障链给一条有界 compact-and-retry，只有成功请求才重新武装，被路由 proxy 接管压缩的车道从不尝试——与基于比率的强制压缩，保留最近若干请求全文、总结其前内容；Host 另派生 `monitoring` projection 标记监督 live 子任务的 Member（见 Memory, context pressure）。Member 按需读到的一切——验收建议、`context_timeline` 工具、checkpoint 回返守卫——都按当前 route 定价，绝不参与请求决策。Pending/error bookkeeping 只在进程内维护；只有进入 transaction 的 compactions 才会写入 durable Session history，绝不写入 Team ledger。
 - Supervision 的进度判定只有纯故障计数（见 Lifecycle 与通知）：连续 3 次 `agent/error` 且中间没有任何干净回合，即开启强制链的 fresh-context 重置——identity、固定设置与 private memory 完好——没有任何上下文专属的分类或快车道。
 
 ## 私有记忆、归档与身份效应

@@ -62,7 +62,7 @@ Carried-input replay after a restart is bounded: a current generation that alrea
 
 Whether a Member Session has durable persisted content is decided through session-persistence inspection (which awaits in-flight retirement drains), never a bare metadata listing that races a suspend's final flush.
 
-Context pressure is a second Host-owned coordinator (`pressure-policy.ts`), and the Host does not police context size: the coordinator's only lane is the provider-overflow rescue — a request the provider refuses because the context no longer fits its route earns one bounded compact-and-retry per open failure chain, re-armed only by a successful request, and a lane whose routed proxy owns compression (the `dsh_compaction_refused` rejection) never attempts it.
+Context pressure is a second Host-owned coordinator (`pressure-policy.ts`), and the Host does not police context size: the coordinator runs two lanes — the provider-overflow rescue, where a request the provider refuses because the context no longer fits its route earns one bounded compact-and-retry per open failure chain, re-armed only by a successful request, and a lane whose routed proxy owns compression (the `dsh_compaction_refused` rejection) never attempts it; and the ratio-based forced compaction keeping the last requests verbatim near the window's share (see Memory, context pressure).
 
 The budget thresholds the Member reads on demand (acceptance advice, `context_timeline`, the checkpoint-return guard) derive from the live route's own model information. A Member manages its context itself through `context_rollover` and `context_checkpoint`, and an overflow that surfaces anyway feeds the supervision failure streak.
 

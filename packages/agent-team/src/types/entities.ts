@@ -399,6 +399,25 @@ export interface AgentTeamAgentMember {
    * written before the fallback existed omit the field.
    */
   readonly modelFallbacks?: readonly AgentTeamModelSelection[] | undefined
+  /**
+   * The route that writes this Member's context-compaction summary. Absent
+   * means "follow the Member's own route" — the working model summarizes its
+   * own history, which is what every Member did before this field existed.
+   * Set it to spend the summary on a cheaper or stronger model without
+   * touching the route the Member works on; the setting covers every
+   * compaction path (Human-initiated, the Member's own /compact, and the
+   * Host's forced reduction). Members written before the field existed omit
+   * it.
+   */
+  readonly compressionModel?: AgentTeamModelSelection | undefined
+  /**
+   * The route the Team Assistant's token-length-error diagnosis consults
+   * first when this Member fails past the model's token limit. Absent means
+   * the diagnosis falls through to the compression model, and with that
+   * unset too the question goes straight to the Team Manager. Default empty
+   * by design: Members written before the field existed omit it.
+   */
+  readonly decisionModel?: AgentTeamModelSelection | undefined
   /** Durable capability intent; see AgentTeamMemberCapabilities. */
   readonly capabilities?: AgentTeamMemberCapabilities | undefined
   /** Durable prompt-shaping intent; see AgentTeamMemberPromptProfile. */
@@ -507,6 +526,15 @@ export interface AgentTeamAgentMemberStatus {
    * AgentTeamCapabilityWarning); empty while capabilities resolve cleanly.
    */
   readonly capabilityWarnings?: readonly AgentTeamCapabilityWarning[] | undefined
+  /**
+   * Derived supervision state: true while the Member is not actively running a
+   * turn but still owns live child work (a Team background job, a Session-owned
+   * background job, or a running subagent). It lets a Client tell "idle but
+   * monitoring running children" apart from genuinely idle; it is a projection
+   * only — never persisted, and the declared `workStatus` vocabulary is
+   * unchanged.
+   */
+  readonly monitoring?: boolean | undefined
 }
 
 /** Which action actually helps an unavailable or erroring Member; the diagnostic's policy axis. */

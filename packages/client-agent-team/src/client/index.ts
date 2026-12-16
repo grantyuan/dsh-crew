@@ -638,6 +638,18 @@ function applyUi(ctx: ClientContext): void {
           return saved.value
         },
       },
+      forcedCompaction: {
+        read: async () => {
+          const read = await ctx.remote.agentTeam.forcedCompactionConfig()
+          if (!read.ok) throw new Error(read.error.message)
+          return read.value
+        },
+        save: async (ratio: number) => {
+          const saved = await ctx.remote.agentTeam.setForcedCompactionConfig({ ratio })
+          if (!saved.ok) throw new Error(saved.error.message)
+          return saved.value
+        },
+      },
       loadModels: sharedRemotes.loadModels,
       saveName: async (name: string) => {
         const saved = await ctx.remote.agentTeam.setHumanProfile({ name })

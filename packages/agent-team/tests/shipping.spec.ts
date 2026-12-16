@@ -248,7 +248,7 @@ describe('Agent Team shipping contract', () => {
     expect(preset).toContain('the bundled `member-memory-manager` skill')
     const toolSource = await readFile(resolve(root, 'packages/tool-agent-team/src/index.ts'), 'utf8')
     expect([...toolSource.matchAll(/name: '(team_[a-z]+)'/g)].map(match => match[1])).toEqual([
-      'team_inbox', 'team_thread', 'team_message', 'team_claim', 'team_view', 'team_supervise', 'team_watch', 'team_rate', 'team_job', 'team_queue', 'team_topic',
+      'team_inbox', 'team_thread', 'team_message', 'team_claim', 'team_view', 'team_supervise', 'team_watch', 'team_rate', 'team_job', 'team_queue', 'team_topic', 'team_decide',
     ])
     // Validation errors teach the same two token surfaces as the descriptions,
     // never a single-source story.
@@ -258,7 +258,7 @@ describe('Agent Team shipping contract', () => {
     // message, so the contract is visible at composition time, not only in the
     // per-turn persona.
     expect(toolSource).toContain('Mention the Human only when they must know or decide')
-    expect(toolSource).toContain('mechanical detail follows below')
+    expect(toolSource).toContain('lead with the conclusion or state')
 
     const manifest = JSON.parse(manifestText) as {
       name: string

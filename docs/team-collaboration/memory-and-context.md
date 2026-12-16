@@ -8,17 +8,25 @@ English | [中文](memory-and-context.zh.md)
 Upkeep craft (what earns a line, the three tiers, compaction and demotion) is owned by the bundled `member-memory-manager` core skill, on the same pattern as skill craft in `member-skill-manager`; the persona carries only the resident rule that the index stays bounded and that detail lives in the note it names, and a Member's first-run `memory.md` scaffold states the same sections.
 
 ## Context pressure ownership
-The Host does not police a Member's context size. A Member manages its own context through `context_rollover` and `context_checkpoint`; besides the provider-overflow rescue below and the Member's own explicit choice, the Host runs no compaction on its behalf.
+The Host does not police a Member's context size. A Member manages its own context through `context_rollover` and `context_checkpoint`; besides the provider-overflow rescue below, the ratio-based forced compaction, and the Member's own explicit choice, the Host runs no compaction on its behalf.
 
 The budget thresholds the Member reads on demand — the `contextAdvice` section on an unread accept read, the `context_timeline` tool, and the checkpoint-return guard — still derive from the Member's live routed selection (the selection captured for the current step when it entered prompt assembly, its current selection otherwise) resolved through the LLM service, priced from the route's own model information rather than fixed product caps.
 
 The hard limit is the context window minus an output reserve (the route's disclosed default per-request output cap, floored at 16K), and the handoff budget subtracts a further handoff reserve of `max(8K, 4% of the window)`.
 
+Forced compaction adds the Team's ratio-based reduction trigger: once a Member's measured usage reaches the configured share of its routed model's window — the deployment-wide ratio, default `0.8` — the Host forces one reduction that keeps the most recent three requests verbatim and summarizes everything before them.
+
+The trigger is bounded to one forced compaction per pressure episode, re-armed by a successful assistant response or by usage falling back below the ratio, because each surface rewrite invalidates the provider's prompt cache; a ratio outside `(0, 1]` disables it.
+
+The same keep-recent reduction is the reactive path the token-length error diagnosis calls for a Member without an explicit `compressionModel`, letting the Member-scoped engine resolve the summarizer to the Member's own routed model.
+
+A derived `monitoring` projection rides the same Host-side Member state for the Client's roster: true while a Member is not actively running a turn but still owns live child work — a Team background job, a Session-owned background job, or a running subagent — so the Client can tell "idle but supervising" apart from genuinely idle; it is a projection only, never persisted, and the declared work-status vocabulary is unchanged.
+
 Supervision's whole progress judgment is the plain failure streak: three consecutive `agent/error` turns with no clean turn between them open the coercion chain's fresh-context reset — the Member keeps its identity, private memory, and Channels, and re-orients from them. No failure diagnostic is classified: the rolling-window failure-rate lane, the abnormal-stop bring-up budget, and the hung-Member detection keep their own lanes beside the streak.
 
 A provider context-overflow refusal gets one bounded compact-and-retry sequence per open failure chain before surfacing, re-armed only by a successful request — each surface rewrite invalidates the provider's prompt cache, so a compaction loop would re-prefill the whole context per request. A lane whose routed proxy owns compression (the `dsh_compaction_refused` rejection) never retries: its overflows surface as ordinary failures for the streak to judge.
 
-A route whose window cannot be measured is an explicit rejection, never a silent over-limit submission. Accepted-Task auto compaction is retired: the overflow rescue is the only Host compaction trigger besides the Member's own explicit choice.
+A route whose window cannot be measured is an explicit rejection, never a silent over-limit submission. Accepted-Task auto compaction is retired: the overflow rescue, the ratio-based forced compaction, and the Member's own explicit choice are the Host compaction triggers.
 
 ## Interrupt stack and continuation
 The pending-interrupt stack is the durable memory of interrupted work: one Host operation pair (`team/member-interrupt-recorded`, `team/member-interrupt-resolved`) on the same append-only ledger, projected into a per-Member LIFO stack of at most eight pending entries, one per checkpoint anchor. An entry pins a resolved checkpoint ref plus a bounded label and `incompleteState`; the full working state never enters the ledger — it stays in the Member's Session log and private memory, and the entry is only the resume pointer.

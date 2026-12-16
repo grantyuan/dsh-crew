@@ -36,7 +36,7 @@ export function TeamMemberIdentity({ status, name, className, t }: {
     <span className={className === undefined ? css.copy : `${css.copy} ${className}`}>
       <span className={css.handle}>
         <strong>{name ?? `@${status.member.handle.replace(/^@/, '')}`}{status.member.leader === true && <small className={css.leader}>{t('leaderBadge')}</small>}</strong>
-        <WorkStatusChip member={status.member} presence={status.presence} t={t} />
+        <WorkStatusChip member={status.member} presence={status.presence} monitoring={status.monitoring} t={t} />
         {status.member.freeRequest !== undefined && <FreeRequestMarker name={status.member.handle.replace(/^@/, '')} t={t} />}
       </span>
       <small>{status.member.description}</small>
@@ -68,12 +68,13 @@ function FreeRequestMarker({ name, t }: {
  * projection reports a live turn (`presence: 'working'`), it overlays the
  * declared state; otherwise the chip shows what the Member declared.
  */
-function WorkStatusChip({ member, presence, t }: {
+function WorkStatusChip({ member, presence, monitoring, t }: {
   readonly member: AgentTeamClientMemberStatus['member']
   readonly presence: AgentTeamClientMemberStatus['presence']
+  readonly monitoring: AgentTeamClientMemberStatus['monitoring']
   readonly t: TeamSidebarProps['t']
 }) {
-  const status = memberWorkStatus(presence, member.workStatus)
+  const status = memberWorkStatus(presence, member.workStatus, monitoring)
   return <small className={css.workStatus} data-status={status}>{workStatusLabel(status, t)}</small>
 }
 

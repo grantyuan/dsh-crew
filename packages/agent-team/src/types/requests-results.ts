@@ -88,6 +88,17 @@ export interface AgentTeamAddMemberRequest {
   readonly model?: AgentTeamModelSelection
   /** Ordered backup routes for automatic failover; absent or empty disables it. */
   readonly modelFallbacks?: readonly AgentTeamModelSelection[]
+  /**
+   * Route that writes this Member's compaction summaries. Absent means the
+   * Member summarizes its own history with its own working route.
+   */
+  readonly compressionModel?: AgentTeamModelSelection
+  /**
+   * Route the token-length-error diagnosis judges with first. Absent means
+   * the diagnosis falls through to the compression model, then to the Team
+   * Manager.
+   */
+  readonly decisionModel?: AgentTeamModelSelection
   /** Time-interval model-routing intent; see AgentTeamMemberModelSchedule. Absent means no schedule. */
   readonly modelSchedule?: AgentTeamMemberModelSchedule
   /** Durable capability intent; see AgentTeamMemberCapabilities. */
@@ -167,6 +178,16 @@ export interface AgentTeamUpdateMemberRequest {
   readonly model?: AgentTeamModelSelection
   /** Absent clears the backup-route list back to no failover, matching `model`. */
   readonly modelFallbacks?: readonly AgentTeamModelSelection[]
+  /**
+   * Absent clears the compression-model override back to "summarize with the
+   * Member's own working route", matching `model`.
+   */
+  readonly compressionModel?: AgentTeamModelSelection
+  /**
+   * Absent clears the decision-model override back to "fall through to the
+   * compression model, then to the Team Manager", matching `model`.
+   */
+  readonly decisionModel?: AgentTeamModelSelection
   /**
    * Absent clears the time-interval schedule back to no routing intent,
    * matching `model`. Editing the schedule never switches the live route by
@@ -1762,6 +1783,22 @@ export interface AgentTeamSetDecisionModelRequest {
 }
 
 export type AgentTeamSetDecisionModelResult = AgentTeamDecisionModelConfig
+
+/** The deployment-wide forced-compaction ratio, as read back for the settings
+ * page. `ratio` is the share (0, 1] of a Member's routed model context window
+ * that forces one proactive reduction; the reduction keeps the most recent
+ * requests verbatim. A value outside (0, 1] disables the proactive trigger. */
+export interface AgentTeamForcedCompactionConfig {
+  readonly ratio: number
+}
+
+/** Human request to set the global forced-compaction ratio. An omitted ratio is
+ * left unchanged. A value outside (0, 1] disables the proactive trigger. */
+export interface AgentTeamSetForcedCompactionRequest {
+  readonly ratio?: number
+}
+
+export type AgentTeamSetForcedCompactionResult = AgentTeamForcedCompactionConfig
 
 /** Member request for the `team_decide` tool: one bounded decision question the
  * Member answers itself so it can proceed without blocking the main session thread.

@@ -106,6 +106,14 @@ export const HUMAN_PROFILE_SETTINGS_SCHEMA = z.object({
   decisionModelProvider: z.string().volatile(),
   decisionModelModel: z.string().volatile(),
   decisionModelReasoningEffort: z.string().volatile(),
+  /**
+   * The global forced-compaction ratio: the share of a Member's routed model's
+   * context window that, once reached, forces one proactive reduction keeping the
+   * most recent requests verbatim. Volatile like the gateway fields, so an edit
+   * reaches the running Host live. A value outside (0, 1] disables the proactive
+   * trigger; the Member then manages its own context as before.
+   */
+  forcedCompactionRatio: z.number().default(0.8).volatile(),
 })
 
 /** Normalize one candidate display name the way Member handles normalize. */

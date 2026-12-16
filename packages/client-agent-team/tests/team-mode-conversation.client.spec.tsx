@@ -819,6 +819,10 @@ describe('Team conversation surfaces', () => {
     expect(b.view.getByRole('button', { name: '对话' })).toBeTruthy()
     expect(b.view.getByRole('button', { name: '频道' })).toBeTruthy()
     expect(b.view.queryByRole('button', { name: '新建工作区' })).toBeNull()
+    // The member rows (and their session selectors) stream in after the rail
+    // opens; settle them before the chrome snapshot so the capture is stable
+    // under load instead of racing the roster's first paint.
+    await waitFor(() => { expect(b.view.getAllByRole('button', { name: /打开 .+ 的会话/ }).length).toBeGreaterThan(0) })
     expect(normalizeSidebarChrome(b.view.container)).toMatchSnapshot()
 
     await b.team.dispose()

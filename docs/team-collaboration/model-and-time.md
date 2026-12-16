@@ -32,6 +32,13 @@ The baseline folds from the Member Session's own events, so restart, resume, and
 
 Time never drives Task semantics: no deadlines, SLAs, or staleness-driven state changes exist. The Host's coordination passes (supervision, idle continuation, the model schedule — see Host authority) watch health, idleness shape, and routing windows, not Task timing.
 
+## Task-specific model routing
+
+Two optional pins let a Member route one kind of work to a different model than the one it works on; both ride the Member entity and edit through the same `updateMember` Remote, and both default to empty so a Member written before the fields existed keeps the follow-the-own-route behavior:
+
+- `compressionModel` — the route that writes this Member's context-compaction summary. Absent means the working model summarizes its own history; set it to spend the summary on a cheaper or stronger model without touching the route the Member works on. The pin covers every compaction path — Human-initiated, the Member's own `/compact`, and the Host's forced reduction.
+- `decisionModel` — the route the Team Assistant's token-length-error diagnosis consults first when this Member fails past the model's token limit. Absent means the diagnosis falls through to the compression model, and with that unset too the question goes straight to the Team Manager.
+
 ## Time-interval model routing
 
 A Member may carry a `modelSchedule`: an ordered list of daily `HH:MM` windows in the Team coordination zone UTC+8, each demanding one provider route. Windows resolve in list order — the first covering window wins — a window whose end is at or before its start wraps past midnight, and hours no window covers (or a disabled schedule) leave the Member on its pinned model.

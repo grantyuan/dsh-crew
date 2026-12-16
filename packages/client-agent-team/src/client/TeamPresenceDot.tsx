@@ -7,24 +7,29 @@ import css from './presence.module.css'
 
 /**
  * The Member's work-status value for the row: a live turn (`presence: 'working'`)
- * overrides the declared state, exactly as the work-status chip does. Both the
- * avatar badge label and the chip read this, so the two surfaces cannot drift.
+ * overrides the declared state, and the derived `monitoring` flag (idle but
+ * supervising a live child) overrides the declared idle/waiting state — both
+ * exactly as the work-status chip does. Both the avatar badge label and the
+ * chip read this, so the two surfaces cannot drift.
  */
 export function memberWorkStatus(
   presence: AgentTeamClientMemberStatus['presence'],
   workStatus: AgentTeamMemberWorkStatus | undefined,
-): AgentTeamMemberWorkStatus {
-  return presence === 'working' ? 'working' : workStatus ?? 'idle'
+  monitoring?: boolean,
+): AgentTeamMemberWorkStatus | 'monitoring' {
+  if (presence === 'working') return 'working'
+  if (monitoring === true) return 'monitoring'
+  return workStatus ?? 'idle'
 }
 
 /** The human label for a work-status value, mirroring the chip's key scheme. */
-export function workStatusLabel(workStatus: AgentTeamMemberWorkStatus, t: TeamSidebarProps['t']): string {
+export function workStatusLabel(workStatus: AgentTeamMemberWorkStatus | 'monitoring', t: TeamSidebarProps['t']): string {
   return t(`workStatus${workStatus.charAt(0).toUpperCase()}${workStatus.slice(1)}` as 'workStatusIdle')
 }
 
 export function presenceLabel(status: AgentTeamClientMemberStatus, t: TeamSidebarProps['t']): string {
   const label = status.presence === 'available' || status.presence === 'working'
-    ? workStatusLabel(memberWorkStatus(status.presence, status.member.workStatus), t)
+    ? workStatusLabel(memberWorkStatus(status.presence, status.member.workStatus, status.monitoring), t)
     : status.presence === 'error' ? t('statusError') : t('statusUnavailable')
   return status.diagnostic === undefined ? label : `${label}: ${diagnosticText(status)}`
 }

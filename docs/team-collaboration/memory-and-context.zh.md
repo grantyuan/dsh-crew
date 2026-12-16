@@ -6,15 +6,19 @@
 `memory.md` 是有界路由索引而非仓库：只装身份与职责、必须每步生效的长期规则、当前在手，以及每个主题簇一行；`notes/` 按需读取、从不注入。成员把索引常态保持在 8 KiB 以内、硬顶 16 KiB——超过硬顶索引整块不再注入，注入块始终自带用量。维护手艺（什么配得上一行、三层结构、压实与降级）归内置 `member-memory-manager` core skill，与 skill 写作归 `member-skill-manager` 同一套路；persona 只常驻「索引必须有界、细节留在它点名的那篇笔记里」这一条，成员首次生成的 `memory.md` 脚手架陈述同样的小节。
 
 ## 上下文压力归属
-Host 不再盯 Member 的上下文大小。Member 通过 `context_rollover` 与 `context_checkpoint` 自管上下文；除下述 provider 溢出自救与 Member 自己的显式选择外，Host 不再代它执行任何 compaction。
+Host 不再盯 Member 的上下文大小。Member 通过 `context_rollover` 与 `context_checkpoint` 自管上下文；除下述 provider 溢出自救、基于比率的强制压缩与 Member 自己的显式选择外，Host 不再代它执行任何 compaction。
 
 Member 按需读到的预算阈值——未读验收读上的 `contextAdvice` 段、`context_timeline` 工具、checkpoint 回返守卫——仍从该 Member 的 live routed selection 派生（当前 step 已进入 prompt assembly 时取其捕获的 selection，否则取 current selection），经 LLM 服务解析，完全由该 route 自身的模型信息定价、不套固定产品封顶：硬上限 = 上下文窗口 − 输出 reserve（该 route 披露的默认单请求输出上限，未披露按下限 16K），handoff 预算在此之上再减一道 handoff reserve（`max(8K, 窗口 4%)`）。
+
+强制压缩（Forced compaction）为 Team 增加了基于比率的缩减触发器：一旦 Member 的实测用量达到其所路由模型窗口的配置比例——全局比率，缺省 `0.8`——Host 即强制一次缩减，逐字保留最近三个请求并总结其之前的全部内容。该触发器每个压力 episode 有界一次，由一次成功的 assistant 响应或用回落到比率以下重新武装，因为每次 surface 重写都会击穿 provider prompt cache；`(0, 1]` 之外的比率会禁用它。
+
+同一条 keep-recent 缩减也是 token-length-error 诊断对未显式设置 `compressionModel` 的 Member 的响应式路径，让 Member 作用域的引擎把总结器解析到 Member 自身的路由模型。一个派生的 `monitoring` projection 随同一份 Host 侧 Member 状态进入 Client 的 roster：当 Member 没有主动运行 turn 但仍拥有 live 子工作——Team 后台 job、Session 拥有的后台 job、或运行中的 subagent——时为 true，让 Client 能区分"空闲但在监督"与真正空闲；它只是 projection、绝不持久化，declared work-status 词汇不变。
 
 Supervision 的进度判定只有纯故障计数：连续 3 次 `agent/error` 且中间没有任何干净 turn，即开启强制链的 fresh-context 重置——Member 保住自己的 identity、private memory 与 Channels，并据此重新定位。失败诊断不做任何分类；滚动窗口失败率车道、abnormal-stop 拉起预算、hung 检测与连续失败计数各走各的车道。
 
 Provider 的 context-overflow 拒绝在每次开放故障链上获得一条有界的 compact-and-retry 序列再上浮，且只有成功请求才重新武装——每次 surface 重写都会击穿 provider prompt cache，压不下去的循环只会每请求重灌整份上下文。被路由 proxy 接管压缩的车道（`dsh_compaction_refused` 拒绝）永不重试：溢出作为普通失败交给计数判定。
 
-无法测量窗口的 route 显式拒绝，绝不静默超限提交。已接受 Task 的自动 compaction 已退役：除 Member 自己的显式选择外，溢出自救是 Host 唯一的 compaction 触发器。
+无法测量窗口的 route 显式拒绝，绝不静默超限提交。已接受 Task 的自动 compaction 已退役：溢出自救、基于比率的强制压缩、以及 Member 自己的显式选择是 Host 的 compaction 触发器。
 
 Memory 不是 authority：它可能过时，不能覆盖 Workspace instructions、direct Human input 或 durable Team facts。Member 只能记录已验证且持久的知识，不得记录 credentials、sensitive data、guesses、chat logs、其他 Members' memory，或 ledger 已拥有的 facts。
 

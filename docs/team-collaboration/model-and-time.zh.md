@@ -24,6 +24,13 @@ Agent 只能读取或修改其已参与 Workspace 中的 Channels，且仍需是
 
 内置的 `@deepseek-ai/dsh-time-context` 保持不挂载，因为其 browser-zone 策略会让后台唤醒的 Member 向不存在的用户确认日期。 时间绝不驱动 Task 语义：不存在 deadline、SLA 或按陈旧度的状态变更；Host 的协调 pass（supervision、idle continuation 与 model schedule——见 Host authority）观察的是健康、空闲形态与路由时间窗，而非 Task 时间。
 
+## 任务特定模型路由
+
+两个可选的 pin 让 Member 把某一种工作路由到与其工作模型不同的模型；两者都随 Member entity 携带、经同一个 `updateMember` Remote 编辑，且都缺省为空，因此早于这些字段写入的 Member 保持跟随自身路由的行为：
+
+- `compressionModel` —— 为该 Member 的上下文压缩摘要执笔的路由。缺省意味着由工作模型总结自己的历史；设置它即可把摘要花销放在更便宜或更强的模型上，而不触碰 Member 工作的路由。该 pin 覆盖每条压缩路径——Human 发起、Member 自己的 `/compact`、以及 Host 的强制缩减。
+- `decisionModel` —— 当该 Member 失败并超出模型 token 上限时，Team Assistant 的 token-length-error 诊断最先咨询的路由。缺省意味着诊断落到 compression model，若它也未设置则问题直接交给 Team Manager。
+
 ## 时间区间模型路由
 
 Member 可以携带 `modelSchedule`：一组按顺序解析的每日 `HH:MM` 时间窗（Team 协调时区 UTC+8），每个窗口指定一条 provider 路由。窗口按列表顺序解析——第一个命中的窗口生效；结束早于开始的窗口跨午夜；未被任何窗口覆盖的小时（或日程被禁用时）回到成员固定的 `model`。

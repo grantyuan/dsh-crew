@@ -1309,6 +1309,8 @@ export class AgentTeamLedger {
       for (const channelRef of channelRefs) this.requireActiveChannel(request.workspaceId, channelRef)
       this.assertHandleAvailable(request.workspaceId, handle)
       this.assertModelSelection(request.member.model)
+      this.assertModelSelection(request.member.compressionModel)
+      this.assertModelSelection(request.member.decisionModel)
       this.assertModelSchedule(request.member.modelSchedule)
       if (request.member.capabilityScore !== undefined) this.assertCapabilityScore(request.member.capabilityScore)
       this.assertCapabilities(request.member.capabilities)
@@ -1323,6 +1325,8 @@ export class AgentTeamLedger {
         ...requestMemberWithoutPrompt, handle, description, presetId, state: 'enabled' as const,
         ...(request.member.model === undefined ? {} : { model: Object.freeze({ ...request.member.model }) }),
         ...(request.member.modelFallbacks === undefined || request.member.modelFallbacks.length === 0 ? {} : { modelFallbacks: Object.freeze(request.member.modelFallbacks.map(fallback => Object.freeze({ ...fallback }))) }),
+        ...(request.member.compressionModel === undefined ? {} : { compressionModel: Object.freeze({ ...request.member.compressionModel }) }),
+        ...(request.member.decisionModel === undefined ? {} : { decisionModel: Object.freeze({ ...request.member.decisionModel }) }),
         ...freezeModelSchedule(request.member.modelSchedule),
         ...freezeCapabilities(request.member.capabilities),
         ...freezePromptProfile(normalizePromptProfile(request.member.prompt)),
@@ -1356,6 +1360,8 @@ export class AgentTeamLedger {
       if (handle === '') throw new Error('member handle must not be empty')
       if (handle !== prior.handle) for (const workspaceId of this.workspacesOf(prior.memberId)) this.assertHandleAvailable(workspaceId, handle, prior.memberId)
       this.assertModelSelection(request.model)
+      this.assertModelSelection(request.compressionModel)
+      this.assertModelSelection(request.decisionModel)
       this.assertModelFallbacks(request.modelFallbacks, request.model)
       this.assertModelSchedule(request.modelSchedule)
       this.assertStopSchedule(request.stopSchedule)
@@ -1373,7 +1379,7 @@ export class AgentTeamLedger {
       // value when omitted (like `leader`): the Leader's `team_rate` and the
       // automatic assessment write the same fields, and an edit that does
       // not mention them must not wipe them.
-      const { model: _priorModel, modelFallbacks: _priorFallbacks, modelSchedule: _priorSchedule, stopSchedule: _priorStopSchedule, capabilityScore: _priorScore, autoCapabilityAssessment: _priorAssessment, capabilities: _priorCapabilities, prompt: _priorPrompt, contextStartPolicy: _priorPolicy, contextWindow: _priorWindow, ...priorWithoutOverlays } = prior
+      const { model: _priorModel, modelFallbacks: _priorFallbacks, compressionModel: _priorCompression, decisionModel: _priorDecision, modelSchedule: _priorSchedule, stopSchedule: _priorStopSchedule, capabilityScore: _priorScore, autoCapabilityAssessment: _priorAssessment, capabilities: _priorCapabilities, prompt: _priorPrompt, contextStartPolicy: _priorPolicy, contextWindow: _priorWindow, ...priorWithoutOverlays } = prior
       const nextScore = request.capabilityScore === undefined ? prior.capabilityScore
         : request.capabilityScore === null ? undefined
         : request.capabilityScore
@@ -1381,6 +1387,8 @@ export class AgentTeamLedger {
         ...priorWithoutOverlays, handle, description,
         ...(request.model === undefined ? {} : { model: Object.freeze({ ...request.model }) }),
         ...(request.modelFallbacks === undefined || request.modelFallbacks.length === 0 ? {} : { modelFallbacks: Object.freeze(request.modelFallbacks.map(fallback => Object.freeze({ ...fallback }))) }),
+        ...(request.compressionModel === undefined ? {} : { compressionModel: Object.freeze({ ...request.compressionModel }) }),
+        ...(request.decisionModel === undefined ? {} : { decisionModel: Object.freeze({ ...request.decisionModel }) }),
         ...freezeModelSchedule(request.modelSchedule),
         ...freezeStopSchedule(request.stopSchedule),
         ...freezeCapabilities(request.capabilities),
@@ -8416,6 +8424,8 @@ export class AgentTeamLedger {
       || operation.data.member.workspaceId !== request.workspaceId || operation.data.member.handle !== request.handle.trim()
       || operation.data.member.description !== request.description.trim() || operation.data.member.presetId !== request.presetId.trim()
       || !isDeepStrictEqual(operation.data.member.model ?? undefined, request.member.model ?? undefined)
+      || !isDeepStrictEqual(operation.data.member.compressionModel ?? undefined, request.member.compressionModel ?? undefined)
+      || !isDeepStrictEqual(operation.data.member.decisionModel ?? undefined, request.member.decisionModel ?? undefined)
       || !isDeepStrictEqual(operation.data.member.modelSchedule ?? undefined, request.member.modelSchedule ?? undefined)
       || !isDeepStrictEqual(operation.data.member.capabilities ?? undefined, request.member.capabilities ?? undefined)
       || !isDeepStrictEqual(operation.data.member.prompt ?? undefined, normalizePromptProfile(request.member.prompt))
@@ -8500,6 +8510,8 @@ export class AgentTeamLedger {
       // undefined before comparing. The schedule is echoed whole: an empty
       // window list is a distinct stored shape from an absent schedule.
       || !isDeepStrictEqual(operation.data.member.modelFallbacks ?? undefined, (request.modelFallbacks === undefined || request.modelFallbacks.length === 0 ? undefined : request.modelFallbacks))
+      || !isDeepStrictEqual(operation.data.member.compressionModel ?? undefined, request.compressionModel ?? undefined)
+      || !isDeepStrictEqual(operation.data.member.decisionModel ?? undefined, request.decisionModel ?? undefined)
       || !isDeepStrictEqual(operation.data.member.modelSchedule ?? undefined, request.modelSchedule ?? undefined)
       || !isDeepStrictEqual(operation.data.member.stopSchedule ?? undefined, request.stopSchedule ?? undefined)
       || !isDeepStrictEqual(operation.data.member.capabilityScore ?? undefined, request.capabilityScore === undefined ? (operation.data.member.capabilityScore ?? undefined) : (request.capabilityScore === null ? undefined : request.capabilityScore))

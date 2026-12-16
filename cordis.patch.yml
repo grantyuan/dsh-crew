@@ -231,10 +231,12 @@
               config:
                 # The Team owns both compaction policy entry points (the pressure notice
                 # and the hard-limit forced reduction in its Host coordinator), so the
-                # plugin's own automatic listeners stay off; the engine implementation is
-                # still reused for member-initiated /compact and the Team policy.
-                - id: compaction-basic
-                  name: '@deepseek-ai/dsh-compaction-basic'
+                # plugin's own automatic listeners stay off. The engine is a Team subclass
+                # of the shipped basic engine: it reuses the maintained replay/retention
+                # path and honours the Member's durable compression model for the one-shot
+                # summary, falling back to the routed model when the setting is absent.
+                - id: member-compaction
+                  name: '@grantyuan/dsh-crew/member-compaction'
                   config:
                     auto: false
 

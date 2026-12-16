@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { AgentTeamDecisionModelConfig, AgentTeamGatewayConfig, AgentTeamModelSelection } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamDecisionModelConfig, AgentTeamForcedCompactionConfig, AgentTeamGatewayConfig, AgentTeamModelSelection } from '@grantyuan/dsh-crew/types'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useHumanIdentity, type TeamHumanIdentityFace } from './human-identity.ts'
 import { EnvironmentCheck } from './EnvironmentCheck.tsx'
@@ -49,6 +49,12 @@ export interface HumanSettingsSectionInjected {
    * clears the pin and the Host falls back to each caller's own model route.
    */
   decisionModel: TeamDecisionModelConfigFace
+  /**
+   * The deployment-wide forced-compaction ratio. Reads and saves answer the
+   * Host's fresh view and throw with the Host's own reason when refused; the
+   * ratio is the share of the routed model's window that triggers compaction.
+   */
+  forcedCompaction: TeamForcedCompactionConfigFace
   /** Host model catalog for the Decision-model picker; session-independent. */
   loadModels: TeamSidebarProps['loadModels']
 }
@@ -63,6 +69,12 @@ export interface TeamGatewayConfigFace {
 export interface TeamDecisionModelConfigFace {
   read: () => Promise<AgentTeamDecisionModelConfig>
   save: (choice: AgentTeamModelSelection | undefined) => Promise<AgentTeamDecisionModelConfig>
+}
+
+/** Read+write seat for the deployment-wide forced-compaction settings row. */
+export interface TeamForcedCompactionConfigFace {
+  read: () => Promise<AgentTeamForcedCompactionConfig>
+  save: (ratio: number) => Promise<AgentTeamForcedCompactionConfig>
 }
 
 export type HumanSettingsSectionProps =
@@ -203,6 +215,46 @@ export function HumanSettingsSection(props: HumanSettingsSectionProps) {
       setNotice(t('humanSettingsDecisionModelFailed', { message: error instanceof Error ? error.message : String(error) }))
     } finally {
       setSavingDecision(false)
+    }
+  }
+
+  // The Forced-compaction row loads once and then edits against the loaded
+  // view; the draft is null until the reader touches the field, so a
+  // background refresh can never clobber what they are typing.
+  const [forced, setForced] = useState<AgentTeamForcedCompactionConfig | undefined>(undefined)
+  const [forcedError, setForcedError] = useState<string | null>(null)
+  const [forcedDraft, setForcedDraft] = useState<string | null>(null)
+  const [savingForced, setSavingForced] = useState(false)
+  useEffect(() => {
+    let alive = true
+    props.forcedCompaction.read().then(view => {
+      if (alive) { setForced(view); setForcedError(null) }
+    }).catch(error => {
+      if (alive) setForcedError(error instanceof Error ? error.message : String(error))
+    })
+    return () => { alive = false }
+  }, [props.forcedCompaction])
+
+  const forcedCurrent = forcedDraft === null
+    ? (forced === undefined ? '' : String(Math.round(forced.ratio * 100)))
+    : forcedDraft
+  const forcedParsed = Number(forcedCurrent)
+  const forcedDirty = forced !== undefined && forcedDraft !== null
+    && Number.isFinite(forcedParsed) && forcedParsed >= 1 && forcedParsed <= 100
+    && Math.round(forcedParsed) !== Math.round(forced.ratio * 100)
+
+  const submitForced = async (): Promise<void> => {
+    if (forced === undefined || forcedDraft === null || !forcedDirty || savingForced) return
+    setSavingForced(true)
+    setNotice(null)
+    try {
+      const saved = await props.forcedCompaction.save(Math.round(forcedParsed) / 100)
+      setForced(saved)
+      setForcedDraft(null)
+    } catch (error) {
+      setNotice(t('humanSettingsForcedCompactionFailed', { message: error instanceof Error ? error.message : String(error) }))
+    } finally {
+      setSavingForced(false)
     }
   }
 
@@ -423,6 +475,36 @@ export function HumanSettingsSection(props: HumanSettingsSectionProps) {
               onClick={() => { void submitDecision() }}
             >
               {savingDecision ? t('humanSettingsSaving') : t('humanSettingsDecisionModelSave')}
+            </Button>
+          </div>
+        </div>
+        <div className={`${css.row} ${css.decisionRow}`}>
+          <div className={css.rowText}>
+            <div className={css.title}>{t('humanSettingsForcedCompaction')}</div>
+            <div className={css.desc}>{t('humanSettingsForcedCompactionHint')}</div>
+            {forcedError !== null
+              ? <p className={css.notice} role="alert">{t('humanSettingsForcedCompactionLoadFailed', { message: forcedError })}</p>
+              : forced === undefined
+                ? <p className={css.state} role="status">{t('humanSettingsLoading')}</p>
+                : null}
+          </div>
+          <div className={css.decisionControls}>
+            <Input
+              className={css.gatewayPort!}
+              type="number"
+              min={1}
+              max={100}
+              aria-label={t('humanSettingsForcedCompaction')}
+              value={forcedCurrent}
+              disabled={forced === undefined || savingForced}
+              onChange={(event) => { setForcedDraft(event.target.value) }}
+            />
+            <Button
+              variant="primary"
+              disabled={forced === undefined || forcedDraft === null || !forcedDirty || savingForced}
+              onClick={() => { void submitForced() }}
+            >
+              {savingForced ? t('humanSettingsSaving') : t('humanSettingsForcedCompactionSave')}
             </Button>
           </div>
         </div>

@@ -1804,6 +1804,9 @@
       ],
       "@deepseek-ai/dsh-session-format-v3-to-v4/src/*": [
         "../deepseek-harness/packages/session/session-format-v3-to-v4/lib/types/*"
+      ],
+      "@deepseek-ai/dsh-compaction-basic/src/*": [
+        "../deepseek-harness/packages/compaction/compaction-basic/lib/types/*"
       ]
     }
   }

@@ -825,8 +825,12 @@ describe('Agent Team member prompt LLM curation', () => {
       customPrompt: 'Curated paragraph.',
     })
 
-    expect(adapter.requests).toHaveLength(1)
-    const request = adapter.requests[0]!
+    // Exactly one bounded curation call: filter off any unrelated request a
+    // neighbouring test's fire-and-forget lane may have let slip onto this
+    // adapter, so the count asserts the curation seam itself.
+    const curationRequests = adapter.requests.filter(candidate => candidate.system?.includes('propose edits only'))
+    expect(curationRequests).toHaveLength(1)
+    const request = curationRequests[0]!
     expect(request.provider).toBe('mock')
     expect(request.model).toBe('mock')
     expect(request.maxTokens).toBe(CURATE_MAX_TOKENS)

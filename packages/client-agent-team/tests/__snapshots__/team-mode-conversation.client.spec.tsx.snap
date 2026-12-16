@@ -369,7 +369,7 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                                   type="button"
                                 >
                                   <span
-                                    aria-label="可用"
+                                    aria-label="空闲"
                                     class="agentAvatar"
                                     role="img"
                                     style="--team-avatar-hue: 203;"

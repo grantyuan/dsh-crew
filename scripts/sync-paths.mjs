@@ -57,6 +57,9 @@ harnessSrc['@deepseek-ai/dsh-client-locale/src/*'] = [`../${HARNESS_NAME}/packag
 // The v3→v4 migration test reads its source rewrite through this package's
 // same verified "./src/*" export, so its wildcard mirrors that export too.
 harnessSrc['@deepseek-ai/dsh-session-format-v3-to-v4/src/*'] = [`../${HARNESS_NAME}/packages/session/session-format-v3-to-v4/src/*`]
+// The Member compaction engine reuses the shipped one-shot summarizer through
+// the same verified "./src/*" export, so its wildcard mirrors that export too.
+harnessSrc['@deepseek-ai/dsh-compaction-basic/src/*'] = [`../${HARNESS_NAME}/packages/compaction/compaction-basic/src/*`]
 
 const toTypes = path => path
   .replace(/\/src\/(.+)\.ts$/, '/lib/types/$1.d.ts')
