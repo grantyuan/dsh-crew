@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { AgentTeamChannelRef, AgentTeamMemberId, AgentTeamMessageAttachment, AgentTeamMessageRef, AgentTeamTaskRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
 import type { TeamPagePayload } from './slots.ts'

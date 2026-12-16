@@ -64,7 +64,7 @@ describe('team-member delegation preset contract', () => {
     const alias = patch.indexOf('config: *team-subagent-preset')
     const anchor = patch.indexOf('config: &team-subagent-preset')
     expect(alias).toBeGreaterThan(anchor)
-    const composed = applyEntryPatches([], loadOverlayPatches('delegation topology', resolve(root, 'cordis.patch.yml')), () => {})
+    const { data: composed } = applyEntryPatches([], loadOverlayPatches('delegation topology', resolve(root, 'cordis.patch.yml')), () => {})
     const inGroup = composed.find(entry => entry.id === 'wowyuarm-agent-team-scope')
     const groupRows = (Array.isArray(inGroup?.config) ? inGroup.config : []) as { id?: string; config?: unknown }[]
     const groupChild = groupRows.find(entry => entry.id === 'wowyuarm-agent-team-preset-team-subagent')

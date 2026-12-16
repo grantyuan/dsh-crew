@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef } from 'react'
 const BOTTOM_MARGIN_PX = 48
 
 export interface TimelineScroll {
-  readonly ref: React.RefObject<HTMLElement>
+  readonly ref: React.RefObject<HTMLElement | null>
   onScroll: () => void
   /** Whether the reader currently sits within the follow margin of the bottom. */
   isPinned: () => boolean

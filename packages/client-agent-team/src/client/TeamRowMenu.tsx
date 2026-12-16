@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { IconEllipsisOutlineRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconEllipsisOutlineRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './sidebar.module.css'
 
 /**

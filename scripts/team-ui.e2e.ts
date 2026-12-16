@@ -43,12 +43,21 @@ afterEach(async () => {
  * its rail-in crossfade are 150ms each, and the AppFrame track slides between
  * 56px and 280px: a screenshot taken mid-flight captures the frozen expanded
  * column clipped to the rail instead of the settled rail itself. Infinite
- * animations (presence and loading pulses) are not waits.
+ * animations (presence and loading pulses) are not waits. Neither are the
+ * scroll-driven edge fades the 0.3.0 dockkit strip binds to its scroll
+ * position: they report "running" for as long as the strip is mounted, and
+ * there is no time-based flight to wait out.
  */
 async function settleAnimations(page: Page): Promise<void> {
   await page.waitForFunction(() => document.getAnimations().every(animation => {
     const timing = animation.effect?.getTiming()
-    return timing === undefined || timing.iterations === Infinity || animation.playState !== 'running'
+    if (timing === undefined || timing.iterations === Infinity) return true
+    const timeline = animation.timeline
+    const scrollDriven = timeline !== null && (
+      (typeof ScrollTimeline !== 'undefined' && timeline instanceof ScrollTimeline)
+      || (typeof ViewTimeline !== 'undefined' && timeline instanceof ViewTimeline)
+    )
+    return scrollDriven || animation.playState !== 'running'
   }))
 }
 
@@ -2068,7 +2077,10 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   await page.getByText('以下是本次打开收到的更新').waitFor()
   await expect.poll(() => page.getByRole('button', { name: '继续阅读' }).count()).toBe(0)
   await expect.poll(() => page.getByRole('button', { name: '标记为已读' }).count()).toBe(0)
-  const humanThreadScroller = page.locator('section[aria-label="消息时间线"]')
+  // Both the standing Channel tab and this Thread's tab keep their bodies
+  // mounted (keep-alive tabs), so the timeline section is scoped to the
+  // Thread page's own root — the other match would be the hidden Channel's.
+  const humanThreadScroller = page.locator('main[data-team-thread] section[aria-label="消息时间线"]')
   await expect.poll(async () => {
     const box = await humanThreadScroller.boundingBox()
     if (box === null) return -1
@@ -2228,8 +2240,12 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
 
   await page.getByRole('button', { name: '返回频道' }).click()
   await page.getByRole('heading', { name: '# delivery' }).waitFor()
-  await expect.poll(() => page.getByText('Human 已检查 Thread', { exact: true }).count()).toBe(0)
-  await expect.poll(() => page.getByText('验收后继续讨论', { exact: true }).count()).toBe(0)
+  // Thread-level messages never leak into the Channel feed. The counts scope
+  // to the Channel page because the kept-alive Thread tab still holds its own
+  // body — and these texts — in the DOM behind the visible seat.
+  const channelFeed = page.locator('main[data-team-channel]')
+  await expect.poll(() => channelFeed.getByText('Human 已检查 Thread', { exact: true }).count()).toBe(0)
+  await expect.poll(() => channelFeed.getByText('验收后继续讨论', { exact: true }).count()).toBe(0)
   // A resolved Task's door stops printing when the work last moved: a done or
   // closed status word says nothing is moving, and the instant would only repeat
   // the moment it resolved on every finished row. The Thread has follow-up facts
@@ -2262,9 +2278,12 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   // Browser restoration returns to the last selected Channel instead of the
   // empty Team welcome surface.
   await page.getByRole('heading', { name: '# delivery' }).waitFor()
-  await expect.poll(() => page.getByText('Human 已检查 Thread', { exact: true }).count()).toBe(0)
-  await expect.poll(() => page.getByText('验收后继续讨论', { exact: true }).count()).toBe(0)
-  await expect.poll(() => page.getByText('关闭后继续讨论', { exact: true }).count()).toBe(0)
+  // The restored tabs keep their bodies mounted, so the leak guard scopes to
+  // the Channel page exactly like the pre-reload one above.
+  const restoredChannelFeed = page.locator('main[data-team-channel]')
+  await expect.poll(() => restoredChannelFeed.getByText('Human 已检查 Thread', { exact: true }).count()).toBe(0)
+  await expect.poll(() => restoredChannelFeed.getByText('验收后继续讨论', { exact: true }).count()).toBe(0)
+  await expect.poll(() => restoredChannelFeed.getByText('关闭后继续讨论', { exact: true }).count()).toBe(0)
   await page.getByRole('button', { name: '对话' }).click()
   await expect.poll(() => newSessionButton.isVisible()).toBe(true)
   await expect.poll(() => brandButton.isVisible()).toBe(true)
@@ -2578,6 +2597,10 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   await page.locator('[data-team-thread] [class*="messageMarkdown"] h2').first().waitFor()
   await page.getByRole('button', { name: '返回任务列表' }).click()
   await page.locator('[data-team-tasks]').waitFor()
+  // The kept-alive Tasks tab still stands on the card detail the Thread jump
+  // left behind, so the batch beat swaps the board back in first.
+  await page.getByRole('button', { name: '返回看板' }).click()
+  await page.locator('[data-board-column="in_progress"]').waitFor()
   // Batch acceptance: the multi-select bar resolves several open Tasks through
   // one Host call. Ticking a card is the intent — no Thread reads demanded —
   // and the committed cards move to the done lane while the note names the count.
@@ -2713,14 +2736,19 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   // repeating the identity line the run already carries.
   await page.getByRole('button', { name: '# delivery' }).click()
   await page.getByRole('heading', { name: '# delivery' }).waitFor()
+  // Two Channel tabs stand by now (this feed and # recovery from the
+  // disconnect probe), so the composer beat scopes to the visible Channel
+  // page instead of the whole document.
+  const visibleChannel = page.locator('main[data-team-channel]:visible')
   for (const body of ['连续消息之一', '连续消息之二', '连续消息之三']) {
-    await asTaskToggle.focus()
+    const asTask = visibleChannel.getByRole('button', { name: '作为任务' })
+    await asTask.focus()
     await page.keyboard.press('Space')
-    await expect.poll(() => asTaskToggle.getAttribute('aria-pressed')).toBe('true')
-    await channelComposer.fill(body)
-    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => asTask.getAttribute('aria-pressed')).toBe('true')
+    await visibleChannel.getByRole('textbox', { name: '消息内容' }).fill(body)
+    await visibleChannel.getByRole('button', { name: '发送', exact: true }).click()
     await page.locator('[data-team-channel] article').filter({ hasText: body }).waitFor()
-    await expect.poll(() => asTaskToggle.getAttribute('aria-pressed')).toBe('false')
+    await expect.poll(() => asTask.getAttribute('aria-pressed')).toBe('false')
   }
   await settleAnimations(page)
   await page.screenshot({ path: join(UI05_SHOTS, 'consecutive-entries.png'), fullPage: true })
@@ -2784,7 +2812,11 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   const liveAgentName = await liveAgentCard.getAttribute('aria-label')
   const humanConversationSession = await page.locator('[data-conversation-content]').first().getAttribute('data-conversation-session')
   await liveAgentCard.click()
-  await page.locator('[data-team-tasks]').waitFor({ state: 'detached' })
+  // The click adopts the Member Session's own right-sidebar surface beside
+  // the Human's — one surface per Session — and the carry mounts the Team
+  // pages on the arriving one; the marker and seat claims below are the
+  // beat's actual assertions.
+  await expect.poll(async () => await page.locator('[data-sidebar-right-session]').count()).toBeGreaterThanOrEqual(2)
   await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor()
   await expect.poll(async () => await page.locator('[aria-current="page"]').count()).toBe(1)
   await expect.poll(async () => await page.locator('[aria-current="page"]').getAttribute('aria-label')).toBe(liveAgentName)
@@ -2799,7 +2831,7 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   // keeps some session's composer, so the page the reader asked for is only
   // really back once the seat rebinds the Human's own conversation.
   await tasksEntry.click()
-  await page.locator('[data-team-tasks]').waitFor()
+  await page.locator('[data-team-tasks]:visible').waitFor()
   await expect.poll(async () => await page.locator('[aria-current="page"]').count()).toBe(1)
   await expect.poll(async () => await tasksEntry.getAttribute('aria-current')).toBe('page')
   await expect.poll(async () => await page.locator('[data-conversation-content]').first().getAttribute('data-conversation-session')).toBe(humanConversationSession)

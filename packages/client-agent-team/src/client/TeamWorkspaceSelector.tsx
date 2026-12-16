@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { IconChevronDownOutlineRegular, IconFolderOpenRegular, IconInfoOutlineRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular, IconFolderOpenRegular, IconInfoOutlineRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import css from './sidebar.module.css'
 

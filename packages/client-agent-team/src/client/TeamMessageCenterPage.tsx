@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentTeamChannelRef, AgentTeamConfirmationToken, AgentTeamMemberId, AgentTeamMessageRow, AgentTeamRequestId, AgentTeamTopicRow } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, IconRefreshOutlineRegular, IconSearchOutlineRegular, SegmentedTabs, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconRefreshOutlineRegular, IconSearchOutlineRegular, SegmentedTabs, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamPagePayload } from './slots.ts'
 import { mintRequestId } from './requests.ts'
 import { claimersLabel, formatAbsoluteTime, formatInboxTime } from './team-formatters.ts'
@@ -178,8 +178,8 @@ export function TeamMessageCenterPage({ memberId, workspaceId, useWorkspaces, lo
   // The merged rows and the continuation cursors are read by the loader only,
   // so they live outside the render state: a load must append to what the last
   // load produced, not to the slice captured when the callback was created.
-  const topicsRef = useRef<readonly TopicRow[]>()
-  const messagesRef = useRef<readonly MessageRow[]>()
+  const topicsRef = useRef<readonly TopicRow[] | undefined>(undefined)
+  const messagesRef = useRef<readonly MessageRow[] | undefined>(undefined)
   const cursorsRef = useRef<Readonly<Record<string, number | undefined>>>({})
 
   const since = useMemo(() => toInstant(sinceInput), [sinceInput])
@@ -346,7 +346,7 @@ export function TeamMessageCenterPage({ memberId, workspaceId, useWorkspaces, lo
   const [replyDraft, setReplyDraft] = useState('')
   const [replyPending, setReplyPending] = useState(false)
   const [replyNotice, setReplyNotice] = useState<{ readonly sequence: number; readonly tone: 'error' | 'status'; readonly text: string }>()
-  const replyRequestRef = useRef<{ readonly id: AgentTeamRequestId; readonly token?: AgentTeamConfirmationToken }>()
+  const replyRequestRef = useRef<{ readonly id: AgentTeamRequestId; readonly token?: AgentTeamConfirmationToken } | undefined>(undefined)
 
   const openReply = useCallback((row: MessageRow): void => {
     if (row.message.threadRef === undefined) return

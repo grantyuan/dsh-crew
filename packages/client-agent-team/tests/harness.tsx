@@ -7,8 +7,8 @@ import type { AgentTeamAddMemberRequest, AgentTeamCreateChannelRequest, AgentTea
 import { COMMON_NS, LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { en as commonEn, zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/index.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { SlotTestRuntime, stubConfigForm } from '@deepseek-ai/dsh-client-test-runtime'
-import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotTestRuntime, stubConfigForm, syncedConfig } from '@deepseek-ai/dsh-client-test-runtime'
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { apply as applySidebar, inject as injectSidebar } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { apply as applyContextMenu, inject as injectContextMenu } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { apply as applyConversation, inject as injectConversation } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -23,12 +23,22 @@ class ResizeObserverStub {
 }
 vi.stubGlobal('ResizeObserver', ResizeObserverStub)
 
+// jsdom has no FontFaceSet either; the 0.3.0 control-row layout subscribes to
+// font loading through document.fonts on every composer mount, and the
+// missing API crashed the conversation slot into its error boundary.
+if (document.fonts === undefined) {
+  Object.defineProperty(document, 'fonts', {
+    value: { addEventListener(): void {}, removeEventListener(): void {} },
+    configurable: true,
+  })
+}
+
 type FrameProps = PropsRenderSlots<'sidebar' | 'main' | 'rightbar' | 'shell.overlay'>
 function Frame({ renderSlot }: FrameProps) {
   const [collapsed, setCollapsed] = useState(false)
   return <>
     <button type="button" data-test-control onClick={() => { setCollapsed(value => !value) }}>Toggle fixture sidebar</button>
-    {renderSlot('sidebar', { collapsed, width: collapsed ? 56 : 280, drawer: false })}
+    {renderSlot('sidebar', { collapsed, width: collapsed ? 56 : 280, drawer: false, animating: false })}
     {renderSlot('main', {}, { entryKey: 'conversation' })}
     {renderSlot('rightbar', { width: 400, viewportWidth: 1440, canShow: true })}
     {renderSlot('shell.overlay', {})}
@@ -907,7 +917,7 @@ export async function runtimeWithTeam(options?: {
     for (const waiter of changeWaiters) if (waiter.request.scope?.kind === 'topics') waiter.wake()
   }
   runtime.remote.provideNamespaces({
-    session: { modelCatalog },
+    models: { catalog: modelCatalog },
     agentTeam: { members, joinWorkspace, leaveWorkspace, addMember, view: viewChannels, inbox, messageCenter, tasks, memberTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, readThread, threadHistory: loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, summarizeThread, putAttachment, getAttachment, createChannel, updateChannel, archiveChannel, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, changes, environment, humanProfile, setHumanProfile, putHumanAvatar, getHumanAvatar, removeHumanAvatar, topics, topicBroadcasts, revokeTopicSubscription },
   })
   Object.assign(runtime.remote, {
@@ -969,13 +979,13 @@ export async function runtimeWithTeam(options?: {
   // rc.2.2 moves the Session header's context-menu trigger behind the shipped
   // context-menu module's standard-root props; the bench mounts the real
   // module so the conversation seat receives the production hook.
-  await runtime.mount({ inject: [...injectContextMenu], apply: applyContextMenu })
+  await runtime.mount({ inject: [...injectContextMenu], apply: applyContextMenu }, syncedConfig({ resolutionTimeoutMs: 1000 }))
   await runtime.mount({ inject: [...injectSidebar], apply: applySidebar })
   // The shipped ConversationRoot occupies the conversation seat — the same
   // surface production mounts — so member-session specs assert the
   // session-maybe seat's adoption semantics (remount on no-session) through
   // real element identity of the root's [data-phase] node.
-  await runtime.mount({ inject: [...injectConversation], apply: applyConversation })
+  await runtime.mount({ inject: [...injectConversation], apply: applyConversation }, syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
   const disposeWorkspace = runtime.slots.register({ name: 'sidebar.workspaces', priority: 0 }, BaselineWorkspace as never)
   const disposeSettings = runtime.slots.register({ name: 'sidebar.settings', priority: 0 }, BaselineSettings as never)
   const team = await runtime.mount({ inject: [...inject], apply })

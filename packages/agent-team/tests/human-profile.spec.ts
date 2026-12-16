@@ -4,12 +4,14 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Storage from '@deepseek-ai/dsh-storage'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { MemoryMediaPool, MemoryStorageBackend } from './helpers/memory-backend.ts'
 import AgentTeam from '../src/index.ts'
+import { toolsFake } from './helpers/tools-fake.ts'
 import { AgentTeamLedger, AGENT_TEAM_HUMAN_HANDLE, agentTeamHumanActor } from '../src/ledger.ts'
 import { agentTeamDomainSpec } from '../src/spec.ts'
 import { assertValidHumanName, HUMAN_PROFILE_DEFAULT_NAME, HUMAN_PROFILE_SETTINGS_NAMESPACE, HUMAN_PROFILE_VERSION, normalizeHumanName, parseLegacyHumanProfile, planLegacyAdoption } from '../src/human-profile.ts'
@@ -207,7 +209,7 @@ describe('legacy human profile adoption on boot', () => {
     ctx.provide('agents', { create: async () => { throw new Error('unused') }, resume: async () => { throw new Error('unused') } })
     ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'mock', model: 'mock' }) })
     ctx.provide('agentPresets', { mount: async () => { throw new Error('unused') } })
-    ctx.provide('tools', { schemas: () => [] })
+    ctx.provide('tools', toolsFake())
     // Inject-list requirement; these tests never assemble a prompt (no live sessions).
     ctx.provide('systemPrompt', { assemble: async () => ({ sections: [], contexts: [], tools: [], variables: {} }) })
     ctx.provide('sessionPersistence', { list: async () => [] })
@@ -215,6 +217,7 @@ describe('legacy human profile adoption on boot', () => {
       configure: () => () => {},
       mutate: async (namespace: string, ops: unknown) => { mutations.push({ namespace, ops }) },
     } as never)
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     const fiber = config === undefined ? await ctx.plugin(AgentTeam) : await ctx.plugin(AgentTeam, config)
     cleanups.push(async () => { await fiber.dispose() })

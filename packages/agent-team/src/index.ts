@@ -20,7 +20,8 @@ import type {} from '@deepseek-ai/dsh-app-boot'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import type { GoalService } from '@deepseek-ai/dsh-goal'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset, checkSessionLog, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -1452,13 +1453,13 @@ export default class AgentTeam extends TypertRemoteService {
     // fold is session-agnostic and the state carries the identity it folds.
     // The registration rides this plugin's fiber — unloading Team removes the
     // key (and its cached cells) from later drives and snapshots.
-    this.contextProjectionHandle = await this.ctx.root.sessionProjections.register(
+    this.contextProjectionHandle = await this.ctx[Context.root].sessionProjections.register(
       createTeamContextProjectionDefinition(this.contextProjectionHost),
     )
     // The output-cost unit registers once per Host for the same reason: one
     // fold per key drives every Session, and the prompt section reads the
     // Member's Session state through its handle.
-    this.tokenCostProjectionHandle = await this.ctx.root.sessionProjections.register(
+    this.tokenCostProjectionHandle = await this.ctx[Context.root].sessionProjections.register(
       memberTokenCostProjectionDefinition,
     )
     this.ctx.on('agent/error', ({ agent, error }) => {
@@ -2281,7 +2282,7 @@ export default class AgentTeam extends TypertRemoteService {
   private curateInput(handle: AgentHandle, member: AgentTeamAgentMember, requirements: string): Promise<CuratePromptInput> {
     const scope = scopeOf(handle.agent.ctx)!
     return this.ctx.systemPrompt.assemble({ scope }).then(async assembly => {
-      const toolNames = this.ctx.tools.schemas(scope).map(tool => tool.name)
+      const toolNames = this.ctx.tools.getAll(scope).map(tool => tool.name)
       const mapping = sectionToolMapping(assembly.sections, toolNames)
       return {
         handle: member.handle,
@@ -2362,7 +2363,7 @@ export default class AgentTeam extends TypertRemoteService {
       // A live handle always carries an agent scope; the type cannot know that.
       const scope = scopeOf(handle.agent.ctx)!
       const assembly = await this.ctx.systemPrompt.assemble({ scope })
-      const toolNames = this.ctx.tools.schemas(scope).map(tool => tool.name)
+      const toolNames = this.ctx.tools.getAll(scope).map(tool => tool.name)
       const mapping = sectionToolMapping(assembly.sections, toolNames)
       const fold = await this.memberWindowUsage(handle)
       const usageOf = (name: string): number => {
@@ -7638,8 +7639,12 @@ export default class AgentTeam extends TypertRemoteService {
     const meter = agent.ctx.get('tokenMeter')
     if (meter === undefined) return undefined
     try {
-      const session = Session.create(source.sessionId, source.events, source.header, source.inheritedEventCount)
-      return meter.measure(session)?.totalTokens
+      // 0.3.0 keeps `Session` type-only: the log is validated once through
+      // `checkSessionLog`, held by array-backed data, and built into one
+      // store-owned detached Session through the mounted services.
+      const log = checkSessionLog(source.sessionId, source.header, source.events, source.inheritedEventCount, 'snapshot')
+      const data = new ArraySessionData(log, agent.ctx.sessionData)
+      return meter.measure(agent.ctx.sessions.prepare(data, { mode: 'restore' }))?.totalTokens
     } catch {
       return undefined
     }
@@ -8868,7 +8873,7 @@ export default class AgentTeam extends TypertRemoteService {
       if (scope === undefined) throw new Error(teamPresetScopeMismatchMessage(isTsxDevMode()))
       throw new Error('selected preset is not team-enabled')
     }
-    const available = new Set(this.ctx.tools.schemas(scope).map(tool => tool.name))
+    const available = new Set(this.ctx.tools.getAll(scope).map(tool => tool.name))
     const missing = AGENT_TEAM_TOOL_NAMES.filter(name => !available.has(name))
     if (missing.length > 0) throw new Error(`team-enabled preset is missing tools: ${missing.join(', ')}`)
   }

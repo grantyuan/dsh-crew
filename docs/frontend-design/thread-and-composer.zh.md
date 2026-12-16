@@ -4,7 +4,7 @@
 
 ## 时间线滚动（timeline-scroll）
 - 策略：读者停留在底部（距底 <48px 视为 pinned）时跟随新内容；不在底部时不打扰。
-- 确认合同：Thread 打开期间到达的事实一律自动做持久 `readThread` 确认（pinned 读者当场看见，滚离底部的读者由纯跳转提示引导回底），确认失败时回退为既有 error surface；不存在任何手动读取动作。
+- 确认合同：Thread 可见期间到达的事实一律自动做持久 `readThread` 确认（pinned 读者当场看见，滚离底部的读者由纯跳转提示引导回底），确认失败时回退为既有 error surface；不存在任何手动读取动作。隐藏的分页只并入到达而不读取；回到该分页时读者落回最新事实，并执行推迟的持久读取。
 - 打开即清零：打开 Thread 直接滚动到最后一条；有界批次若返回剩余未读，Client 以串行循环自动续读（每轮 mint 新 requestId 复用 Host 幂等缓存语义），连续 50 轮未清零视为异常并显示错误提示。
 - 前插更早历史时按 scrollHeight 差值补偿 scrollTop，视口内容不跳动。
 - 跳转：`scrollToBottom` 立即滚到底部；「↓ N 条新更新」提示按钮只滚到底、无读取语义，读者回到底部即消失。
@@ -29,7 +29,7 @@
 - 入口行的其余部分：12px/18px tertiary、`fit-content`、自身无底色无边框——hover 与 `:focus-visible` 只把文字提亮到 primary 并把 chevron 前推 2px（120ms，reduced-motion 下关闭），焦点环 2px 主题色。 状态之后接「这条入口是什么」：taskful 是 `Task #N`；taskless 在有后续动态时是本地化 Thread label，入口消息仍是最新事实时是 `replyAction`（回复）。 有后续动态时追加 `· 最近活动 <HH:mm>`，与任务看板卡、消息中枢行共读的同一份相对时间——今天就是裸时刻，只有「不是今天的第一天」才带日子词（`昨天 HH:mm`）——判据是 Host 的 `lastActivityAt` 不同于入口消息自己的 `occurredAt`，即「这条消息之后事情又动过」；精确本地时刻挂控件的 `title`。 **只有还没走完的工作才印这个时间**：`done` / `closed` 的 Task 只印 `Task #N`——旁边的状态词已经说明没有在动，这个时刻印出来只是把它的了结时刻在每一行重复一遍——精确时刻仍留在控件的 `title` 上，一次悬停即可看到。
 
   taskless 的 Thread 没有终态，所以讨论照旧印出近度：它没有状态词、没有状态点、没有所有者叠放，近度就是它全部的状态行。 **消息计数已退场**：这里读者真正要行动的量是未读，不是正文有多少。 390 窄列下入口行整体换行（`flex-wrap`）：门文案落到状态下一行，而不是把行撑出阅读列。
-- 未读胶囊：计数「这条 Thread 上有多少需要**我**」的动态，也是 taskless 讨论唯一能携带的簇成员。数据来自频道本次 refresh 本就要发的 Workspace Inbox 整片未读——Host 的三类合并判断（我 follow 的 Thread 上的活动、提到我的、我的 Task/Claim 变化）才是权威；Client 用 `threadRef` join 进列表，**绝不**用 `item.mentions` 自行推导。未读为 0 是「没有徽标」而不是「显示 0」，超过 99 显示 `99+`。它就是共享计数胶囊（见「计数胶囊」），因此不会与消息中枢的行之间产生漂移。未读读取失败时**清空徽标**而不是展示读者已不能信任的计数，并按其他读取失败同样的 inline 失败行走文案。
+- 未读胶囊：计数「这条 Thread 上有多少需要**我**」的动态，也是 taskless 讨论唯一能携带的簇成员。数据来自频道本次 refresh 本就要发的 Workspace Inbox 整片未读——Host 的三类合并判断（我 follow 的 Thread 上的活动、提到我的、我的 Task/Claim 变化）才是权威；Client 用 `threadRef` join 进列表，**绝不**用 `item.mentions` 自行推导。未读为 0 是「没有徽标」而不是「显示 0」，超过 99 显示 `99+`。它就是共享计数胶囊（见「计数胶囊」），因此不会与消息中枢的行之间产生漂移。未读读取失败时**清空徽标**而不是展示读者已不能信任的计数，并按其他读取失败同样的 inline 失败行走文案。Client 自身发起的读取从不唤醒 Channel scope，因此隐藏的分页重新显示该页时胶囊也重新推导。
 - `aria-label` 依卡型与计数：未读为 0 用 `openTask`/`openThread`，带计数用 `openTaskUnread`/`openThreadUnread`。胶囊本身 `aria-hidden`，计数经这枚「开门」控件自己的 label 抵达读屏——这也正是把数字与它所属 Thread 绑在一起的通道。状态簇留在控件**外面**：带 label 的 button 会把后代从可访问性树上剪掉，放进去等于让所有者叠放自己的名字沉默。
 
 ## 状态胶囊与弹层

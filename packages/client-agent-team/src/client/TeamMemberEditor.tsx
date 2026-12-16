@@ -3,8 +3,8 @@ import type { AgentTeamClientMemberStatus, AgentTeamCurateMemberPromptProposal, 
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { TeamModelCatalog, TeamModelEffortOption, TeamModelProviderGroup, TeamSidebarProps } from './slots.ts'
 import type { TeamKey } from './locales.ts'
-import { Button, Checkbox, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconCloseOutlineRegular, Input, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconCloseOutlineRegular, Input, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { mintRequestId } from './requests.ts'
 import { useEditDialogSave } from './team-dialog-save.ts'
 import { RecurrenceField, anyRecurrenceInvalid, normalizeRecurrenceDraft, recurrenceDraftInvalid, recurrenceStoredDraft } from './schedule-recurrence-field.tsx'
@@ -769,7 +769,7 @@ function EditPromptDialog({ memberId, loadPromptView, curateMemberPrompt, update
   // capabilities (reference-equal until a curation backfill replaces it), so
   // an untouched dialog keeps echoing the stored capabilities verbatim.
   const [skillsAllow, setSkillsAllow] = useState<readonly string[]>()
-  const curateAbortRef = useRef<AbortController>()
+  const curateAbortRef = useRef<AbortController | undefined>(undefined)
   useEffect(() => {
     let mounted = true
     setLoadError(undefined)

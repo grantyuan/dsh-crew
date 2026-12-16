@@ -5,8 +5,8 @@
 
 import { useState } from 'react'
 import type { AgentTeamScheduleRecurrence } from '@grantyuan/dsh-crew/types'
-import { IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import createCss from './create.module.css'
 import type { TeamKey } from './locales.ts'
 import type { TeamSidebarProps } from './slots.ts'

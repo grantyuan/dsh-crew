@@ -22,16 +22,18 @@ import AgentPresetPlugin from '@deepseek-ai/dsh-agent-preset'
 import AgentPresetRegistry, { type AgentPreset, type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import LlmRuntime, { ToolCallId, createUserMessage, LlmAdapter, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { SessionFormatUnsupportedError } from '@deepseek-ai/dsh-session-persistence'
 import SessionTitle from '@deepseek-ai/dsh-session-title'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility, type KvTable } from '@deepseek-ai/dsh-storage-domain'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-registry-native'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import AgentTeam, { AGENT_TEAM_ASSISTANT_MEMBER_ID, AGENT_TEAM_HUMAN_MEMBER_ID, AGENT_TEAM_TOOL_NAMES, isTsxDevMode, markAgentTeamPreset, teamPresetScopeMismatchMessage } from '../src/index.ts'
 import { checkpointRefFor, foldTeamContextProjection } from '../src/context-projection.ts'
@@ -382,6 +384,7 @@ async function realHarness(
   ctx.llm.registerAdapter(['mock'], adapter)
   await ctx.plugin(SessionStore)
   // The preset registry injects 'sessionProjections'; the roster stays PENDING without it.
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
@@ -1519,7 +1522,7 @@ describe('Agent Team Member lifecycle', () => {
     const rebuilt = ctx.agents.get(added.status.member.sessionId)!
     expect(rebuilt).not.toBe(live)
     expect(ctx.agentPresets.serviceFor(rebuilt, 'compaction')).toBeDefined()
-    expect(ctx.tools.schemas(rebuilt).length).toBeGreaterThan(0)
+    expect(ctx.tools.getAll(rebuilt).length).toBeGreaterThan(0)
   })
 
   it('renews an error Member from a new context, healing the broken composition', async () => {
@@ -1545,7 +1548,7 @@ describe('Agent Team Member lifecycle', () => {
     const healed = ctx.agentTeam.members().find(member => member.member.memberId === added.status.member.memberId)!
     expect(healed.presence).toBe('available')
     expect(ctx.agentPresets.serviceFor(renewed, 'compaction')).toBeDefined()
-    expect(ctx.tools.schemas(renewed).length).toBeGreaterThan(0)
+    expect(ctx.tools.getAll(renewed).length).toBeGreaterThan(0)
   })
 
   it('schedules a member context compaction behind the current activity', async () => {
@@ -1589,7 +1592,7 @@ describe('Agent Team Member lifecycle', () => {
     expect(restarted.status.availability).toBe('active')
     expect(restarted.status.member.sessionId).toBe(added.status.member.sessionId)
     const live = ctx.agents.get(restarted.status.member.sessionId)!
-    expect(ctx.tools.schemas(live).length).toBeGreaterThan(0)
+    expect(ctx.tools.getAll(live).length).toBeGreaterThan(0)
     // Restart is runtime-only: the durable ledger stays replay-consistent.
     expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
 
@@ -1753,7 +1756,7 @@ describe('Agent Team Member lifecycle', () => {
       expect.objectContaining({ memberId: reviewer.status.member.memberId, handle: 'reviewer' }),
     ]))
     expect(discovered).not.toHaveProperty('items')
-    expect(ctx.tools.schemas(agent).every(schema => !Object.hasOwn(schema.parameters.properties ?? {}, 'workspaceId'))).toBe(true)
+    expect(ctx.tools.getAll(agent).every(schema => !Object.hasOwn(schema.parameters.properties ?? {}, 'workspaceId'))).toBe(true)
 
     // team_view enumerates every top-level Thread of joined Channels, taskless
     // included, without message bodies: a Member who joined late and was never
@@ -2519,7 +2522,10 @@ describe('Agent Team Member lifecycle', () => {
       // requests: [0] the manual recovery instruction, [1] the liaison Task
       // push past the grace window. The follow-arrival reply names no one, so
       // point-to-point waking leaves it as unread chatter — no round of its
-      // own — and the cancelled automatic wakeup adds none either.
+      // own — and the cancelled automatic wakeup adds none either. The
+      // liaison push rides an async wake chain: wait for it to reach the
+      // adapter before counting the settled rounds.
+      await vi.waitFor(() => expect(adapter.workRequests.length).toBeGreaterThanOrEqual(2), { timeout: 500 })
       expect(adapter.workRequests).toHaveLength(2)
       const request = JSON.stringify(adapter.workRequests[0]!.messages)
       expect(request).toContain('The operator asked you to resume after the previous turn ended early.')
@@ -2829,7 +2835,7 @@ describe('Agent Team fresh context_rollover rollover (ticket 01)', () => {
     const { ctx } = await realHarness(adapter)
     const plain = await ctx.agents.create({ sessionId: SessionId('plain-session'), meta: { cwd: process.cwd() } })
     try {
-      const names = ctx.tools.schemas(plain.agent).map(tool => tool.name)
+      const names = ctx.tools.getAll(plain.agent).map(tool => tool.name)
       expect(names).not.toContain('context_rollover')
       expect(names).not.toContain('team_message')
     } finally {
@@ -6292,10 +6298,19 @@ describe('Agent Team member context control (ticket 01)', () => {
     const workerSession1 = await waitFor(() => sessionOf() !== workerSession0 ? sessionOf() : undefined)
     await waitForArchived(archived, workerSession0)
     const freshAgent = await waitFor(() => ctx.agents.get(workerSession1)!)
-    const texts = freshAgent.session.ownEvents()
-      .filter(event => event.type === 'user/message')
-      .map(event => (event as { data: { content: ReadonlyArray<{ type: string; text?: string }> } }).data.content
-        .map(block => block.text ?? '').join(''))
+    // The wake turns land asynchronously: the notice and the rederived Inbox
+    // wake are queued during renewal and only commit as user messages once
+    // their turns are processed, so the read waits for both to be durable.
+    const texts = await waitFor(() => {
+      const current = freshAgent.session.ownEvents()
+        .filter(event => event.type === 'user/message')
+        .map(event => (event as { data: { content: ReadonlyArray<{ type: string; text?: string }> } }).data.content
+          .map(block => block.text ?? '').join(''))
+      return current.some(text => text.includes('Context reset notice'))
+        && current.some(text => text.includes('Team Inbox has unread work'))
+        ? current
+        : undefined
+    })
     const resetAt = texts.findIndex(text => text.includes('Context reset notice'))
     const inboxAt = texts.findIndex(text => text.includes('Team Inbox has unread work'))
     expect(resetAt).toBeGreaterThanOrEqual(0)
@@ -7118,6 +7133,9 @@ describe('Agent Team carried system prompt across context renewals', () => {
     expect(edited.status.availability).toBe('active')
     adapter.enqueue(textResponse('After the edit.'))
     liveAfter.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue after the edit.' }], source: { kind: 'user' } }))
+    // The 0.3.0 driver wakes asynchronously: the follow-up turn must reach
+    // the adapter before its rebuilt system prompt is committed to the log.
+    await vi.waitFor(() => expect(JSON.stringify(adapter.workRequests.at(-1)?.messages)).toContain('Continue after the edit.'))
     await waitForIdle(ctx, liveAfter)
     const rebuilt = carriedSystemPromptFromEvents(liveAfter.session.ownEvents())
     expect(rebuilt).toContain('The edited paragraph mark.')

@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AgentTeamClientMemberStatus } from '@grantyuan/dsh-crew/types'
 import type { TeamSidebarProps } from './slots.ts'
 import { memberHue } from './team-formatters.ts'

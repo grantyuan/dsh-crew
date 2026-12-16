@@ -16,6 +16,10 @@ async function runtimeWithPendingRequest(): Promise<Awaited<ReturnType<typeof ru
     b.status('member:worker', 'w1', 'worker', 'working'),
     b.status('member:failed', 'w1', 'failed', 'error', { class: 'runtime', detail: 'model failed' }),
   ])
+  // The seeded roster lands on a wake after the first paint: settle on the
+  // pending marker so every test below reads the seeded row, never the
+  // default one the mount rendered first.
+  await waitFor(() => { expect(b.view.getAllByText('下班待审批')).toHaveLength(1) })
   return b
 }
 

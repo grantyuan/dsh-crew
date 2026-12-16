@@ -1,4 +1,4 @@
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AgentTeamClientMemberStatus, AgentTeamMemberWorkStatus } from '@grantyuan/dsh-crew/types'
 import type { TeamSidebarProps } from './slots.ts'
 import { TeamStateDot } from './TeamStateDot.tsx'

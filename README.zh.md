@@ -34,18 +34,18 @@ dsh-crew 基于 [dsh-agent-team](https://github.com/wowyuarm/dsh-agent-team) 扩
 
 ### 1. 检查 DSH
 
-当前版本已针对 DSH `0.2.2-rc.2` 完成认证。请显式指定 DSH 版本，而不要跟随 `latest`：不指定版本时可能解析到本 bundle 声明区间之外的宿主线（其 peer 要求 `>=0.2.2-rc.2 <0.2.3`）。
+当前版本已针对 DSH `0.3.0-rc.2` 完成认证。请显式指定 DSH 版本，而不要跟随 `latest`：不指定版本时可能解析到本 bundle 声明区间之外的宿主线（其 peer 要求 `>=0.3.0-rc.2 <0.3.1`）。
 
 ```sh
-npx @deepseek-ai/dsh@0.2.2-rc.2 web
+npx @deepseek-ai/dsh@0.3.0-rc.2 web
 ```
 
-需要下面步骤里的 `dsh` 命令就全局安装：`npm i -g @deepseek-ai/dsh@0.2.2-rc.2`。
+需要下面步骤里的 `dsh` 命令就全局安装：`npm i -g @deepseek-ai/dsh@0.3.0-rc.2`。
 
 先停止它，再把 Team bundle 安装到 `web` profile：
 
 ```sh
-dsh plugin --profile web add @grantyuan/dsh-crew@0.2.5
+dsh plugin --profile web add @grantyuan/dsh-crew@0.2.6
 ```
 
 这里刻意写明确切版本：pnpm 会跳过发布不满 24 小时的版本，不带版本号的 `@latest` 在发布当天会装到上一版。在新名字正式发布到 npm 之前，请按下方「从本地 checkout 安装」使用本地安装。

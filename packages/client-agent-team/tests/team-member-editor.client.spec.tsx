@@ -69,7 +69,10 @@ describe('ModelPickerField catalog load', () => {
     renderPicker(loadModels)
     await waitFor(() => { expect(loadModels).toHaveBeenCalledTimes(1) })
     resolveLoad(catalogOk())
-    expect(await screen.findAllByRole('button', { name: '模型' })).toHaveLength(2)
+    // React 19 flushes each mount's root in its own scheduler pass, so the
+    // second trigger can land a tick after the first: poll for the settled
+    // pair instead of resolving on the first one.
+    await waitFor(() => { expect(screen.getAllByRole('button', { name: '模型' })).toHaveLength(2) })
     expect(loadModels).toHaveBeenCalledTimes(1)
   })
 

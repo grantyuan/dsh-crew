@@ -14,8 +14,8 @@ import type {
   AgentTeamView,
 } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, IconCheckCircleOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconCloseCircleFillRegular, IconArchiveOutlineRegular, IconClockOutlineRegular, IconEditOutlineRegular, IconGaugeOutlineRegular, IconInspectOutlineRegular, IconNewChatOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, Input, Menu, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCheckCircleOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconCloseCircleFillRegular, IconArchiveOutlineRegular, IconClockOutlineRegular, IconEditOutlineRegular, IconGaugeOutlineRegular, IconInspectOutlineRegular, IconNewChatOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, Input, Menu, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { formatAbsoluteTime, formatInboxTime, taskStatusDot } from './team-formatters.ts'
 import type { TeamSidebarProps } from './slots.ts'
 import { TeamMemberIdentity } from './TeamMemberRow.tsx'
@@ -441,7 +441,7 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
   const [diagnosePending, setDiagnosePending] = useState(false)
   const [compactModel, setCompactModel] = useState<AgentTeamModelSelection | undefined>(undefined)
   const [stopPending, setStopPending] = useState(false)
-  const archiveRequest = useRef<ReturnType<typeof mintRequestId>>()
+  const archiveRequest = useRef<ReturnType<typeof mintRequestId> | undefined>(undefined)
   const withdrawing = workspaceId !== status.member.workspaceId
   const changeStopState = async (action: 'stop' | 'stop-now' | 'continue'): Promise<void> => {
     if (stopPending) return
@@ -1112,7 +1112,7 @@ function QueueReassignDialog({ workspaceId, entry, holder, members, queueReassig
   const [error, setError] = useState<string>()
   // One request identity for the whole dialog: the join fallback replays the
   // exact refused reassignment, and a double click replays the committed one.
-  const requestId = useRef<ReturnType<typeof mintRequestId>>()
+  const requestId = useRef<ReturnType<typeof mintRequestId> | undefined>(undefined)
   const requestIdFor = (): AgentTeamRequestId => {
     requestId.current ??= mintRequestId()
     return requestId.current

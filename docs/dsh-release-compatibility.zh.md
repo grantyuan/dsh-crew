@@ -226,9 +226,9 @@ Harness 随附一套 experimental Agent Teams，以独立 profile bundle 形式�
 
 ## 6. 当前基线
 
-当前 Team bundle 的已认证基线是 DSH `0.2.2-rc.2`；以下几段保留产生前几条基线的历史。
+当前 Team bundle 的已认证基线是 DSH `0.3.0-rc.2`；以下几段保留产生前几条基线的历史。
 
-DSH peers 正好声明这条已认证线：`>=0.2.2-rc.2 <0.2.3`，因此本仓库尚未验证的线会落在声明区间之外，而不是以未经认证的兼容性声明被装上。
+DSH peers 正好声明这条已认证线：`>=0.3.0-rc.2 <0.3.1`，因此本仓库尚未验证的线会落在声明区间之外，而不是以未经认证的兼容性声明被装上。
 
 经路由的 sqlite 后端是 vendored fork，根本不是 dependency（GitHub issue #28）：上游包只以 devDependency 钉在 fork 来源版本 0.1.5-rc.2，用作字节兼容 fixture 参照；每次兼容认证先把 fork 与该版本文件对一遍 diff，再做其他事。
 
@@ -449,3 +449,21 @@ vendored sqlite fork 重新同步到本 tag 的 `index.ts` 与 `unit.ts`——up
 认证树上的证据：`npm run typecheck`（581 个 Harness 映射）、`npm test`（1312 通过，1 跳过）、`npm run lint`、`npm run build`、`npm pack --dry-run`、`git diff --check`、`npm run test:browser`。
 
 engine 缺口照旧：最新的 `@wowyuarm/dsh-context-continuity`（`0.3.0`）仍声明 `>=0.2.0-rc.1 <0.2.1`，npm 在候选旁解析仍会拖进第二代——与 `0.2.1-alpha.2` 那轮一样记录在案，等 engine 自己的移动来关闭。
+
+### DSH 0.3.0-rc.2
+
+DSH `0.3.0-rc.2` 完成认证并移动基线。release 由 tag `dsh-v0.3.0-rc.2`（2026-12-14）承载；认证时 npm `next` 与 `latest` 均已指向候选，本轮不构成发布阻塞。
+
+候选落在 `>=0.2.2-rc.2 <0.2.3` 之外，第 4 节要求原子移动：49 个 `@deepseek-ai/dsh-*` peers 移到 `>=0.3.0-rc.2 <0.3.1`，CI 与 Hoplite tag 移到 `dsh-v0.3.0-rc.2`，措辞位点同批。
+
+新增 peer `@deepseek-ai/dsh-session-data`：0.3.0 的 `Session` 是纯类型，分离式测量经 `checkSessionLog` 与 `ctx.sessions.prepare` 构建。
+
+三处 upstream 移动改到 Team 源码：cordis 4.2 以符号键 `ctx[Context.root]` 取代 `ctx.root` 属性；`ToolsService.schemas(scope)` 变为 `getAll(scope)`；`AssembledSection` 要求显式 `order`，carried-prompt 冻结以 10310 的 `CARRIED_PROMPT_SECTION_ORDER` 补足。
+
+`@deepseek-ai/cordis` peer 移到 `~4.2.0`；`zod` 钉住保持本线发布的 `4.6.6`。
+
+vendored sqlite fork 先与钉住的 cut 对 diff（每轮兼容认证的固定第一步）：upstream `storage-sqlite` 自 `0.2.2-rc.2` 同步以来无变化，本轮 fork 无需重同步、无行为增量。
+
+认证树上的证据：`npm run typecheck`（743 个 Harness 映射）、`npm test`（1816 通过，5 跳过）、`npm run lint`、`npm run build`、`npm pack --dry-run`（403 文件）、`git diff --check`、`npm run test:browser`（9 条 journey）。
+
+engine 缺口照旧：已钉住的下限 `@wowyuarm/dsh-context-continuity@0.1.6` 与最新发布 `0.3.0` 都仍声明 DSH peers 为 `>=0.2.0-rc.1 <0.2.1`，npm 在候选旁解析仍会拖进第二代、无法满足的 peers——与前几轮一样记录在案，等 engine 自己的移动来关闭。

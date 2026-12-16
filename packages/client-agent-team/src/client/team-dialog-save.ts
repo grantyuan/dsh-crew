@@ -21,7 +21,7 @@ export function useEditDialogSave<Request>({ save, onCommitted, onClose }: {
 } {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()
-  const pendingRequest = useRef<Request>()
+  const pendingRequest = useRef<Request | undefined>(undefined)
   const submit = async (request: Request): Promise<void> => {
     pendingRequest.current = request
     setSaving(true)

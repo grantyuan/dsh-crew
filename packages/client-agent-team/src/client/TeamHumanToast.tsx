@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AgentTeamInboxItem, AgentTeamChannelRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { TeamToastProps } from './slots.ts'

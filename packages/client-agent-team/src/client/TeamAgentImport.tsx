@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { AgentTeamClientMemberStatus, AgentTeamJoinWorkspaceRequest } from '@grantyuan/dsh-crew/types'
 import type { TeamSidebarProps } from './slots.ts'
@@ -20,7 +20,7 @@ export function TeamAgentImport({ workspaceId, loadMembers, joinWorkspace, onJoi
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string>()
   const [pending, setPending] = useState<string>()
-  const retry = useRef<AgentTeamJoinWorkspaceRequest>()
+  const retry = useRef<AgentTeamJoinWorkspaceRequest | undefined>(undefined)
   const busy = useRef(false)
   const generation = useRef(0)
   const load = useCallback(async () => {

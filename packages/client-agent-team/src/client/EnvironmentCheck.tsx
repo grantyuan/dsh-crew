@@ -1,4 +1,4 @@
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEnvironmentCheck, type TeamEnvironmentSource } from './environment-check.ts'
 import css from './environment-check.module.css'
 

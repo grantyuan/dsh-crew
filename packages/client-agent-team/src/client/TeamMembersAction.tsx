@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { IconUserOutlineRegular, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconUserOutlineRegular, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamSettingsProps } from './slots.ts'
 import { TeamMemberRow } from './TeamMemberRow.tsx'
 import membersCss from './members.module.css'

@@ -65,7 +65,7 @@ afterEach(async () => {
  * the assertions below follow the shipped configuration, not a copied literal.
  */
 function delegationTopology(): { rows: EntryOptions[]; memberPresetId: string; childPresetId: string } {
-  const shipped = applyEntryPatches([], loadOverlayPatches('delegation topology', resolve(root, 'cordis.patch.yml')), () => {})
+  const { data: shipped } = applyEntryPatches([], loadOverlayPatches('delegation topology', resolve(root, 'cordis.patch.yml')), () => {})
   let memberPresetId = ''
   let childPresetId = ''
   const reduce = (rows: readonly EntryOptions[]): EntryOptions[] => rows.flatMap((row): EntryOptions[] => {

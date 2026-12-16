@@ -24,7 +24,7 @@ function normalizeSidebarChrome(container: HTMLElement): HTMLElement {
   const clone = container.cloneNode(true) as HTMLElement
   for (const node of clone.querySelectorAll('[data-window-drag]')) node.removeAttribute('data-window-drag')
   for (const node of clone.querySelectorAll<HTMLElement>('[style*="anchor-name"')) {
-    node.setAttribute('style', node.getAttribute('style')!.replace(/--dsh-menu-trigger-[a-z0-9]+/g, '--dsh-menu-trigger-normalized'))
+    node.setAttribute('style', node.getAttribute('style')!.replace(/--dsh-menu-trigger-[\w]+/g, '--dsh-menu-trigger-normalized'))
   }
   // Class names arrive CSS-module hashed, so these selectors match the stable part.
   for (const mask of clone.querySelectorAll('[class*="newSessionLabelMask"]')) {
@@ -823,6 +823,10 @@ describe('Team conversation surfaces', () => {
     // opens; settle them before the chrome snapshot so the capture is stable
     // under load instead of racing the roster's first paint.
     await waitFor(() => { expect(b.view.getAllByRole('button', { name: /打开 .+ 的会话/ }).length).toBeGreaterThan(0) })
+    // SidebarRoot keeps the wide surface mounted through a 150ms collapse
+    // settle before the rail replaces it: wait for the rail so the capture is
+    // the settled state, not the settling one.
+    await waitFor(() => { expect(b.view.container.querySelector('[class*="railIn"]')).toBeTruthy() })
     expect(normalizeSidebarChrome(b.view.container)).toMatchSnapshot()
 
     await b.team.dispose()

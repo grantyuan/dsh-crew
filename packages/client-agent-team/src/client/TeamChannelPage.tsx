@@ -3,7 +3,7 @@ import type { AgentTeamClientMemberStatus, AgentTeamChannelRef, AgentTeamInbox, 
   AgentTeamTaskRef, AgentTeamThreadRef, AgentTeamThreadFavorite,
 } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconRefreshOutlineRegular, Modal, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconRefreshOutlineRegular, Modal, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamPagePayload } from './slots.ts'
 import { mintRequestId, uploadComposerFiles } from './requests.ts'
 import type { TeamDraftKey, TeamDraftStore } from './drafts.ts'
@@ -28,6 +28,13 @@ import threadCss from './thread.module.css'
 interface TeamChannelPageProps {
   readonly workspaceId: WorkspaceId
   readonly channelRef: AgentTeamChannelRef
+  /**
+   * Whether the seat currently shows this page. A Client-originated read (a
+   * Thread's durable read) never wakes the Channel scope, so showing a hidden
+   * seat again re-derives the feed in place — the entry badges never sit
+   * stale behind the seat the reader left.
+   */
+  readonly visible?: boolean
   /** The Human's own display name and avatar, from the shared identity projection. */
   readonly humanName: string
   readonly humanAvatarUrl?: string | undefined
@@ -103,7 +110,7 @@ function unreadCounts(inbox: AgentTeamInbox): ReadonlyMap<AgentTeamThreadRef, nu
   return new Map(inbox.items.filter(item => item.unreadCount > 0).map(item => [item.thread.threadRef, item.unreadCount]))
 }
 
-export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvatarUrl, loadChannels, subscribeChanges, loadMembers, loadInbox, threadFavorites, setThreadFavorite, drafts, putAttachment, getAttachment, sendMessage, joinChannel, removeChannelMember, selectThread, selectChannel, backToChannels, resolveTaskRefs, resolveThreadRefs, openMemberSession, openTaskboardCard, t }: TeamChannelPageProps) {
+export function TeamChannelPage({ workspaceId, channelRef, visible = true, humanName, humanAvatarUrl, loadChannels, subscribeChanges, loadMembers, loadInbox, threadFavorites, setThreadFavorite, drafts, putAttachment, getAttachment, sendMessage, joinChannel, removeChannelMember, selectThread, selectChannel, backToChannels, resolveTaskRefs, resolveThreadRefs, openMemberSession, openTaskboardCard, t }: TeamChannelPageProps) {
   const [view, setView] = useState<AgentTeamView>()
   const [members, setMembers] = useState<readonly AgentTeamClientMemberStatus[]>([])
   const [unreadByThread, setUnreadByThread] = useState<ReadonlyMap<AgentTeamThreadRef, number>>(new Map())
@@ -343,6 +350,16 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
     }
   }, [workspaceId, channelRef])
 
+  // The seat shows the page again: a Client-originated read never wakes the
+  // Channel scope, so the return from a hidden seat re-derives the feed and
+  // the entry badges in place instead of leaving them stale.
+  const wasVisibleRef = useRef(visible)
+  useEffect(() => {
+    if (visible === wasVisibleRef.current) return
+    wasVisibleRef.current = visible
+    if (visible) void refresh()
+  }, [visible])
+
   useEffect(() => {
     if (!managingMembers) return
     queueMicrotask(() => { memberListRef.current?.querySelector('button')?.focus() })
@@ -376,7 +393,7 @@ export function TeamChannelPage({ workspaceId, channelRef, humanName, humanAvata
 
   // Retained across transport failures so a replayed send dedupes on the Host;
   // definitive outcomes (committed or rejected) start the next send fresh.
-  const pendingSendId = useRef<AgentTeamSendMessageRequest['requestId']>()
+  const pendingSendId = useRef<AgentTeamSendMessageRequest['requestId'] | undefined>(undefined)
 
   // Editing the draft invalidates the one-shot status line. The setter returns
   // the same state when there is nothing to clear, so a keystroke does not

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { afterEach } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Storage from '@deepseek-ai/dsh-storage'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import AgentTeam from '../src/index.ts'
+import { toolsFake } from './helpers/tools-fake.ts'
 import { agentTeamHumanActor, AgentTeamLedger, isThreadReadSnapshot } from '../src/ledger.ts'
 import { formatTeamTimestamp } from '../src/time-format.ts'
 import { agentTeamDomainSpec } from '../src/spec.ts'
@@ -64,10 +66,11 @@ async function harness(pool = new MemoryMediaPool(), workspaceIds = [alpha]): Pr
   ctx.provide('agents', { create: async () => { throw new Error('unused') }, resume: async () => { throw new Error('unused') } })
   ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'mock', model: 'mock' }) })
   ctx.provide('agentPresets', { mount: async () => { throw new Error('unused') } })
-  ctx.provide('tools', { schemas: () => [] })
+  ctx.provide('tools', toolsFake())
   // Inject-list requirement; these tests never assemble a prompt (no live sessions).
   ctx.provide('systemPrompt', { assemble: async () => ({ sections: [], contexts: [], tools: [], variables: {} }) })
   ctx.provide('sessionPersistence', { list: async () => [] })
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   const fiber = await ctx.plugin(AgentTeam)
   cleanups.push(async () => { await fiber.dispose(); await facility.closeAll() })

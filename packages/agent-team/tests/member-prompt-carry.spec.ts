@@ -26,14 +26,17 @@ function replaceEvent(text: string, startSeq: SessionSeq, endSeq: SessionSeq): S
 }
 
 describe('carried system prompt capture', () => {
-  it('reads the head system text of a plain log and stops at the first user message', () => {
+  it('folds every system contribution of a plain log in order', () => {
+    // 0.3.0 writes system changes as attributed deltas appended through the
+    // log, so the carry folds every system/message contribution in order —
+    // an in-history update evolves the prompt like any later delta.
     const events = [
       surfaceEvent('system/message', 'The prompt.'),
       surfaceEvent('user/message', 'hello'),
-      surfaceEvent('system/message', 'An in-history update, not the head.'),
+      surfaceEvent('system/message', 'An in-history update rides the fold.'),
     ]
-    expect(carriedSystemPromptFromEvents(events)).toBe('The prompt.')
-    expect(carriedSystemPromptFromSeed(events)).toBe('The prompt.')
+    expect(carriedSystemPromptFromEvents(events)).toBe('The prompt.\n\nAn in-history update rides the fold.')
+    expect(carriedSystemPromptFromSeed(events)).toBe('The prompt.\n\nAn in-history update rides the fold.')
   })
 
   it('follows a node-zero replacement to its current text', () => {

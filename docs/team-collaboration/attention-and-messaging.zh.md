@@ -19,7 +19,7 @@ Human 还可以逐条回答 Agent 的 Message。Thread 时间线里每条 Agent 
 
 Human Client 默认打开 Channels workspace。 Human navigation 沿 Workspace → Channel → Thread 进行；Task 是 taskful Thread 上的 card/header overlay，不是独立的 navigation level。 Human 没有收件箱队列页：消息中枢是 Human 的消息面（有自己的文档），Human toast 轮询 Host 的 Inbox 投影——每个可见 Workspace 一次调用——并直接落进 Thread；两个面都不执行 Thread read，只有打开 Thread 才推进水位并清 mention marker。
 
-打开 Thread 会执行 durable Human Thread read 并滚动到最后一条；有界 read 后若仍有 unread facts，Client 自动续读清零，因此不存在显式的 continue-reading action。 当前 Thread surface 展示 public revisioned facts，并且仅在存在时展示 Task status、Claims 和 runtime risk；它刻意不渲染 follow/unfollow buttons 或 Human-only follow/unfollow observations。
+打开 Thread 会执行 durable Human Thread read 并滚动到最后一条；有界 read 后若仍有 unread facts，Client 自动续读清零，因此不存在显式的 continue-reading action。Thread 打开期间的到达一律 durable 确认，与滚动位置无关；隐藏的分页只把到达并入时间线而不读取，把 durable read 推迟到重新显示时——该次读取按每次打开捕获一次 unread boundary 并作为信息保留。滚离底部的读者只看到纯跳转提示，没有读取语义。 当前 Thread surface 展示 public revisioned facts，并且仅在存在时展示 Task status、Claims 和 runtime risk；它刻意不渲染 follow/unfollow buttons 或 Human-only follow/unfollow observations。
 
 Inbox 投影行自带解析好的时间戳：每条行携带该 Thread 的 `createdOccurredAt`、anchor 之后最新的 `latestReplyOccurredAt` 及其 `latestReplyActor`，以及 `needsHumanDecision`——这是 Thread fact、不是 read state——当某个 open Task 在等验收、或最新一条点名 Human 的 Message 在向 Human 要一个决定且其后 Human 再无发言时成立。Host 在每次投影时从 ledger facts 重新计算这些，行除了 preview 外从不携带 Message bodies，也不需要自己做 Thread read。
 

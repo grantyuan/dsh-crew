@@ -9,6 +9,7 @@ vi.setConfig({ testTimeout: 30_000 })
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import Storage from '@deepseek-ai/dsh-storage'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
@@ -18,6 +19,7 @@ import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { MemoryMediaPool, MemoryStorageBackend } from './helpers/memory-backend.ts'
 import { snapshotReadData, receiptReadData } from './helpers/legacy-thread-read.ts'
 import AgentTeam, { AGENT_TEAM_ASSISTANT_HANDLE, AGENT_TEAM_ASSISTANT_MEMBER_ID, AGENT_TEAM_HUMAN_HANDLE, AGENT_TEAM_HUMAN_MEMBER_ID, AGENT_TEAM_INITIALIZE_REQUEST_ID } from '../src/index.ts'
+import { toolsFake } from './helpers/tools-fake.ts'
 import { AgentTeamLedger, agentTeamAssistantActor, agentTeamHumanActor, isThreadReadSnapshot, MAX_PENDING_INTERRUPTS } from '../src/ledger.ts'
 import { agentTeamDomainSpec } from '../src/spec.ts'
 import * as agentTeamInvariant from '../src/invariant.ts'
@@ -53,10 +55,11 @@ async function harness(pool = new MemoryMediaPool(), workspaceIds = [alpha]): Pr
   ctx.provide('agents', { create: async () => { throw new Error('unused') }, resume: async () => { throw new Error('unused') } })
   ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'mock', model: 'mock' }) })
   ctx.provide('agentPresets', { mount: async () => { throw new Error('unused') } })
-  ctx.provide('tools', { schemas: () => [] })
+  ctx.provide('tools', toolsFake())
   // Inject-list requirement; these tests never assemble a prompt (no live sessions).
   ctx.provide('systemPrompt', { assemble: async () => ({ sections: [], contexts: [], tools: [], variables: {} }) })
   ctx.provide('sessionPersistence', { list: async () => [] })
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   const fiber = await ctx.plugin(AgentTeam)
   cleanups.push(async () => { await fiber.dispose(); await facility.closeAll() })
@@ -75,10 +78,11 @@ async function sqliteHarness(path: string): Promise<TeamHarness> {
   ctx.provide('agents', { create: async () => { throw new Error('unused') }, resume: async () => { throw new Error('unused') } })
   ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'mock', model: 'mock' }) })
   ctx.provide('agentPresets', { mount: async () => { throw new Error('unused') } })
-  ctx.provide('tools', { schemas: () => [] })
+  ctx.provide('tools', toolsFake())
   // Inject-list requirement; these tests never assemble a prompt (no live sessions).
   ctx.provide('systemPrompt', { assemble: async () => ({ sections: [], contexts: [], tools: [], variables: {} }) })
   ctx.provide('sessionPersistence', { list: async () => [] })
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   const fiber = await ctx.plugin(AgentTeam)
   cleanups.push(async () => { await fiber.dispose(); await facility.closeAll(); await backend.close() })
@@ -104,6 +108,16 @@ function withTask<T extends { readonly task?: AgentTeamTask }>(result: T): T & {
 
 function replayLedger(test: TeamHarness): AgentTeamLedger {
   return new AgentTeamLedger(test.facility.get('agent_team')!.table('operations') as unknown as KvTable<AgentTeamOperationId, AgentTeamOperation>)
+}
+
+/**
+ * cordis 4.2 aggregates synchronous listener failures into an
+ * `AggregateError` ("one or more listeners … failed"); unwrap it back to the
+ * listener messages so an emit assertion can still name the original fault.
+ */
+function emitRaisedMessages(raised: unknown): string {
+  if (!(raised instanceof AggregateError)) return raised instanceof Error ? raised.message : String(raised)
+  return raised.errors.map(error => (error instanceof Error ? error.message : String(error))).join('\n')
 }
 
 async function addLedgerMember(
@@ -2217,7 +2231,12 @@ describe('AgentTeam durable Thread Attention ledger', () => {
     test.ctx.emit('agent-team/committed', { receipt })
     await new Promise(resolve => setImmediate(resolve))
     expect(logError).toHaveBeenCalledWith(expect.stringContaining('diverged'))
-    expect(() => test.ctx.emit('agent-team/committed', { receipt })).toThrow(/invariant violated/)
+    try {
+      test.ctx.emit('agent-team/committed', { receipt })
+      expect.unreachable('the latched divergence must raise on the caller frame')
+    } catch (raised) {
+      expect(emitRaisedMessages(raised)).toMatch(/invariant violated/)
+    }
     logError.mockRestore()
   })
 
@@ -2300,7 +2319,12 @@ describe('AgentTeam durable Thread Attention ledger', () => {
     await table.put(id, { ...(operation as AgentTeamOperation), sequence: 2 })
     test.ctx.emit('agent-team/committed', { receipt })
     await settle()
-    expect(() => test.ctx.emit('agent-team/committed', { receipt })).toThrow(/invariant violated/)
+    try {
+      test.ctx.emit('agent-team/committed', { receipt })
+      expect.unreachable('the latched divergence must raise on the caller frame')
+    } catch (raised) {
+      expect(emitRaisedMessages(raised)).toMatch(/invariant violated/)
+    }
     await table.put(id, operation)
     // Whatever the commit above did, the next replay reads the repaired ledger.
     try { test.ctx.emit('agent-team/committed', { receipt }) } catch { /* still latched */ }

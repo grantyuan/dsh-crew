@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentTeamMemberId, AgentTeamRequestId, AgentTeamTopicBroadcast, AgentTeamTopicBroadcastsRequest, AgentTeamTopicListRequest, AgentTeamTopicName, AgentTeamTopicSubscription, AgentTeamTopicSummary } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
-import { Button, IconRefreshOutlineRegular, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconRefreshOutlineRegular, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamPagePayload } from './slots.ts'
 import { mintRequestId } from './requests.ts'
 import { formatAbsoluteTime } from './team-formatters.ts'
@@ -55,13 +55,13 @@ export function TeamTopicsPage({ topics, topicBroadcasts, revokeTopicSubscriptio
   const [revoking, setRevoking] = useState<AgentTeamTopicSubscription>()
   const [revokePending, setRevokePending] = useState(false)
   const [revokeError, setRevokeError] = useState<string>()
-  const revokeRequestId = useRef<AgentTeamRequestId>()
+  const revokeRequestId = useRef<AgentTeamRequestId | undefined>(undefined)
   const directoryTicket = useRef(0)
   const broadcastTicket = useRef(0)
-  const directoryRef = useRef<readonly AgentTeamTopicSummary[]>()
-  const broadcastsRef = useRef<readonly AgentTeamTopicBroadcast[]>()
-  const directoryCursorRef = useRef<string>()
-  const broadcastCursorRef = useRef<string>()
+  const directoryRef = useRef<readonly AgentTeamTopicSummary[] | undefined>(undefined)
+  const broadcastsRef = useRef<readonly AgentTeamTopicBroadcast[] | undefined>(undefined)
+  const directoryCursorRef = useRef<string | undefined>(undefined)
+  const broadcastCursorRef = useRef<string | undefined>(undefined)
 
   const broadcastRequest = useMemo<AgentTeamTopicBroadcastsRequest>(() => {
     const from = instant(filters.from)

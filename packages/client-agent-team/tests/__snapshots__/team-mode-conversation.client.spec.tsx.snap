@@ -3,6 +3,7 @@
 exports[`Team conversation surfaces > restores persisted Team mode, reconciles a stale Workspace, renders the rail, and unloads cleanly 1`] = `
 <div>
   <div
+    data-plugin=""
     data-slot="root"
     style="display: contents;"
   >
@@ -13,113 +14,101 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
       Toggle fixture sidebar
     </button>
     <div
+      data-plugin=""
       data-slot="sidebar"
       style="display: contents;"
     >
       <div
-        class="root fading quietBars"
-        style="width: 280px;"
+        class="root collapsed railIn quietBars"
+        style=""
       >
         <div
           class="logoRow"
         >
-          <button
-            aria-label="新建会话"
-            class="brand wide"
-            type="button"
-          >
-            <span
-              aria-hidden="true"
-              class="brandIdentity"
-            >
-              <span
-                class="brandMark"
-              >
-                <div
-                  data-slot="sidebar.brand.mark"
-                  style="display: contents;"
-                >
-                  <svg
-                    aria-hidden="true"
-                    data-content="965fe321"
-                    fill="none"
-                    height="17.6580310880829"
-                    viewBox="0 0 23.16 17.04"
-                    width="24"
-                  />
-                </div>
-              </span>
-              <span
-                class="brandName"
-              >
-                <div
-                  data-slot="sidebar.brand.name"
-                  style="display: contents;"
-                >
-                  <span
-                    class="fallbackBrandName"
-                  >
-                    DSH 本地构建
-                  </span>
-                </div>
-              </span>
-            </span>
-          </button>
           <button
             aria-label="打开侧边栏"
             class="iconButton toggle"
             data-sidebar-toggle="true"
             type="button"
           >
+            <span
+              aria-hidden="true"
+              class="railMark"
+            >
+              <div
+                data-plugin=""
+                data-slot="sidebar.brand.mark"
+                style="display: contents;"
+              >
+                <svg
+                  aria-hidden="true"
+                  data-content="965fe321"
+                  fill="none"
+                  height="17.6580310880829"
+                  viewBox="0 0 23.16 17.04"
+                  width="24"
+                />
+              </div>
+            </span>
             <svg
               aria-hidden="true"
               class="panelIcon"
               data-content="d95b7908"
               data-icon="dsw-icon-panel-left-outline-regular"
-              height="16"
-              width="16"
+              height="18"
+              width="18"
+            />
+            <div
+              data-plugin=""
+              data-slot="sidebar.toggle.badge"
+              style="display: contents;"
             />
           </button>
         </div>
-        <button
-          aria-label="新建会话"
-          class="newSession"
-          type="button"
+        <div
+          class="newSessionRow"
         >
-          <svg
-            aria-hidden="true"
-            data-content="532cf99a"
-            data-icon="dsw-icon-new-chat-outline-medium"
-            height="14"
-            width="14"
-          />
-          <span
-            class="newSessionLabel wide"
+          <div
+            data-plugin=""
+            data-slot="sidebar.session.action"
+            style="display: contents;"
           >
-            新会话
-          </span>
-        </button>
+            <button
+              aria-label="新建会话"
+              class="newSession"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                data-content="6e5e38f3"
+                data-icon="dsw-icon-new-chat-outline-regular"
+                height="18"
+                width="18"
+              />
+            </button>
+          </div>
+        </div>
         <div
           class="scrollRegion"
         >
           <div
             class="scrollArea"
-            data-sidebar-scrollport=""
           >
             <div
               class="regionArea"
             >
               <div
+                data-plugin=""
                 data-slot="sidebar.workspaces"
                 style="display: contents;"
               >
-                <section
-                  aria-label="工作区"
-                  class="workspaceBrowser"
+                <nav
+                  aria-label="工作区内容"
+                  class="railWorkspace"
                 >
                   <button
                     aria-label="任务"
-                    class="tasksCard"
+                    class="railButton"
                     type="button"
                   >
                     <svg
@@ -129,15 +118,10 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                       height="16"
                       width="16"
                     />
-                    <span
-                      class="cardLabel"
-                    >
-                      任务
-                    </span>
                   </button>
                   <button
                     aria-label="主题总线 / Pub/Sub"
-                    class="topicsCard"
+                    class="railButton"
                     type="button"
                   >
                     <svg
@@ -147,15 +131,10 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                       height="16"
                       width="16"
                     />
-                    <span
-                      class="cardLabel"
-                    >
-                      主题总线 / Pub/Sub
-                    </span>
                   </button>
                   <button
                     aria-label="消息中心"
-                    class="messagesCard"
+                    class="railButton"
                     type="button"
                   >
                     <svg
@@ -165,519 +144,34 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                       height="16"
                       width="16"
                     />
-                    <span
-                      class="cardLabel"
-                    >
-                      消息中心
-                    </span>
                   </button>
-                  <div
-                    class="workspaceSelectorRow"
+                  <button
+                    aria-label="频道"
+                    class="railButton"
+                    type="button"
                   >
-                    <span
-                      class="root workspaceMenu"
-                      style="anchor-name: --dsh-menu-trigger-normalized;"
-                    >
-                      <button
-                        aria-current="page"
-                        aria-expanded="false"
-                        aria-haspopup="menu"
-                        aria-label="工作区，Alpha"
-                        class="workspaceTrigger"
-                        data-team-workspace-trigger="true"
-                        title="Alpha · /work/alpha"
-                        type="button"
-                      >
-                        <span
-                          aria-hidden="true"
-                          class="workspaceIcon"
-                        >
-                          <svg
-                            aria-hidden="true"
-                            data-content="7e1820f0"
-                            data-icon="dsw-icon-folder-open-regular"
-                            height="16"
-                            width="16"
-                          />
-                        </span>
-                        <span
-                          class="workspaceValue"
-                        >
-                          Alpha
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          class="workspaceChevron"
-                        >
-                          <svg
-                            aria-hidden="true"
-                            data-content="2a7eaef6"
-                            data-icon="dsw-icon-chevron-down-outline-regular"
-                            height="14"
-                            width="14"
-                          />
-                        </span>
-                      </button>
-                    </span>
-                    <span
-                      class="root"
-                      style="anchor-name: --dsh-menu-trigger-normalized;"
-                    >
-                      <button
-                        aria-expanded="false"
-                        aria-haspopup="menu"
-                        aria-label="工作区信息，Alpha"
-                        class="workspaceInfoButton"
-                        title="工作区信息"
-                        type="button"
-                      >
-                        <span
-                          aria-hidden="true"
-                        >
-                          <svg
-                            aria-hidden="true"
-                            data-content="89decdd0"
-                            data-icon="dsw-icon-info-outline-regular"
-                            height="16"
-                            width="16"
-                          />
-                        </span>
-                      </button>
-                    </span>
-                  </div>
-                  <div
-                    class="workspaceSection"
+                    <svg
+                      aria-hidden="true"
+                      data-content="9d144f16"
+                      data-icon="dsw-icon-list-pen-outline-regular"
+                      height="16"
+                      width="16"
+                    />
+                  </button>
+                  <button
+                    aria-label="Agents"
+                    class="railButton"
+                    type="button"
                   >
-                    <div>
-                      <div
-                        class="panel"
-                      >
-                        <section
-                          class="section"
-                        >
-                          <div
-                            class="sectionHeader"
-                          >
-                            <button
-                              aria-expanded="true"
-                              class="sectionToggle"
-                              type="button"
-                            >
-                              <svg
-                                aria-hidden="true"
-                                class="sectionChevron"
-                                data-content="2a7eaef6"
-                                data-icon="dsw-icon-chevron-down-outline-regular"
-                                height="14"
-                                width="14"
-                              />
-                              <span
-                                class="sectionTitle"
-                              >
-                                频道
-                              </span>
-                            </button>
-                            <span
-                              class="sectionActions"
-                            >
-                              <button
-                                aria-label="新建频道"
-                                class="iconButton"
-                                type="button"
-                              >
-                                <svg
-                                  aria-hidden="true"
-                                  data-content="c04850e4"
-                                  data-icon="dsw-icon-plus-outline-regular"
-                                  height="14"
-                                  width="14"
-                                />
-                              </button>
-                            </span>
-                          </div>
-                          <p
-                            class="emptyState"
-                          >
-                            还没有频道
-                          </p>
-                          <div
-                            class="channelList"
-                          />
-                        </section>
-                      </div>
-                    </div>
-                    <div>
-                      <div
-                        class="panel"
-                      >
-                        <section
-                          class="section"
-                        >
-                          <div
-                            class="sectionHeader"
-                          >
-                            <button
-                              aria-expanded="true"
-                              class="sectionToggle"
-                              type="button"
-                            >
-                              <svg
-                                aria-hidden="true"
-                                class="sectionChevron"
-                                data-content="2a7eaef6"
-                                data-icon="dsw-icon-chevron-down-outline-regular"
-                                height="14"
-                                width="14"
-                              />
-                              <span
-                                class="sectionTitle"
-                              >
-                                Agents
-                              </span>
-                            </button>
-                            <span
-                              class="sectionActions"
-                            >
-                              <button
-                                aria-label="添加 Agent"
-                                class="iconButton"
-                                type="button"
-                              >
-                                <svg
-                                  aria-hidden="true"
-                                  data-content="c04850e4"
-                                  data-icon="dsw-icon-plus-outline-regular"
-                                  height="14"
-                                  width="14"
-                                />
-                              </button>
-                            </span>
-                          </div>
-                          <div
-                            class="agentList"
-                          >
-                            <div
-                              draggable="true"
-                            >
-                              <div
-                                class="agentRow"
-                                data-agent-row="true"
-                              >
-                                <button
-                                  aria-label="打开 builder 的会话"
-                                  class="agentSelect"
-                                  type="button"
-                                >
-                                  <span
-                                    aria-label="空闲"
-                                    class="agentAvatar"
-                                    role="img"
-                                    style="--team-avatar-hue: 203;"
-                                  >
-                                    B
-                                    <span
-                                      aria-hidden="true"
-                                      class="agentAvatarBadge"
-                                    >
-                                      <span
-                                        aria-hidden="true"
-                                        class="dot"
-                                        data-state="done"
-                                        style="width: 10px; height: 10px;"
-                                      />
-                                    </span>
-                                  </span>
-                                  <span
-                                    class="copy agentCopy"
-                                  >
-                                    <span
-                                      class="handle"
-                                    >
-                                      <strong>
-                                        builder
-                                      </strong>
-                                      <small
-                                        class="workStatus"
-                                        data-status="idle"
-                                      >
-                                        空闲
-                                      </small>
-                                    </span>
-                                    <small>
-                                      builder description
-                                    </small>
-                                  </span>
-                                </button>
-                                <span
-                                  class="rowMenu"
-                                >
-                                  <span
-                                    class="root"
-                                    style="anchor-name: --dsh-menu-trigger-normalized;"
-                                  >
-                                    <button
-                                      aria-expanded="false"
-                                      aria-haspopup="menu"
-                                      aria-label="builder 的操作"
-                                      class="rowMenuButton"
-                                      type="button"
-                                    >
-                                      <svg
-                                        aria-hidden="true"
-                                        data-content="ce3185ff"
-                                        data-icon="dsw-icon-ellipsis-outline-regular"
-                                        height="16"
-                                        width="16"
-                                      />
-                                    </button>
-                                  </span>
-                                </span>
-                              </div>
-                            </div>
-                            <div
-                              draggable="true"
-                            >
-                              <div
-                                class="agentRow"
-                                data-agent-row="true"
-                              >
-                                <button
-                                  aria-label="打开 worker 的会话"
-                                  class="agentSelect"
-                                  type="button"
-                                >
-                                  <span
-                                    aria-label="工作中"
-                                    class="agentAvatar"
-                                    role="img"
-                                    style="--team-avatar-hue: 126;"
-                                  >
-                                    W
-                                    <span
-                                      aria-hidden="true"
-                                      class="agentAvatarBadge"
-                                    >
-                                      <svg
-                                        aria-hidden="true"
-                                        class="spinner"
-                                        data-content="7f45c13b"
-                                        data-state="ongoing"
-                                        height="10"
-                                        viewBox="0 0 24 24"
-                                        width="10"
-                                      />
-                                    </span>
-                                  </span>
-                                  <span
-                                    class="copy agentCopy"
-                                  >
-                                    <span
-                                      class="handle"
-                                    >
-                                      <strong>
-                                        worker
-                                      </strong>
-                                      <small
-                                        class="workStatus"
-                                        data-status="working"
-                                      >
-                                        工作中
-                                      </small>
-                                    </span>
-                                    <small>
-                                      worker description
-                                    </small>
-                                  </span>
-                                </button>
-                                <span
-                                  class="rowMenu"
-                                >
-                                  <span
-                                    class="root"
-                                    style="anchor-name: --dsh-menu-trigger-normalized;"
-                                  >
-                                    <button
-                                      aria-expanded="false"
-                                      aria-haspopup="menu"
-                                      aria-label="worker 的操作"
-                                      class="rowMenuButton"
-                                      type="button"
-                                    >
-                                      <svg
-                                        aria-hidden="true"
-                                        data-content="ce3185ff"
-                                        data-icon="dsw-icon-ellipsis-outline-regular"
-                                        height="16"
-                                        width="16"
-                                      />
-                                    </button>
-                                  </span>
-                                </span>
-                              </div>
-                            </div>
-                            <div
-                              draggable="true"
-                            >
-                              <div
-                                class="agentRow"
-                                data-agent-row="true"
-                              >
-                                <button
-                                  aria-label="打开 failed 的会话"
-                                  class="agentSelect"
-                                  type="button"
-                                >
-                                  <span
-                                    aria-label="错误: model failed"
-                                    class="agentAvatar"
-                                    role="img"
-                                    style="--team-avatar-hue: 133;"
-                                  >
-                                    F
-                                    <span
-                                      aria-hidden="true"
-                                      class="agentAvatarBadge"
-                                    >
-                                      <span
-                                        aria-hidden="true"
-                                        class="dot"
-                                        data-state="error"
-                                        style="width: 10px; height: 10px;"
-                                      />
-                                    </span>
-                                  </span>
-                                  <span
-                                    class="copy agentCopy"
-                                  >
-                                    <span
-                                      class="handle"
-                                    >
-                                      <strong>
-                                        failed
-                                      </strong>
-                                      <small
-                                        class="workStatus"
-                                        data-status="idle"
-                                      >
-                                        空闲
-                                      </small>
-                                    </span>
-                                    <small>
-                                      failed description
-                                    </small>
-                                  </span>
-                                </button>
-                                <span
-                                  class="rowMenu"
-                                >
-                                  <span
-                                    class="root"
-                                    style="anchor-name: --dsh-menu-trigger-normalized;"
-                                  >
-                                    <button
-                                      aria-expanded="false"
-                                      aria-haspopup="menu"
-                                      aria-label="failed 的操作"
-                                      class="rowMenuButton"
-                                      type="button"
-                                    >
-                                      <svg
-                                        aria-hidden="true"
-                                        data-content="ce3185ff"
-                                        data-icon="dsw-icon-ellipsis-outline-regular"
-                                        height="16"
-                                        width="16"
-                                      />
-                                    </button>
-                                  </span>
-                                </span>
-                              </div>
-                            </div>
-                            <div
-                              draggable="true"
-                            >
-                              <div
-                                class="agentRow"
-                                data-agent-row="true"
-                              >
-                                <button
-                                  aria-label="打开 offline 的会话"
-                                  class="agentSelect"
-                                  disabled=""
-                                  type="button"
-                                >
-                                  <span
-                                    aria-label="不可用: preset missing"
-                                    class="agentAvatar"
-                                    role="img"
-                                    style="--team-avatar-hue: 139;"
-                                  >
-                                    O
-                                    <span
-                                      aria-hidden="true"
-                                      class="agentAvatarBadge"
-                                    >
-                                      <span
-                                        aria-hidden="true"
-                                        class="quiet"
-                                        data-variant="quiet"
-                                        style="width: 10px; height: 10px;"
-                                      />
-                                    </span>
-                                  </span>
-                                  <span
-                                    class="copy agentCopy"
-                                  >
-                                    <span
-                                      class="handle"
-                                    >
-                                      <strong>
-                                        offline
-                                      </strong>
-                                      <small
-                                        class="workStatus"
-                                        data-status="idle"
-                                      >
-                                        空闲
-                                      </small>
-                                    </span>
-                                    <small>
-                                      offline description
-                                    </small>
-                                  </span>
-                                </button>
-                                <span
-                                  class="rowMenu"
-                                >
-                                  <span
-                                    class="root"
-                                    style="anchor-name: --dsh-menu-trigger-normalized;"
-                                  >
-                                    <button
-                                      aria-expanded="false"
-                                      aria-haspopup="menu"
-                                      aria-label="offline 的操作"
-                                      class="rowMenuButton"
-                                      type="button"
-                                    >
-                                      <svg
-                                        aria-hidden="true"
-                                        data-content="ce3185ff"
-                                        data-icon="dsw-icon-ellipsis-outline-regular"
-                                        height="16"
-                                        width="16"
-                                      />
-                                    </button>
-                                  </span>
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        </section>
-                      </div>
-                    </div>
-                  </div>
-                </section>
+                    <svg
+                      aria-hidden="true"
+                      data-content="a0eaa9f7"
+                      data-icon="dsw-icon-agent-preset-outline-regular"
+                      height="16"
+                      width="16"
+                    />
+                  </button>
+                </nav>
               </div>
             </div>
           </div>
@@ -697,25 +191,28 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
               style="display: contents;"
             >
               <div
-                class="footerStack"
+                data-plugin=""
+                data-slot-item=""
+                style="display: contents;"
               >
-                <button
-                  aria-label="对话"
-                  class="footerAction"
-                  data-team-action="leave"
-                  type="button"
+                <div
+                  class="footerStack railStack"
                 >
-                  <svg
-                    aria-hidden="true"
-                    data-content="06ac9ef3"
-                    data-icon="dsw-icon-chevron-left-outline-regular"
-                    height="16"
-                    width="16"
-                  />
-                  <span>
-                    对话
-                  </span>
-                </button>
+                  <button
+                    aria-label="对话"
+                    class="footerAction rail"
+                    data-team-action="leave"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      data-content="06ac9ef3"
+                      data-icon="dsw-icon-chevron-left-outline-regular"
+                      height="18"
+                      width="18"
+                    />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -723,25 +220,23 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
             class="settingsArea"
           >
             <div
+              data-plugin=""
               data-slot="sidebar.settings"
               style="display: contents;"
             >
               <button
                 aria-haspopup="dialog"
                 aria-label="成员"
-                class="settingsAction"
+                class="settingsAction rail"
                 type="button"
               >
                 <svg
                   aria-hidden="true"
                   data-content="f41ba03f"
                   data-icon="dsw-icon-user-outline-regular"
-                  height="16"
-                  width="16"
+                  height="18"
+                  width="18"
                 />
-                <span>
-                  成员
-                </span>
               </button>
             </div>
           </div>
@@ -749,19 +244,21 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
       </div>
     </div>
     <div
+      data-plugin=""
       data-slot="main"
       style="display: contents;"
     >
       <div
+        data-plugin=""
         data-slot="main.conversation"
         style="display: contents;"
       >
         <div
           class="root"
           data-phase="active"
-          style="--dsh-conversation-column-width: 0px;"
         >
           <div
+            data-plugin=""
             data-slot="conversation.header"
             style="display: contents;"
           >
@@ -773,11 +270,13 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                 data-conversation-header-leading=""
               >
                 <div
+                  data-plugin=""
                   data-slot="conversation.header.leading"
                   style="display: contents;"
                 />
               </div>
               <div
+                data-plugin=""
                 data-slot="conversation.session.header"
                 style="display: contents;"
               >
@@ -801,6 +300,7 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                           ordinary-session
                         </span>
                         <div
+                          data-plugin=""
                           data-slot="conversation.session.header.lineage"
                           style="display: contents;"
                         />
@@ -810,6 +310,7 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                       class="headerActions"
                     >
                       <div
+                        data-plugin=""
                         data-slot="conversation.session.header.actions"
                         style="display: contents;"
                       />
@@ -819,7 +320,13 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                     class="headerUtilities"
                   >
                     <div
+                      data-plugin=""
                       data-slot="conversation.session.header.utilities"
+                      style="display: contents;"
+                    />
+                    <span
+                      data-plugin=""
+                      data-slot-factory="contextMenu.button"
                       style="display: contents;"
                     />
                   </div>
@@ -828,6 +335,7 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
                     data-conversation-header-corner=""
                   >
                     <div
+                      data-plugin=""
                       data-slot="conversation.session.header.corner"
                       style="display: contents;"
                     />
@@ -837,77 +345,108 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
             </header>
           </div>
           <div
-            class="body"
-            data-content-phase="active"
-            data-conversation-content=""
-            data-conversation-region="chat"
-            data-conversation-session="ordinary-session"
+            data-plugin=""
+            data-slot-factory="conversation.content"
+            style="display: contents;"
           >
             <div
-              data-slot="conversation.hero.frame"
-              style="display: contents;"
+              class="body"
+              data-content-phase="active"
+              data-conversation-content=""
+              data-conversation-region="chat"
+              data-conversation-session="ordinary-session"
+              data-conversation-variant="main"
+              style="--dsh-conversation-column-width: 0px;"
             >
               <div
-                class="scrollBody"
-                data-conversation-scroll=""
+                data-plugin=""
+                data-slot="conversation.hero.frame"
+                style="display: contents;"
               >
                 <div
-                  data-slot="conversation.session"
-                  style="display: contents;"
+                  class="scrollBody"
+                  data-conversation-scroll=""
                 >
                   <div
-                    class="viewArea"
-                  />
-                </div>
-                <div
-                  class="composerSeat"
-                  data-composer-seat=""
-                  data-conversation-region="composer"
-                >
-                  <div
-                    data-slot="conversation.composer"
+                    data-plugin=""
+                    data-slot="conversation.session"
                     style="display: contents;"
                   >
                     <div
-                      data-chain-overlay-fallback="conversation.composer"
+                      class="viewArea"
+                    />
+                  </div>
+                  <div
+                    class="composerSeat"
+                    data-composer-seat=""
+                    data-conversation-region="composer"
+                  >
+                    <div
+                      data-plugin=""
+                      data-slot="conversation.composer"
                       style="display: contents;"
                     >
                       <div
-                        class="composerStack"
+                        data-chain-overlay-fallback="conversation.composer"
+                        data-plugin=""
+                        style="display: contents;"
                       >
                         <div
-                          data-slot="conversation.input.dock"
-                          style="display: contents;"
-                        />
-                        <div
-                          data-slot="conversation.composer.bar"
-                          style="display: contents;"
+                          class="composerStack"
                         >
                           <div
-                            data-slot-error="conversation.composer.bar"
-                          />
+                            data-slot="conversation.input.dock"
+                            style="display: contents;"
+                          >
+                            <div
+                              data-plugin=""
+                              data-slot-item=""
+                              style="display: contents;"
+                            />
+                            <div
+                              data-plugin=""
+                              data-slot-item=""
+                              style="display: contents;"
+                            />
+                          </div>
+                          <div
+                            data-slot="conversation.composer.bar"
+                            style="display: contents;"
+                          >
+                            <div
+                              data-plugin=""
+                              data-slot-error="conversation.composer.bar"
+                            />
+                          </div>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
               </div>
+              <div
+                data-plugin=""
+                data-slot-factory-children="conversation.content:widthControls"
+                style="display: contents;"
+              >
+                <div
+                  class="widthHandle"
+                  data-side="left"
+                  data-width-handle="left"
+                />
+                <div
+                  class="widthHandle"
+                  data-side="right"
+                  data-width-handle="right"
+                />
+              </div>
             </div>
-            <div
-              class="widthHandle"
-              data-side="left"
-              data-width-handle="left"
-            />
-            <div
-              class="widthHandle"
-              data-side="right"
-              data-width-handle="right"
-            />
           </div>
         </div>
       </div>
     </div>
     <div
+      data-plugin=""
       data-slot="rightbar"
       style="display: contents;"
     >
@@ -919,9 +458,20 @@ exports[`Team conversation surfaces > restores persisted Team mode, reconciles a
       data-slot="shell.overlay"
       style="display: contents;"
     >
-      <span
-        class="root"
-        style="anchor-name: --dsh-menu-trigger-normalized; position: fixed; left: 0px; top: 0px; width: 0px; height: 0px;"
+      <div
+        data-plugin=""
+        data-slot-item=""
+        style="display: contents;"
+      >
+        <span
+          class="root"
+          style="anchor-name: --dsh-menu-trigger-normalized; position: fixed; left: 0px; top: 0px; width: 0px; height: 0px;"
+        />
+      </div>
+      <div
+        data-plugin=""
+        data-slot-item=""
+        style="display: contents;"
       />
     </div>
   </div>

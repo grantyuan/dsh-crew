@@ -1,5 +1,5 @@
-import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
+import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './state-dot.module.css'
 
 /** The Team status dot language: the DSH four-color states plus the two quiet statuses StateDot has no slot for. */

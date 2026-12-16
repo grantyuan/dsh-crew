@@ -31,7 +31,7 @@ import type {
 } from './types.ts'
 import * as memberSkills from './member-skills.ts'
 import type { MemberSkillSelectionRef } from './member-skills.ts'
-import { CARRIED_PROMPT_SECTION_NAME } from './member-prompt-carry.ts'
+import { CARRIED_PROMPT_SECTION_NAME, CARRIED_PROMPT_SECTION_ORDER } from './member-prompt-carry.ts'
 
 /**
  * Read-only core skills shipped beside the preset (the meta skill first:
@@ -276,7 +276,7 @@ export class MemberRuntime {
     // activation: a Harness upgrade renaming a tool must not make the Member
     // unavailable. The warning carries the known-name digest so a distant
     // future reader can diagnose the drift.
-    const known = this.deps.ctx.tools.schemas(scopeOf(agentCtx)).map(tool => tool.name)
+    const known = this.deps.ctx.tools.getAll(scopeOf(agentCtx)).map(tool => tool.name)
     const knownSet = new Set(known)
     const dropped = configured.filter(name => !knownSet.has(name))
     this.setCapabilityWarnings(member.memberId, dropped.map(name => ({ name, knownNames: known })))
@@ -413,23 +413,30 @@ export class MemberRuntime {
 
   /**
    * Freeze one freshly activated generation's system prompt to the text its
-   * retiring generation carried: a scoped `system-prompt/assemble` waterfall
-   * listener replaces the assembled sections with the captured prompt as one
-   * literal (`interpolate: false`) section, so the rendered prompt — and the
-   * head system node the loop projects — reproduces the previous generation's
-   * bytes exactly, and the provider prefix cache behind that prompt survives
-   * the renewal. Registered LAST in setup, after the restriction and drop
-   * seams: the carried text already embeds whatever those seams contributed
-   * when the captured generation assembled, and the replacement is the final
-   * authority over the section list. Applies to every assembly of this scope,
-   * read-side ones included, so the Prompt dialog shows the prompt the model
-   * actually gets.
+   * retiring generation carried: one `complete` section registered on the
+   * agent scope with the captured prompt as its literal (`interpolate:
+   * false`) text, so every assembly — read-side ones included — restores it
+   * as the sole prompt section and the rendered prompt reproduces the
+   * previous generation's bytes exactly; the provider prefix cache behind
+   * that prompt survives the renewal. Registered LAST in setup, after the
+   * restriction and drop seams: the carried text already embeds whatever
+   * those seams contributed when the captured generation assembled, and the
+   * complete section is the final authority over the section list. Disposing
+   * it releases the freeze; the next assembly then rebuilds from live inputs
+   * and retires the name in its admission delta.
    */
   applyCarriedSystemPrompt(agentCtx: Context, memberId: AgentTeamMemberId, carried: string): void {
     this.releaseCarriedPrompt(memberId)
-    this.memberCarriedPrompts.set(memberId, agentCtx.on('system-prompt/assemble', (assembly, _context, next) => {
-      assembly.sections = [{ name: CARRIED_PROMPT_SECTION_NAME, text: carried, interpolate: false }]
-      return next()
+    // The 0.3.0-native primitive: a `complete` section is restored as the sole
+    // prompt section of every assembly, and its disposal retires the name in
+    // the next admission delta — so a released freeze leaves no stale section
+    // behind in the committed fold the carry extraction reads.
+    this.memberCarriedPrompts.set(memberId, agentCtx.systemPrompt.section({
+      name: CARRIED_PROMPT_SECTION_NAME,
+      order: CARRIED_PROMPT_SECTION_ORDER,
+      text: carried,
+      interpolate: false,
+      complete: true,
     }))
   }
 

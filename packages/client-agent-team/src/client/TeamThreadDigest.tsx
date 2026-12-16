@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentTeamRequestId, AgentTeamSummarizeThreadResult, AgentTeamTaskRef, AgentTeamThreadRef } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamPagePayload } from './slots.ts'
 import { mintRequestId } from './requests.ts'
 import css from './conversation.module.css'
@@ -108,10 +108,10 @@ export function TeamThreadDigest({ workspaceId, threadRef, taskRef, revision, su
   const [chosen, setChosen] = useState<readonly number[]>([])
   const [opinion, setOpinion] = useState('')
   const [sending, setSending] = useState(false)
-  const requestIdRef = useRef<AgentTeamRequestId>()
+  const requestIdRef = useRef<AgentTeamRequestId | undefined>(undefined)
   const mountedRef = useRef(true)
   const ticketRef = useRef(0)
-  const abortRef = useRef<AbortController>()
+  const abortRef = useRef<AbortController | undefined>(undefined)
 
   const generate = useCallback(async (): Promise<void> => {
     const hit = loadDigest(cacheKey)

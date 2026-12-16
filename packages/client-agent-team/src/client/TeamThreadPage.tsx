@@ -15,7 +15,7 @@ import type {
   AgentTeamView,
 } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, DisclosureRow, IconChevronLeftOutlineRegular, IconChecklistOutlineRegular, IconRefreshOutlineRegular, Modal, Pill } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, DisclosureRow, IconChevronLeftOutlineRegular, IconChecklistOutlineRegular, IconRefreshOutlineRegular, Modal, Pill } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamPagePayload } from './slots.ts'
 import type { TeamThreadOrigin } from './navigation.ts'
 import type { TeamDraftKey, TeamDraftStore } from './drafts.ts'
@@ -57,6 +57,13 @@ interface TeamThreadPageProps {
   /** Exact Message Center capability; archived locate is history-only and read-only. */
   readonly locateMessageRef?: AgentTeamMessageRef
   readonly locateMemberId?: AgentTeamMemberId
+  /**
+   * Whether the seat currently shows this page. A hidden seat merges arriving
+   * facts into the timeline but defers their durable read, so the unread stays
+   * where the reader left it; showing the seat again runs the deferred read —
+   * which carries the boundary capture — and lands the reader at the bottom.
+   */
+  readonly visible?: boolean
   readonly backFromThread: TeamPagePayload['backFromThread']
   readonly loadChannels: TeamPagePayload['loadChannels']
   readonly readThread: TeamPagePayload['readThread']
@@ -143,13 +150,9 @@ function minSequence(facts: readonly AgentTeamThreadFact[]): number | undefined 
   return facts.reduce<number | undefined>((minimum, fact) => minimum === undefined ? fact.sequence : Math.min(minimum, fact.sequence), undefined)
 }
 
-function readMeta(facts: readonly AgentTeamThreadReadFact[]): ReadonlyMap<ThreadFactKey, AgentTeamThreadReadFact> {
-  return new Map(facts.map(fact => [factKey(fact.fact), fact]))
-}
-
 export function TeamThreadPage(props: TeamThreadPageProps) {
   const {
-    workspaceId, humanName, humanAvatarUrl, channelRef, taskRef, threadRef, taskNumber, threadOrigin, focusSequence, locateMessageRef, locateMemberId, backFromThread, selectChannel, selectThread, resolveTaskRefs, resolveThreadRefs, openMemberSession, openTaskboardCard, putAttachment,
+    workspaceId, humanName, humanAvatarUrl, channelRef, taskRef, threadRef, taskNumber, threadOrigin, focusSequence, locateMessageRef, locateMemberId, visible = true, backFromThread, selectChannel, selectThread, resolveTaskRefs, resolveThreadRefs, openMemberSession, openTaskboardCard, putAttachment,
     loadChannels, readThread, loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, summarizeThread, startThreadRetro,
     subscribeChanges, loadMembers, loadModels, drafts, getAttachment, reply, editMessage, recallMessage, changeTask, promoteThread, t,
   } = props
@@ -165,6 +168,11 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
   const [currentFacts, setCurrentFacts] = useState<readonly AgentTeamThreadFact[]>([])
   const [olderFacts, setOlderFacts] = useState<readonly AgentTeamThreadFact[]>([])
   const [readFacts, setReadFacts] = useState<readonly AgentTeamThreadReadFact[]>([])
+  // The boundary fixes once per open: the first read that sees unread facts
+  // decides where "this open's updates" begin. Later automatic reads advance
+  // the watermark and come back unflagged; they must not erase the boundary
+  // the reader has already seen.
+  const [boundarySequence, setBoundarySequence] = useState<number>()
   const [historyCursor, setHistoryCursor] = useState<number>()
   const [historyHasMore, setHistoryHasMore] = useState(false)
   // The Message Center's locate pass. One-shot per mount: after the first read
@@ -174,9 +182,14 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
   // could not be located instead of leaving the reader on a silent scroll.
   const [focusedSequence, setFocusedSequence] = useState<number>()
   const [focusMissing, setFocusMissing] = useState(false)
-  const focusTimerRef = useRef<ReturnType<typeof setTimeout>>()
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const focusRanRef = useRef(false)
   const olderFactsRef = useRef<readonly AgentTeamThreadFact[]>([])
+  // Seat visibility flips without a remount, and the wake handler is a stale
+  // closure: it reads visibility through this ref, while `deferredReadRef`
+  // holds the durable read that hiding deferred.
+  const visibleRef = useRef(visible)
+  const deferredReadRef = useRef(false)
   const applyOlderFacts = (facts: readonly AgentTeamThreadFact[]): void => {
     olderFactsRef.current = mergeFacts(olderFactsRef.current, facts)
     setOlderFacts(olderFactsRef.current)
@@ -243,7 +256,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
   const currentFactsRef = useRef<readonly AgentTeamThreadFact[]>([])
   const sequenceRef = useRef(0)
   const readRequestIdRef = useRef<AgentTeamRequestId>(mintRequestId())
-  const projectionRef = useRef<ReadProjection>()
+  const projectionRef = useRef<ReadProjection | undefined>(undefined)
   const mutationRequests = useRef(new Map<string, AgentTeamRequestId>())
   const threadLastFact = currentFacts[currentFacts.length - 1]
   const timeline = useTimelineScroll(`${currentFacts.length}:${olderFacts.length}:${threadLastFact === undefined ? '' : factKey(threadLastFact)}`)
@@ -252,6 +265,11 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
     projectionRef.current = next
     setProjection(next)
     setReadFacts(next.facts)
+    setBoundarySequence(current => {
+      if (current !== undefined) return current
+      const incoming = next.facts.filter(fact => fact.unread)
+      return incoming.length === 0 ? current : minSequence(incoming.map(fact => fact.fact))
+    })
     const anchor = messageFact(next.anchor, next.anchorMentions)
     const batch = [anchor, ...next.facts.map(fact => fact.fact)]
     setCurrentFacts(current => {
@@ -372,7 +390,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
     }
   }
 
-  const supplementalRef = useRef<Promise<void>>()
+  const supplementalRef = useRef<Promise<void> | undefined>(undefined)
   const supplementalPendingRef = useRef(false)
   const refreshSupplemental = (): Promise<void> => {
     supplementalPendingRef.current = true
@@ -420,6 +438,10 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
       // action anymore. The count only feeds the pure jump hint for a reader
       // away from the tail; a bottom-pinned reader already sees the arrivals.
       if (!timeline.isPinned()) setNewFactsCount(current => current + additions.length)
+      // A hidden seat merges the arrivals without reading them: the durable
+      // read — and the boundary it captures — waits for the seat to show the
+      // page again, so the unread stays where the reader left it.
+      if (!visibleRef.current) { deferredReadRef.current = true; return }
       // The acknowledgment outcome does not change what is on screen: a
       // failed read surfaces through the error surface, not through the count.
       await readCurrent(true)
@@ -427,6 +449,24 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
       // A passive refresh is an invalidation convenience; the next explicit action rereads Host state.
     }
   }
+
+  // The ref the wake handler's stale closure reads: visibility flips without a
+  // remount, so the ref must keep step with the prop rather than the value the
+  // mount render saw.
+  useEffect(() => { visibleRef.current = visible }, [visible])
+
+  // Returning to the seat restores what hiding costs: the reader lands at the
+  // latest fact, and the arrivals merged while hidden get their durable read —
+  // the boundary capture and the automatic drain ride along with it.
+  useEffect(() => {
+    if (!visible) return
+    timeline.scrollToBottom()
+    if (!deferredReadRef.current) return
+    deferredReadRef.current = false
+    void (async () => {
+      if (await readCurrent(true)) await drainUnread()
+    })()
+  }, [visible])
 
   // Follower ranking is an enhancement, not a page fact: a failed observation
   // read leaves the roster order in place instead of surfacing an error.
@@ -456,6 +496,7 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
     setOlderFacts([])
     olderFactsRef.current = []
     setReadFacts([])
+    setBoundarySequence(undefined)
     setHistoryCursor(undefined)
     setHistoryHasMore(false)
     setAutoReadExhausted(false)
@@ -623,16 +664,23 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
       }
       if (!mountedRef.current) return
       if (!located) { setFocusMissing(true); return }
-      // The prepend renders before this paint, so the row exists by the time
-      // the frame the reader sees is built.
-      requestAnimationFrame(() => {
+      // React 19 may defer the prepend commit past the first frame, so the
+      // located row can be absent when the frame callback runs: retry across
+      // frames until the row exists, and only then fall back to the missing
+      // flag — the scroll and one-shot flash stay exactly as strong.
+      const scrollFocusedRow = (attempt: number): void => {
         if (!mountedRef.current) return
         const row = timeline.ref.current?.querySelector<HTMLElement>(`[data-sequence="${focusSequence}"]`)
-        if (row === null || row === undefined) { setFocusMissing(true); return }
-        row.scrollIntoView({ block: 'center' })
-        setFocusedSequence(focusSequence)
-        focusTimerRef.current = setTimeout(() => { setFocusedSequence(current => current === focusSequence ? undefined : current) }, 2600)
-      })
+        if (row !== undefined && row !== null) {
+          row.scrollIntoView({ block: 'center' })
+          setFocusedSequence(focusSequence)
+          focusTimerRef.current = setTimeout(() => { setFocusedSequence(current => current === focusSequence ? undefined : current) }, 2600)
+          return
+        }
+        if (attempt < 8) requestAnimationFrame(() => scrollFocusedRow(attempt + 1))
+        else setFocusMissing(true)
+      }
+      requestAnimationFrame(() => scrollFocusedRow(0))
     })()
     // The one-shot ref keeps re-runs of this effect no-ops; teardown rides the
     // page's own `mountedRef`, like every other async pass here.
@@ -648,15 +696,14 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
   const channelMemberIds = useMemo(() => new Set(channelView?.members.filter(item => item.channelRef === effectiveChannelRef).map(item => item.memberId) ?? []), [channelView, effectiveChannelRef])
   const channelMembers = members.filter(status => channelMemberIds.size === 0 || channelMemberIds.has(status.member.memberId))
   const mentionHandlesMap = useMemo(() => new Map(members.map(status => [status.member.memberId, status.member.handle.replace(/^@/, '')])), [members])
-  const metadata = useMemo(() => readMeta(readFacts), [readFacts])
   const unreadIndex = useMemo(() => {
     const all = mergeFacts(
       ...(activeProjection === undefined ? [] : [[messageFact(activeProjection.anchor, activeProjection.anchorMentions)]]),
       readFacts.map(fact => fact.fact),
       currentFacts,
     )
-    return all.findIndex(fact => metadata.get(factKey(fact))?.unread === true)
-  }, [activeProjection?.anchor, readFacts, currentFacts, metadata])
+    return boundarySequence === undefined ? -1 : all.findIndex(fact => fact.sequence >= boundarySequence)
+  }, [activeProjection?.anchor, boundarySequence, readFacts, currentFacts])
 
   const memberName = (memberId: AgentTeamMemberId): string => {
     if (memberId === channelView?.humanMemberId) return humanName
@@ -855,13 +902,19 @@ export function TeamThreadPage(props: TeamThreadPageProps) {
         }
         lastDay = day
       }
+      // The boundary separates this open's updates from the live timeline, so
+      // it breaks the run like an activity or a day change — it must fire even
+      // when the fact at its index would continue the previous same-sender run.
+      if (boundaryIndex === index) {
+        flushRun()
+        nodes.push(<p key={`boundary-${index}`} className={threadCss.unreadBoundary} role="separator"><span>{t('unreadBoundary')}</span></p>)
+      }
       const sender = messageSender(fact)
       if (sender !== undefined && run.length > 0 && sender === messageSender(run[run.length - 1]!)) {
         run.push(fact)
         return
       }
       flushRun()
-      if (boundaryIndex === index) nodes.push(<p key={`boundary-${index}`} className={threadCss.unreadBoundary} role="separator"><span>{t('unreadBoundary')}</span></p>)
       if (sender !== undefined) run.push(fact)
       else nodes.push(<Fragment key={factKey(fact)}>{renderFact(fact)}</Fragment>)
     })

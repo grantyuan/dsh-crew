@@ -167,9 +167,9 @@ Record candidate tag, symptom, affected interface, reproduction command, and nex
 
 ## 6. Current baseline
 
-The current certified baseline is DSH `0.2.2-rc.2`; the paragraphs below preserve the history that produced the preceding baselines.
+The current certified baseline is DSH `0.3.0-rc.2`; the paragraphs below preserve the history that produced the preceding baselines.
 
-The DSH peers state exactly that certified line, `>=0.2.2-rc.2 <0.2.3`, so a line this repository has not verified falls outside the declared range instead of installing under an unverified compatibility claim.
+The DSH peers state exactly that certified line, `>=0.3.0-rc.2 <0.3.1`, so a line this repository has not verified falls outside the declared range instead of installing under an unverified compatibility claim.
 
 The routed sqlite backend is a vendored fork, not a dependency at all (GitHub issue #28): the upstream package stays a devDependency pinned at the fork source, 0.1.5-rc.2, as the byte-compatibility fixture reference, and every compat round diffs the fork against that version's file before anything else.
 
@@ -370,3 +370,17 @@ The vendored sqlite fork re-synced to this tag's `index.ts` and `unit.ts` — up
 Evidence on the certified tree: `npm run typecheck` (581 Harness mappings), `npm test` (1312 passed, 1 skipped), `npm run lint`, `npm run build`, `npm pack --dry-run`, `git diff --check`, and `npm run test:browser`.
 
 The engine gap persists unchanged: the newest `@wowyuarm/dsh-context-continuity` (`0.3.0`) still declares its DSH peers as `>=0.2.0-rc.1 <0.2.1`, so an npm resolution beside the candidate drags a second, unsatisfiable generation in — recorded as the `0.2.1-alpha.2` round recorded it, to be closed by the engine's own move.
+
+### DSH 0.3.0-rc.2
+
+DSH `0.3.0-rc.2` is certified and moves the baseline. Tag `dsh-v0.3.0-rc.2` (2026-12-14) carries the release; npm `next` and `latest` both pointed at the candidate, so the round was not release-blocking.
+
+The candidate falls outside `>=0.2.2-rc.2 <0.2.3`, and section 4 requires the atomic move: the 49 existing `@deepseek-ai/dsh-*` peers to `>=0.3.0-rc.2 <0.3.1`, the CI and Hoplite tags to `dsh-v0.3.0-rc.2`, and every wording spot in the same cut. One peer joins the move — `@deepseek-ai/dsh-session-data`: 0.3.0 made `Session` type-only, so the detached measurement now builds the session through `checkSessionLog` and `ctx.sessions.prepare`.
+
+Three upstream moves touched Team source: cordis 4.2's symbol key `ctx[Context.root]` replacing the `ctx.root` property; `ToolsService.schemas(scope)` becoming `getAll(scope)`, the scope's entries after shadowing and restrictions; and `AssembledSection`'s required explicit `order`, which the carried-prompt freeze declares as `CARRIED_PROMPT_SECTION_ORDER` (10310). The `@deepseek-ai/cordis` peer moved to `~4.2.0`; the `zod` pin stays at the exact `4.6.6` this line ships.
+
+The vendored sqlite fork was diffed against the pinned cut first, as every compat round does: upstream `storage-sqlite` is unchanged since the `0.2.2-rc.2` sync, so the fork carries no re-sync and no behavior delta this round.
+
+Evidence on the certified tree: `npm run typecheck` (743 Harness mappings), `npm test` (1816 passed, 5 skipped), `npm run lint`, `npm run build`, `npm pack --dry-run` (403 files), `git diff --check`, and `npm run test:browser` (9 journeys).
+
+The engine gap persists unchanged: the installed floor `@wowyuarm/dsh-context-continuity@0.1.6` and the newest published `0.3.0` both declare their DSH peers as `>=0.2.0-rc.1 <0.2.1`, so an npm resolution beside the candidate still drags a second, unsatisfiable generation in — recorded as previous rounds recorded it, to be closed by the engine's own move.

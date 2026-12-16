@@ -94,7 +94,7 @@ export { faceOfSnapshot, type TeamTabFace, type TeamTabFaceKind, TeamNavigation 
 const NS = 'team'
 
 export const inject = [
-  'slots', 'workspaces', 'locale', 'remote', 'remote.session', 'sessions', 'connection', 'conversation', 'uiWorkspace', 'sidebarRightTabs', 'sidebarRight',
+  'slots', 'workspaces', 'locale', 'remote', 'remote.models', 'sessions', 'connection', 'conversation', 'uiWorkspace', 'sidebarRightTabs', 'sidebarRight',
 ]
 
 /**
@@ -118,7 +118,7 @@ function currentMainSessionId(ctx: ClientContext): AgentTeamClientMemberStatus['
  */
 const openedMemberSessions = new WeakMap<ClientContext, Set<string>>()
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     team: TeamKey
   }
@@ -382,7 +382,7 @@ function applyUi(ctx: ClientContext): void {
     joinWorkspace: (request: AgentTeamJoinWorkspaceRequest) => ctx.remote.agentTeam.joinWorkspace(request),
     leaveWorkspace: (request: AgentTeamLeaveWorkspaceRequest) => ctx.remote.agentTeam.leaveWorkspace(request),
     // The Host-scoped catalog needs no live Member, so suspended ones stay editable too.
-    loadModels: () => ctx.remote.session.modelCatalog(),
+    loadModels: () => ctx.remote.models.catalog(),
     openMemberSession: openMemberSessionImpl,
   }
   // The tab bodies render the same pages the conversation seat used to, so

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './sidebar.module.css'
 
 /** Collapsible sidebar section header: disclosure toggle plus trailing actions. */

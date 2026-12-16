@@ -116,7 +116,7 @@ describe('Agent Team shipping contract', () => {
     // The old host-package row must stay gone: re-adding it reintroduces the
     // Desktop boot block this vendoring exists to fix (GitHub issue #28).
     expect(patch).not.toContain('@deepseek-ai/dsh-storage-sqlite')
-    const composed = applyEntryPatches([], [
+    const { data: composed } = applyEntryPatches([], [
       // rc.1 moved the storage rows from web-app into the base bundle; the
       // real layer stack is base → web-app → this bundle. The stack resolves
       // against the harness checkout this run was generated against, so a
@@ -190,15 +190,15 @@ describe('Agent Team shipping contract', () => {
       exports: Record<string, { default?: string }>
       dsh: { client: { platform: string; inject: string[] } }
     }
-    expect(bundleManifest.peerDependencies['@deepseek-ai/dsh-tool-web']).toBe('>=0.2.2-rc.2 <0.2.3')
-    expect(bundleManifest.peerDependencies['@deepseek-ai/dsh-command-compact']).toBe('>=0.2.2-rc.2 <0.2.3')
-    expect(bundleManifest.peerDependencies['@deepseek-ai/dsh-agent-preset']).toBe('>=0.2.2-rc.2 <0.2.3')
-    expect(bundleManifest.peerDependencies['@deepseek-ai/dsh-agent-preset-registry']).toBe('>=0.2.2-rc.2 <0.2.3')
+    expect(bundleManifest.peerDependencies['@deepseek-ai/dsh-tool-web']).toBe('>=0.3.0-rc.2 <0.3.1')
+    expect(bundleManifest.peerDependencies['@deepseek-ai/dsh-command-compact']).toBe('>=0.3.0-rc.2 <0.3.1')
+    expect(bundleManifest.peerDependencies['@deepseek-ai/dsh-agent-preset']).toBe('>=0.3.0-rc.2 <0.3.1')
+    expect(bundleManifest.peerDependencies['@deepseek-ai/dsh-agent-preset-registry']).toBe('>=0.3.0-rc.2 <0.3.1')
     expect(bundleManifest.peerDependencies['@deepseek-ai/dsh-agent-presets']).toBeUndefined()
     // The certified baseline moves as one cut: every DSH peer carries the same
     // range, or an install resolves two DSH generations at once. No host-scope
     // package may sit in `dependencies` (see the host-scope gate below).
-    expect([...dshPeerRanges(bundleManifest)]).toEqual(['>=0.2.2-rc.2 <0.2.3'])
+    expect([...dshPeerRanges(bundleManifest)]).toEqual(['>=0.3.0-rc.2 <0.3.1'])
     expect(preset).toContain('compaction: true')
     expect(preset).toContain('toolResultPruner: true')
     expect(preset).toContain('team_inbox, team_thread, team_message, team_set_status, team_claim, team_queue, team_view, team_rate, team_supervise, team_watch, team_job, team_topic, and no_more_remind')

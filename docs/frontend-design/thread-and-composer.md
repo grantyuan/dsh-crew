@@ -3,7 +3,7 @@
 English | [中文](thread-and-composer.zh.md)
 
 ## Timeline scrolling
-When the reader is within 48px of the bottom, follow new content; away from the bottom, do not disturb. Every arrival while a Thread is open is acknowledged durably right away, whether or not the reader is pinned — a scrolled-away reader gets only the pure “↓ N new update(s)” jump hint, which scrolls to the tail without any read semantics and clears when the reader returns to the bottom.
+When the reader is within 48px of the bottom, follow new content; away from the bottom, do not disturb. Every arrival while a Thread is visible is acknowledged durably right away, whether or not the reader is pinned — a scrolled-away reader gets only the pure “↓ N new update(s)” jump hint, which scrolls to the tail without any read semantics and clears when the reader returns to the bottom. A hidden seat merges arrivals without reading them; returning to the seat lands the reader at the latest fact and runs the deferred durable read.
 
 Opening a Thread scrolls to the latest fact, and a bounded read with a remaining unread count continues automatically: a serial drain loop issues fresh-requestId reads until the remainder is zero (50-round cap surfaces an error). Compensate `scrollTop` by the `scrollHeight` delta when prepending history. Rendering keys change with facts; a current length plus last fact key is used.
 
@@ -45,7 +45,7 @@ A 390 column wraps the door text under the state rather than pushing the row pas
 
 The unread capsule counts what needs *this* reader and is the only cluster member a taskless discussion can carry. It comes from the Workspace Inbox slice the Channel's own refresh already needs, read as the Host's whole unread slice, because that three-class judgement — activity on Threads I follow, mentions of me, and changes to my Tasks and Claims — is the authority; the Client joins it to the feed by `threadRef` and never re-derives unread from `item.mentions`.
 
-It is the shared count capsule (see Count capsule), so it cannot drift from the Message center's rows: zero unread is the absence of a badge rather than a zero, and past 99 it reads `99+`. A failed unread read drops the badges instead of showing counts the reader can no longer trust, and reports through the same inline failure line as the other reads.
+It is the shared count capsule (see Count capsule), so it cannot drift from the Message center's rows: zero unread is the absence of a badge rather than a zero, and past 99 it reads `99+`. A failed unread read drops the badges instead of showing counts the reader can no longer trust, and reports through the same inline failure line as the other reads. A Client-originated read never wakes the Channel scope, so the capsule re-derives when a hidden seat shows the page again.
 
 The row follows card type and count in its label: `openTask`/`openThread` when the entry is read, `openTaskUnread`/`openThreadUnread` when it carries a count. The capsule itself is `aria-hidden`, so the count reaches assistive tech through that door control's label — which is also what pairs the number with the Thread it belongs to. The state cluster stays outside the control, because a labeled button prunes its descendants from the accessibility tree and would silence the owner stack's own name.
 

@@ -5,8 +5,8 @@ import type {
   AgentTeamMemberSessionSummary,
   AgentTeamMemberSessionTranscriptEntry,
 } from '@grantyuan/dsh-crew/types'
-import { Button, IconChevronLeftOutlineRegular, IconRefreshOutlineRegular, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronLeftOutlineRegular, IconRefreshOutlineRegular, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TeamPagePayload } from './slots.ts'
 import type { TeamKey } from './locales.ts'
 import { shouldClampMessage } from './team-formatters.ts'
@@ -56,7 +56,7 @@ export function TeamSessionHistoryPage({ memberId, workspaceId, loadMembers, loa
   // A manual header refresh bumps this tick: the generation read and the
   // transcript read both follow it, so a refresh re-reads what is on screen.
   const [generationsTick, setGenerationsTick] = useState(0)
-  const selectedRef = useRef<string>()
+  const selectedRef = useRef<string | undefined>(undefined)
   selectedRef.current = selected
 
   // The page is durable navigation: after a reload it knows only the branded
