@@ -141,9 +141,11 @@ for (const [name, range] of peerRanges) {
 // deliberate — pnpm skips releases younger than a day, so an unpinned `@latest`
 // resolves to the previous release on release day — which means the line moves
 // with every release. This gate is what makes forgetting it fail loudly.
+// The version group admits an optional prerelease suffix (`0.3.0-rc.1`), so the
+// gate passes for candidate lines as well as stable ones.
 const installSpots = [
-  { file: 'README.md', pattern: /dsh plugin --profile web add @grantyuan\/dsh-crew@(\d+\.\d+\.\d+)/u },
-  { file: 'README.zh.md', pattern: /dsh plugin --profile web add @grantyuan\/dsh-crew@(\d+\.\d+\.\d+)/u },
+  { file: 'README.md', pattern: /dsh plugin --profile web add @grantyuan\/dsh-crew@(\d+\.\d+\.\d+(?:-[\w.]+)?)/u },
+  { file: 'README.zh.md', pattern: /dsh plugin --profile web add @grantyuan\/dsh-crew@(\d+\.\d+\.\d+(?:-[\w.]+)?)/u },
 ]
 for (const { file, pattern } of installSpots) {
   const installVersion = extract(file, pattern)

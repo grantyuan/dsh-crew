@@ -16,7 +16,7 @@ body:
     attributes:
       label: Version
       description: "`dsh --version`, plus the version of `@grantyuan/dsh-crew` (`dsh plugin --profile web ls @grantyuan/dsh-crew`). If you upgraded DSH after installing the plugin, say so."
-      placeholder: "DSH 0.3.0-rc.2 · plugin 0.2.6"
+      placeholder: "DSH 0.3.0-rc.2 · plugin 0.3.0-rc.1"
     validations:
       required: true
 

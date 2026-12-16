@@ -1,6 +1,6 @@
 {
   "name": "@grantyuan/dsh-crew",
-  "version": "0.2.6",
+  "version": "0.3.0-rc.1",
   "license": "MIT",
   "description": "A persistent agent team for long-running collaboration in DeepSeek Harness",
   "repository": {
