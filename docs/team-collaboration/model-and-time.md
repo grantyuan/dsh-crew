@@ -37,7 +37,7 @@ Time never drives Task semantics: no deadlines, SLAs, or staleness-driven state 
 Two optional pins let a Member route one kind of work to a different model than the one it works on; both ride the Member entity and edit through the same `updateMember` Remote, and both default to empty so a Member written before the fields existed keeps the follow-the-own-route behavior:
 
 - `compressionModel` — the route that writes this Member's context-compaction summary. Absent means the working model summarizes its own history; set it to spend the summary on a cheaper or stronger model without touching the route the Member works on. The pin covers every compaction path — Human-initiated, the Member's own `/compact`, and the Host's forced reduction.
-- `decisionModel` — the route the Team Assistant's token-length-error diagnosis consults first when this Member fails past the model's token limit. Absent means the diagnosis falls through to the compression model, and with that unset too the question goes straight to the Team Manager.
+- `decisionModel` — the decision-model configuration this Member selects for its own judgment (the `team_decide` tool): the id of one of the deployment-wide decision-model configurations, picked or cleared in the Agent editor. Unset means `team_decide` falls back to the deployment-wide default configuration, and with that unset too it answers from the Member's own route. The resolved configuration also routes the Host's tracking judgements: the dispatch-relevance score and the token-length-error diagnosis.
 
 ## Time-interval model routing
 

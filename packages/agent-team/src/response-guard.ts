@@ -143,6 +143,13 @@ export interface StoppedTurnTailInfo {
    * has no opening event for that turn).
    */
   readonly startedAt: number | undefined
+  /**
+   * The recorded failure of an error-turn tail: the turn-end's error message,
+   * or a generic stand-in when the engine recorded none. Undefined for the
+   * other tails — the caller uses it to re-establish the runtime failure
+   * diagnostic and hand the turn back to the recovery policy after a restart.
+   */
+  readonly error?: string | undefined
 }
 
 /**
@@ -168,11 +175,15 @@ export function classifyStoppedTurnTail(events: readonly StoppedTurnTailEvent[])
     return { outcome: 'faulty', at: lastTurnStart.time, startedAt: undefined }
   }
   const reopened = lastTurnStart !== undefined && (lastTurnStart.seq ?? 0) > (lastTurnEnd.seq ?? 0)
-  const reason = (lastTurnEnd.data as { reason?: { kind?: string; reason?: { kind?: string } } } | undefined)?.reason
+  const reason = (lastTurnEnd.data as { reason?: { kind?: string; error?: { message?: string }; reason?: { kind?: string } } } | undefined)?.reason
   if (reason?.kind === 'interrupted' || (reason?.kind === 'aborted' && reason.reason?.kind === 'disposed') || reopened) {
     return { outcome: 'faulty', at: lastTurnEnd.time, startedAt: undefined }
   }
-  if (reason?.kind !== 'completed') return { outcome: 'none', at: lastTurnEnd.time, startedAt: undefined }
+  if (reason?.kind !== 'completed') {
+    return reason?.kind === 'error'
+      ? { outcome: 'none', at: lastTurnEnd.time, startedAt: undefined, error: reason.error?.message ?? 'the last turn ended in an error' }
+      : { outcome: 'none', at: lastTurnEnd.time, startedAt: undefined }
+  }
   if (turnAnnouncedTerminal(events, lastTurnEnd, lastTurnStart)) return { outcome: 'completed', at: lastTurnEnd.time, startedAt: lastTurnStart?.time }
   const outcome = classifyStoppedRound(lastAssistantShapeBefore(events, lastTurnEnd))
   return { outcome: outcome === 'other' ? 'none' : outcome, at: lastTurnEnd.time, startedAt: lastTurnStart?.time }

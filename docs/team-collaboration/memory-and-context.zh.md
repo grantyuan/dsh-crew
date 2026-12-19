@@ -6,19 +6,35 @@
 `memory.md` 是有界路由索引而非仓库：只装身份与职责、必须每步生效的长期规则、当前在手，以及每个主题簇一行；`notes/` 按需读取、从不注入。成员把索引常态保持在 8 KiB 以内、硬顶 16 KiB——超过硬顶索引整块不再注入，注入块始终自带用量。维护手艺（什么配得上一行、三层结构、压实与降级）归内置 `member-memory-manager` core skill，与 skill 写作归 `member-skill-manager` 同一套路；persona 只常驻「索引必须有界、细节留在它点名的那篇笔记里」这一条，成员首次生成的 `memory.md` 脚手架陈述同样的小节。
 
 ## 上下文压力归属
-Host 不再盯 Member 的上下文大小。Member 通过 `context_rollover` 与 `context_checkpoint` 自管上下文；除下述 provider 溢出自救、基于比率的强制压缩与 Member 自己的显式选择外，Host 不再代它执行任何 compaction。
+Host 把上下文压力分阶段、由程序管理。Member 仍通过 `context_rollover` 与 `context_checkpoint` 自管上下文；除下述 provider 溢出自救、分阶段压力策略与 Member 自己的显式选择外，Host 不再执行其他 compaction。同一策略也服务被委派的子智能体：`team-subagent` preset 把它与压缩引擎并排挂载，Member 激活接线永远够不到的 child 也同样被压力管理。
 
 Member 按需读到的预算阈值——未读验收读上的 `contextAdvice` 段、`context_timeline` 工具、checkpoint 回返守卫——仍从该 Member 的 live routed selection 派生（当前 step 已进入 prompt assembly 时取其捕获的 selection，否则取 current selection），经 LLM 服务解析，完全由该 route 自身的模型信息定价、不套固定产品封顶：硬上限 = 上下文窗口 − 输出 reserve（该 route 披露的默认单请求输出上限，未披露按下限 16K），handoff 预算在此之上再减一道 handoff reserve（`max(8K, 窗口 4%)`）。
 
-强制压缩（Forced compaction）为 Team 增加了基于比率的缩减触发器：一旦 Member 的实测用量达到其所路由模型窗口的配置比例——全局比率，缺省 `0.8`——Host 即强制一次缩减，逐字保留最近三个请求并总结其之前的全部内容。该触发器每个压力 episode 有界一次，由一次成功的 assistant 响应或用回落到比率以下重新武装，因为每次 surface 重写都会击穿 provider prompt cache；`(0, 1]` 之外的比率会禁用它。
+分阶段压力策略拥有 Team 的程序驱动触发器：一旦 Agent 的实测用量达到 hint 比例（部署缺省 `0.8`，可按 Member 用 `compactionHintRatio` 覆盖）——Host 即在每个 step 注入一条建议性压缩提示，告诉 Agent 压缩由程序管理、以及什么能让缩减无损。
 
-同一条 keep-recent 缩减也是 token-length-error 诊断对未显式设置 `compressionModel` 的 Member 的响应式路径，让 Member 作用域的引擎把总结器解析到 Member 自身的路由模型。一个派生的 `monitoring` projection 随同一份 Host 侧 Member 状态进入 Client 的 roster：当 Member 没有主动运行 turn 但仍拥有 live 子工作——Team 后台 job、Session 拥有的后台 job、或运行中的 subagent——时为 true，让 Client 能区分"空闲但在监督"与真正空闲；它只是 projection、绝不持久化，declared work-status 词汇不变。
+force 触发器为缩减本身预留余量：一旦剩余窗口余量低于压缩引擎的 compression budget 加固定 5K buffer——等价于 usage 超过 `(window − (compressionBudget + 5K)) / window`——Host 亲自强制一次缩减，逐字保留最近三次对话请求并总结其之前的全部内容；引擎未披露 compression budget 时，`forcedCompactionRatio`（部署缺省 `0.95`，可按 Member 覆盖）是回退触发器。
+
+注入的上下文消息——workspace instructions、skill catalogs、memory 块、hints——绝不消耗保留名额，因为它们被遮蔽时会由 producer 重新提供。两级每个压力 episode 各限一次动作，由一次成功的 assistant 响应或用回落到 hint 比例以下重新武装，因为每次 surface 重写都会击穿 provider prompt cache；强制缩减只有 surface 真正改变才关闭 episode——失败或空操作的尝试在下一步以更大的压缩头重试（少保留一次请求，下限一次），未压缩尾部始终跟在检查点摘要之后——没有自己 session 事件车道的 Agent（被委派子智能体）逐轮重新武装 episode；`(0, 1]` 之外的比例会禁用其所在级。
+
+每次压缩在检查点替换原文之前，先把被遮蔽 region 的原文存档：每次压缩一个 JSONL 文件——每行一条消息——外加文件级 `index.jsonl`，位于 Member 的 `compaction-archive/` 目录、与 `memory.md` 并排（被委派 child 存档在 bundle 共享的存档根下、以其净化后的 Session id 为目录名）。落地的检查点携带确定性的单行召回指针、点名该地址，常驻私有记忆块也列出存档目录，因此召回地址在两次压缩之间也始终在上下文里。召回是委托式的：Agent 直接读 JSONL 文件，或经运维方配置的 memory MCP（如果配置了）——bundle 不拥有召回工具——且存档失败只把该次压缩降级为仅摘要可召回、绝不使其失败。
+
+被中断的压缩——summarization 中途进程重启——过去会留下未闭合的 `compaction/start`、持有 session 压缩锁，此后每次缩减都被当作 busy 拒绝；压力策略现在在权衡各 tier 之前闭合这种陈旧 bracket（补上匹配的、仅日志的 `compaction/end`），对每个 bracket 幂等、绝不拦截该 step，而闭合干净的 bracket 或已被更新 session-seed 重新归父的 bracket 原样不动。
+
+当触发器无法裁决时——Agent 的 route 无法对照窗口测量，或 Agent 的 preset 没有提供 compaction service——它会每个压力 episode 报告一次原因，而不是每一步都静默跳过。
+
+同一条 keep-recent 缩减也是截断级：在输出 token 上限结束的 turn（`turn/end` reason `max-tokens`）在 driver 安静后获得一次程序强制的 keep-recent 缩减——Agent 空闲时该缩减先被武装，落在其下一个 pre-step 边界、该轮首次模型请求之前——让下一轮带着余量开始，而无需 Member 自己决定压缩。
+
+同一条缩减也是 Member 与被委派子智能体共同的停止级：未干净完成的 turn——provider 错误、blocked 或 aborted——在实测上下文偏热（达到或超过 hint 比例）时获得它，让失败绝不会再把它致死的那份上下文留给下一次尝试。
+
+同一条缩减也是 token-length-error 诊断对未显式设置 `compressionModel` 的 Member 的响应式路径，让 Member 作用域的引擎把总结器解析到 Member 自身的路由模型。Member 作用域的引擎把一次性总结的生成预算对齐到所路由窗口：总结请求要在检查点指令与 tool schema 之外重放整段对话，因此预算被封顶到窗口在该重放之后留下的余量，并设有下限以保证检查点仍然有用——这样即便上下文逼近窗口顶部，压缩也不会连一个 token 都未落地就被拒绝。对话本身已长过窗口时，最老的被重放消息逐条丢弃直到请求放得下：检查点以当前状态为先，从最近尾部定尺的总结照样能压缩一个超长的上下文。
+
+当 provider 自身的 tokenizer 对重放对话的定价高于密度启发式、仍将总结请求判为超出窗口时，引擎会缩减重放——保留最近尾部——并最多重试两次、每次重新定尺生成预算，之后才让失败浮现；估算器漂移绝不会让压缩死锁。一个派生的 `monitoring` projection 随同一份 Host 侧 Member 状态进入 Client 的 roster：当 Member 没有主动运行 turn 但仍拥有 live 子工作——Team 后台 job、Session 拥有的后台 job、或运行中的 subagent——时为 true，让 Client 能区分"空闲但在监督"与真正空闲；它只是 projection、绝不持久化，declared work-status 词汇不变。
 
 Supervision 的进度判定只有纯故障计数：连续 3 次 `agent/error` 且中间没有任何干净 turn，即开启强制链的 fresh-context 重置——Member 保住自己的 identity、private memory 与 Channels，并据此重新定位。失败诊断不做任何分类；滚动窗口失败率车道、abnormal-stop 拉起预算、hung 检测与连续失败计数各走各的车道。
 
 Provider 的 context-overflow 拒绝在每次开放故障链上获得一条有界的 compact-and-retry 序列再上浮，且只有成功请求才重新武装——每次 surface 重写都会击穿 provider prompt cache，压不下去的循环只会每请求重灌整份上下文。被路由 proxy 接管压缩的车道（`dsh_compaction_refused` 拒绝）永不重试：溢出作为普通失败交给计数判定。
 
-无法测量窗口的 route 显式拒绝，绝不静默超限提交。已接受 Task 的自动 compaction 已退役：溢出自救、基于比率的强制压缩、以及 Member 自己的显式选择是 Host 的 compaction 触发器。
+无法测量窗口的 route 显式拒绝，绝不静默超限提交。已接受 Task 的自动 compaction 已退役：溢出自救、分阶段压缩压力、以及 Member 自己的显式选择是 Host 的 compaction 触发器。
 
 Memory 不是 authority：它可能过时，不能覆盖 Workspace instructions、direct Human input 或 durable Team facts。Member 只能记录已验证且持久的知识，不得记录 credentials、sensitive data、guesses、chat logs、其他 Members' memory，或 ledger 已拥有的 facts。
 
@@ -58,13 +74,15 @@ Host 发布的周期性通知（idle check-in，完成联络员的 report check�
 
 Pending hints 按 Member 合并。Consumed 或 ignored hint 不会再触发 turn，直到后续相关 durable change、resume 或 runtime-error recovery 重置 notification state。Restart/resume 使用同一 durable Inbox check，因此 transient Session queues 不是 authority。这是 at-least-once notification intent，不是 exactly-once model processing；Agent 可能忽略、失败或重复 Team read operation。
 
-对于可恢复的临时 service errors，Host 按 Member 连续 `agent/error` occurrences 计数，而不是按 recovery wakeups 或 error text 计数：前两次 errors 各自在延迟后 wake 一次，第 3 次立即停止自动 recovery，并保留 error 交给 operator。不同 recoverable kinds 不会中断连续 error。只有 clean turn end 会清零，non-recoverable error 会取消 tracking。Recovery notice 自身会合并 continuation 与当前 durable Inbox facts，因此 ordinary Inbox notification 不会覆盖它或追加第二条提示。
+对于可恢复的临时 service errors（provider quota 耗尽如 `insufficient_quota` 也算 rate limiting），Host 按 Member 连续 `agent/error` occurrences 计数，而不是按 recovery wakeups 或 error text 计数：低于上限的每次 error 各自在延迟后 wake 一次（transient network 两分钟，rate limiting 五分钟——quota 窗口比短重试更持久），第 6 次使 episode stand down，暂停自动 recovery，直到之后一次 recoverable error 将其重新武装。不同 recoverable kinds 不会中断连续 error。只有 clean turn end 会清零，non-recoverable error 会取消 tracking。Recovery notice 自身会合并 continuation 与当前 durable Inbox facts，因此 ordinary Inbox notification 不会覆盖它或追加第二条提示。
+
+重启会重新武装这一 ownership：episode state 是 process-local 的，因此在一个以 error 结束的 turn 之上恢复的 Member 会重新建立其 runtime failure diagnostic（「恢复」入口读取它），并把该 error turn 交回 recovery 策略：可恢复的 error 获得其延迟的 boot wake 与自动 resume 指令，不可恢复的 error 连同 diagnostic 留给 operator。
 
 Web Client 的 Agent-row menu 提供两个 runtime recovery entrances（都不写 ledger）：有 live session 的 error Member 显示「恢复」，由 Host 向 session 注入 continuation prompt；所有 unavailable 行显示「重启」，由 Host 的 `recoverMember` 依据实时状态选择修复——完成一次 durable 绑定已前移而 handle 尚未跟上的上下文转换、重跑失败的激活，孤儿 composition 则原地重建；再次失败时仍以 diagnostic 显示在 sidebar。
 
-Agent 行菜单对 live Member 持有两个上下文动作，并对每一行提供「历史会话」与「已暂停任务」（pending 打断栈对话框）两个动作。
+Agent 行菜单对 live Member 持有两个上下文动作，并对每一行提供「历史会话」。
 
-「重置」经 `clearMemberContext` 走持久的 rollover 机制换新 Member Session——新 Session id 带 fork lineage 指回被归档的上一份日志，私有记忆不受影响。「压缩」经 `compactMemberContext` 调度一次手动压缩：Remote 校验守卫（Member enabled、无进行中的 rollover、存在活跃 handle、没有已 pending 的压缩）并立即原样返回状态。
+「重置」经 `clearMemberContext` 走持久的 rollover 机制换新 Member Session——新 Session id 带 fork lineage 指回被归档的上一份日志，私有记忆不受影响。换新同时让 Member 重新开始：它丢弃任何 durable 停止状态并声明就绪工作状态，因此重置立即唤醒该成员进入重置后的信息恢复，而不是让它保持暂停。「压缩」经 `compactMemberContext` 调度一次手动压缩：Remote 校验守卫（Member enabled、无进行中的 rollover、存在活跃 handle、没有已 pending 的压缩）并立即原样返回状态。
 
 「历史会话」以独立审计页面占据对话席位：沿存储的 `parentSession` 谱系列出该 Member 的全部 Session 世代，由新到旧。当前世代经 live handle 读取——即使上下文转换已把 durable 绑定前移到它之前；不可读的当前绑定降级为带标记的条目，游走继续接上 ledger 记录的前驱世代，最新代际未能落盘的崩溃因此不吞掉归档历史。页面默认打开最新可读世代，全部不可读时如实说明。
 

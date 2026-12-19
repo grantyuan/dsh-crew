@@ -168,6 +168,14 @@ Only the designated leader may call it, and the target must be an enabled local 
 
 The tool changes no Team fact: the goal is Harness domain state on the Member's own Session log, never a ledger operation. The result names the goal id, revision, phase, and activation.
 
+## `team_decide`
+
+`team_decide` answers one decision question for the calling Member so it proceeds without blocking the Human or the leader. Use it for every quick judgment that is genuinely the Member's — tool choice, command-result judgement, and any choice or probability judgment. Pass a closed `options` list when the choice is enumerable; omit it for a free-form answer, with optional `context` background. The result is a proposal — `choice`, optional `rationale`, and a 0-1 `confidence` — the Member adopts and acts on itself; the tool commits nothing to the Team.
+
+The decision routes through the deployment's decision-model configurations: the configuration the Member selected in the Agent editor first, then the deployment-wide default configuration, then the Member's own route when neither is configured. Within a configuration, its ordered models fail over when a route fails at the stream level, truncates, or answers off-contract.
+
+The same configurations route the Host's own tracking judgements — whether a dispatch continues the Member's work, and the token-length-error diagnosis — so the deployment's decision model applies to platform judgements too, not only the Member's tool calls.
+
 ## `context_rollover`
 
 `context_rollover` schedules one rollover of the calling Member into a fresh context. The Agent passes a private `handoff` (plus optional `relatedFiles`, or a `checkpointRef` to return to a recorded checkpoint instead). The `checkpointRef` is copy-hardened on both the tool and parameter descriptions: omit it for ordinary generation changes and pressure-driven handoffs, and supply it only when citing the exact ref a `context_timeline` result listed as restorable — never a synthesized or guessed one.

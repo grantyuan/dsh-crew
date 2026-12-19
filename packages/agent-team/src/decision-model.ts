@@ -29,6 +29,13 @@ export const DECISION_QUESTION_CAP = 1000
 /** Cap on the caller-supplied context block. */
 export const DECISION_CONTEXT_CAP = 2000
 
+/** At most this many Decision-model configurations one deployment may keep. */
+export const DECISION_PROFILE_MAX = 20
+/** Character bound of one Decision-model configuration name (after trim). */
+export const DECISION_PROFILE_NAME_MAX = 64
+/** At most this many ordered routes one Decision-model configuration may carry: the primary plus four failover candidates. */
+export const DECISION_PROFILE_MODEL_MAX = 5
+
 /** Caps the reply parser enforces on each answer field. */
 export const DECISION_OPTION_LIMIT = 8
 export const DECISION_OPTION_CAP = 300

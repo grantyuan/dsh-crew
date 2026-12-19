@@ -134,6 +134,10 @@
       "types": "./packages/agent-team/lib/types/member-compaction.d.ts",
       "default": "./packages/agent-team/lib/member-compaction.js"
     },
+    "./child-context-pressure": {
+      "types": "./packages/agent-team/lib/types/child-context-pressure.d.ts",
+      "default": "./packages/agent-team/lib/child-context-pressure.js"
+    },
     "./time-format": {
       "types": "./packages/agent-team/lib/types/time-format.d.ts",
       "default": "./packages/agent-team/lib/time-format.js"

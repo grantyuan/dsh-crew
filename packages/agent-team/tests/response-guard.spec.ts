@@ -304,6 +304,32 @@ describe('classifyStoppedTurnTail', () => {
     expect(classifyStoppedTurnTail([turnStart(0), assistant(1, 'mid work'), turnEnd(2, 'aborted', 'user')]).outcome).toBe('none')
   })
 
+  it('an error tail carries the recorded failure for the boot-time recovery re-arm', () => {
+    const errorEnd = (seq: number, message: string): { type: string; seq: number; time: number; data: unknown } =>
+      ({ type: 'turn/end', seq, time: 10_000 + seq, data: { turn: 1, reason: { kind: 'error', error: { message } } } })
+    // The restart re-arm reads the failure itself: the diagnostic and the
+    // recovery-policy handoff both need the recorded message, not just the kind.
+    const tail = classifyStoppedTurnTail([turnStart(0), assistant(1, 'mid work'), errorEnd(2, '429: Allocated quota exceeded')])
+    expect(tail.outcome).toBe('none')
+    expect(tail.error).toBe('429: Allocated quota exceeded')
+  })
+
+  it('an error tail without a recorded message still carries a stand-in', () => {
+    // The engine always records one in practice; the stand-in keeps the
+    // boot-time re-arm total so a message-less error still re-establishes
+    // the diagnostic and reaches the recovery policy.
+    const tail = classifyStoppedTurnTail([turnStart(0), turnEnd(1, 'error')])
+    expect(tail.outcome).toBe('none')
+    expect(tail.error).toBe('the last turn ended in an error')
+  })
+
+  it('non-error silent tails carry no failure', () => {
+    // A Human abort and a loop-owned stop leave no failure for the caller to
+    // re-establish; only error turns do.
+    expect(classifyStoppedTurnTail([turnStart(0), assistant(1, 'mid work'), turnEnd(2, 'aborted', 'user')]).error).toBeUndefined()
+    expect(classifyStoppedTurnTail([turnStart(0), assistantClose(1, 'idle'), turnEnd(2, 'completed')]).error).toBeUndefined()
+  })
+
   it('an empty log says nothing, and a restarted turn after the end still reads unfinished', () => {
     expect(classifyStoppedTurnTail([]).outcome).toBe('none')
     expect(classifyStoppedTurnTail([assistantClose(1, 'idle'), turnEnd(2, 'completed'), turnStart(3)]).outcome).toBe('faulty')

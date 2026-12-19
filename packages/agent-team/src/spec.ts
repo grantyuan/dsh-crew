@@ -12,6 +12,7 @@ import type {
   AgentTeamChannelRef,
   AgentTeamClaimRef,
   AgentTeamContextCheckpointRef,
+  AgentTeamDecisionModelProfileId,
   AgentTeamInterruptRef,
   AgentTeamMemberId,
   AgentTeamMemberWatchRef,
@@ -41,6 +42,7 @@ const interruptRefSchema = z.string().regex(/^interrupt:[^:]+$/).transform(value
 const activityRefSchema = z.string().regex(/^activity:[^:]+$/).transform(value => value as AgentTeamActivityRef)
 const memberWatchRefSchema = z.string().regex(/^watch:[^:]+$/).transform(value => value as AgentTeamMemberWatchRef)
 const attachmentIdSchema = z.string().min(1).transform(value => value as AgentTeamAttachmentId)
+const decisionModelProfileIdSchema = z.string().regex(/^decision-model:[^:]+$/).transform(value => value as AgentTeamDecisionModelProfileId)
 
 /**
  * Floor for one Member's durable context-window override. Small windows
@@ -193,9 +195,10 @@ const memberSchema = z.object({
   // field; absent reads as "summarize with the Member's own route".
   compressionModel: modelSelectionSchema.optional(),
   // Ledgers written before the per-Member decision model existed omit the
-  // field; absent reads as "the token-error diagnosis falls through to the
-  // compression model, then to the Team Manager".
-  decisionModel: modelSelectionSchema.optional(),
+  // field; absent reads as "the Member names no Decision-model configuration:
+  // team_decide falls back to the deployment-wide default, and the
+  // token-error diagnosis falls through to the compression model".
+  decisionModel: decisionModelProfileIdSchema.optional(),
   // Ledgers written before the time-interval schedule existed omit the field.
   modelSchedule: memberModelScheduleSchema.optional(),
   // Durable stop-run intent on the same window shape (with or without a

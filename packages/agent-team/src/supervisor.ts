@@ -3,10 +3,10 @@
  *
  * A Member that stops in the middle of claimed work does not bring itself back:
  * a runtime error leaves it in an error presence, a failed activation leaves it
- * with no Session at all, and `recovery.ts` stands down after three consecutive
- * recoverable failures and leaves the Member to the operator. This policy is the
- * Host's automatic last resort on top of that. Every pass looks at every enabled
- * Member, and for each one:
+ * with no Session at all, and `recovery.ts` pauses automatic recovery after six
+ * consecutive recoverable failures until a later one re-arms it. This policy is
+ * the Host's automatic last resort on top of that. Every pass looks at every
+ * enabled Member, and for each one:
  *
  * - an abnormally stopped Member (including a nominally running one that has
  *   produced no durable Session event for {@link SUPERVISION_HUNG_MS} — a wedge,

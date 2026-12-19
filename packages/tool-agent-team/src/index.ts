@@ -1611,7 +1611,7 @@ const teamTopic = defineTool({
 
 const teamDecide = defineTool({
   name: 'team_decide',
-  description: 'Answer one decision question for yourself so you can proceed without blocking the main session. Use it when a choice is genuinely yours — routing, naming, which option fits — rather than waiting on the Human or leader. Returns one choice plus an optional rationale and confidence (0-1). Give options for a closed set; omit them for a free-form answer. Route: the deployment-wide Decision model, or your own when none is pinned. Propose-only; commits nothing to the Team.',
+  description: 'Answer one decision question for yourself so you can proceed without blocking the main session. Use it for every quick judgment that is genuinely yours — tool choice, command-result judgement, routing, naming, and any choice or probability judgment — rather than waiting on the Human or leader. Returns one choice plus an optional rationale and confidence (0-1). Give options for a closed set; omit them for a free-form answer. Route: your selected decision-model configuration, then the deployment-wide default, then your own when none is configured. Propose-only; commits nothing to the Team.',
   parameters: {
     question: { type: 'string', required: true, description: 'The decision question to answer, phrased as the choice you must make. One bounded question per call.' },
     options: { type: 'array', items: { type: 'string' }, description: 'The closed set of choices to pick from, each a short label. Omit for a free-form answer. At most 8.' },

@@ -38,6 +38,7 @@ This directory contains the maintained engineering documentation for this reposi
 | [`frontend-design/refresh-copy-accessibility.md`](frontend-design/refresh-copy-accessibility.md) | Refresh semantics, copy, accessibility, and evolution | Changing refresh behavior, copy, or accessibility |
 | [`harness-navigation.md`](harness-navigation.md) | Routes through this repository and `../deepseek-harness`, including source entry points and integration traps | Unsure which Harness document, package, source, or test to inspect |
 | [`plans/2026-12-14-team-refine-design.md`](plans/2026-12-14-team-refine-design.md) | Team refinement wave design: prompts, decision-model tool, non-blocking manager, context injection | Reviewing the design decisions of the current refinement wave |
+| [`plans/2026-12-18-compaction-redesign-design.md`](plans/2026-12-18-compaction-redesign-design.md) | Compaction redesign: protected stable prefix, originals archive on disk, recall pointers, stale-lock recovery | Reviewing the compaction redesign decisions |
 
 ## Documentation rules
 

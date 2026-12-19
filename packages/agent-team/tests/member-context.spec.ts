@@ -18,6 +18,15 @@ describe('Team Member private memory context', () => {
     expect(rendered).toContain('use the absolute paths above')
   })
 
+  it('injects the compaction archive recall address beside the memory paths', () => {
+    const rendered = renderMemberMemory(Buffer.from('# Member memory\n'))
+    // The recall pointer contract is standing context: the agent (or an
+    // external memory MCP) can find the archived originals without a
+    // compaction event naming them first.
+    expect(rendered).toContain('Compaction archive directory: <private-memory-path>/compaction-archive')
+    expect(rendered).toContain('memory MCP')
+  })
+
   it('warns explicitly without injecting any body when the index exceeds its context budget', () => {
     const rendered = renderMemberMemory(Buffer.alloc(16 * 1024 + 1, 'x'))
     expect(rendered).toContain('exceeds the 16 KiB context budget')

@@ -237,6 +237,27 @@ describe('Agent Team display-fact updates', () => {
     expect(() => replayLedger(revived.facility).validate()).not.toThrow()
   })
 
+  it('carries per-Member compaction tier ratios through add, edit, clear, and validation', async () => {
+    const { ctx } = await harness()
+    const created = await ctx.agentTeam.createChannel({ requestId: requestId('channel-ratios'), workspaceId: alpha, name: 'engineering', description: 'Engineering work' })
+    const added = await ctx.agentTeam.addMember({
+      requestId: requestId('ratios-add'), workspaceId: alpha, handle: 'builder', description: 'Builds changes',
+      presetId: 'team-member', channelRefs: [created.channel.channelRef], compactionHintRatio: 0.7, forcedCompactionRatio: 0.9,
+    })
+    const memberId = added.status.member.memberId
+    expect(added.status.member.compactionHintRatio).toBe(0.7)
+    expect(added.status.member.forcedCompactionRatio).toBe(0.9)
+    const echoed = await ctx.agentTeam.updateMember({ requestId: requestId('ratios-echo'), memberId, handle: 'builder', description: 'Still builds', compactionHintRatio: 0.7, forcedCompactionRatio: 0.9 })
+    expect(echoed.status.member.compactionHintRatio).toBe(0.7)
+    const cleared = await ctx.agentTeam.updateMember({ requestId: requestId('ratios-clear'), memberId, handle: 'builder', description: 'Still builds' })
+    expect(cleared.status.member.compactionHintRatio).toBeUndefined()
+    expect(cleared.status.member.forcedCompactionRatio).toBeUndefined()
+    for (const invalid of [0, 1.5, -0.2]) {
+      await expect(ctx.agentTeam.updateMember({ requestId: requestId(`hint-${invalid}`), memberId, handle: 'builder', description: 'Still builds', compactionHintRatio: invalid })).rejects.toThrow(/compaction hint ratio/)
+      await expect(ctx.agentTeam.updateMember({ requestId: requestId(`force-${invalid}`), memberId, handle: 'builder', description: 'Still builds', forcedCompactionRatio: invalid })).rejects.toThrow(/forced compaction ratio/)
+    }
+  })
+
   it('carries Member prompt profile and context control through lifecycle operations, edits, replay, and Host restart', async () => {
     const { ctx, facility } = await harness()
     const created = await ctx.agentTeam.createChannel({ requestId: requestId('channel'), workspaceId: alpha, name: 'engineering', description: 'Engineering work' })

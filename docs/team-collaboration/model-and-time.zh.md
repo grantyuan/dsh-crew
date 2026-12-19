@@ -29,7 +29,7 @@ Agent 只能读取或修改其已参与 Workspace 中的 Channels，且仍需是
 两个可选的 pin 让 Member 把某一种工作路由到与其工作模型不同的模型；两者都随 Member entity 携带、经同一个 `updateMember` Remote 编辑，且都缺省为空，因此早于这些字段写入的 Member 保持跟随自身路由的行为：
 
 - `compressionModel` —— 为该 Member 的上下文压缩摘要执笔的路由。缺省意味着由工作模型总结自己的历史；设置它即可把摘要花销放在更便宜或更强的模型上，而不触碰 Member 工作的路由。该 pin 覆盖每条压缩路径——Human 发起、Member 自己的 `/compact`、以及 Host 的强制缩减。
-- `decisionModel` —— 当该 Member 失败并超出模型 token 上限时，Team Assistant 的 token-length-error 诊断最先咨询的路由。缺省意味着诊断落到 compression model，若它也未设置则问题直接交给 Team Manager。
+- `decisionModel` —— 该 Member 为自己的判断（`team_decide` 工具）选择的决策模型配置：部署级决策模型配置之一的 id，在 Agent editor 中选取或清除。缺省意味着 `team_decide` 落到部署级默认配置；若默认配置也未设置，则经 Member 自身路由作答。同一解析配置也路由 Host 自身的跟踪判断——dispatch 相关性评分与 token-length-error 诊断（后者最先咨询该选择的主模型，再落到 compression model，最后是 Team Manager）。
 
 ## 时间区间模型路由
 

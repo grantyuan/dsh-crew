@@ -136,6 +136,12 @@ registry 按设计是 process-local 的：一个 job 一生的 durable 记录是
 
 该工具不改变任何 Team 事实：goal 是 Harness 域状态，落在 Member 自己的 Session log 上，绝非 ledger operation。结果给出 goal id、revision、phase 与 activation。
 
+## `team_decide`
+
+`team_decide` 为调用的 Member 回答一个决策问题，让它无需阻塞 Human 或 leader 即可继续。凡是真正属于该 Member 的快速判断都用它——下一步调用哪个工具、某条命令的结果是过还是不过、路由、命名，以及任何需要做选择或概率判断的内容。选择可枚举时传入封闭的 `options` 列表；自由作答则省略，并可附可选的 `context` 背景。结果是提案——`choice`、可选 `rationale` 与 0-1 的 `confidence`——由 Member 自己采纳并执行；该工具不向 Team 提交任何事实。
+
+决策经部署级决策模型配置路由：先是 Member 在 Agent editor 中选取的配置，再是部署级默认配置；两者都未配置时经 Member 自身路由作答。配置内部，当某条路由在流层面失败、被截断或给出违反契约的回答时，按顺序的模型依次 fail over。同一配置也路由 Host 自身的跟踪判断——某次 dispatch 是否延续该 Member 的工作，以及 token-length-error 诊断——因此部署级决策模型不仅用于 Member 的工具调用，也用于平台判断。
+
 ## `context_rollover`
 
 `context_rollover` 为调用的 Member 安排一次进入全新上下文的 rollover。Agent 传入私有 `handoff`（及可选 `relatedFiles`；传入 `checkpointRef` 则改为回返到已记录的 checkpoint）。`checkpointRef` 在工具与参数两级 description 上做了 copy hardening：普通续代与压力换窗必须省略，只有引用 `context_timeline` 结果中列为 restorable 的精确 ref 时才提供——绝不合成或猜测。工具只做校验并返回 `status: 'scheduled'`，同时结束当前 turn——工具体本身不做任何 lifecycle 或 Inbox 副作用。

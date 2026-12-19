@@ -39,6 +39,28 @@ describe('team-member delegation preset contract', () => {
     expect(childSlice).toContain("name: '@deepseek-ai/dsh-tool-fs'")
   })
 
+  it('gives the worker child its own context compaction', async () => {
+    const patch = await readFile(resolve(root, 'cordis.patch.yml'), 'utf8')
+    const start = patch.indexOf('id: wowyuarm-agent-team-preset-team-subagent')
+    const end = patch.indexOf('id: wowyuarm-agent-team-host')
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    // A child is not a Team Member, so the compaction triggers the Host wires
+    // at Member activation never reach it: the preset must mount the engine
+    // itself, with the engine's own automatic pressure + overflow listeners on
+    // (auto: true), so a child's context is reduced before its turns die at the
+    // output-token cap.
+    const childSlice = patch.slice(start, end)
+    expect(childSlice).toContain("name: '@grantyuan/dsh-crew/member-compaction'")
+    expect(childSlice).toMatch(/member-compaction'[\s\S]{0,120}?auto: true/)
+    expect(childSlice).toContain("name: '@deepseek-ai/dsh-compaction-tool-result-pruner'")
+    // The staged pressure policy runs beside the engine: the program injects
+    // the advisory compaction hint at the hint ratio, forces one keep-recent
+    // reduction at the force ratio, and reduces the context itself when a turn
+    // ends truncated at the output-token cap.
+    expect(childSlice).toContain("name: '@grantyuan/dsh-crew/child-context-pressure'")
+  })
+
   it('keeps the Team tools and the job tool on the Member preset itself', async () => {
     const patch = await readFile(resolve(root, 'cordis.patch.yml'), 'utf8')
     const memberStart = patch.indexOf('id: wowyuarm-agent-team-preset-team-member')

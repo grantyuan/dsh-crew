@@ -58,6 +58,30 @@ export type AgentTeamInterruptRef = Branded<'AgentTeamInterruptRef'>
 /** Stable identifier of one leader-authored standing watch over another Member. */
 export type AgentTeamMemberWatchRef = Branded<'AgentTeamMemberWatchRef'>
 
+/**
+ * Stable identifier of one deployment-wide Decision-model configuration. The
+ * Host mints it (`decision-model:<uuid>`) when a configuration is created
+ * without an id; a Client keeps an existing configuration's id across edits so
+ * Member references survive a rename or a model-list change.
+ */
+export type AgentTeamDecisionModelProfileId = Branded<'AgentTeamDecisionModelProfileId'>
+
+/**
+ * One Decision-model connection configuration: a Human-given name plus the
+ * ordered routes the decision calls may use. The first model answers first;
+ * the rest are failover candidates tried in order when an earlier route fails
+ * at the stream level. Members reference a configuration by its id through
+ * the Member's `decisionModel` field, and the deployment-wide default
+ * configuration backs `team_decide` when a Member names none.
+ */
+export interface AgentTeamDecisionModelProfile {
+  readonly id: AgentTeamDecisionModelProfileId
+  /** Human label, unique across configurations, 1..64 characters after trim. */
+  readonly name: string
+  /** Ordered routes: primary first, then up to four failover candidates. */
+  readonly models: readonly AgentTeamModelSelection[]
+}
+
 /** How one interrupt left the pending stack. */
 export type AgentTeamInterruptResolution = 'resumed' | 'released'
 
@@ -411,13 +435,16 @@ export interface AgentTeamAgentMember {
    */
   readonly compressionModel?: AgentTeamModelSelection | undefined
   /**
-   * The route the Team Assistant's token-length-error diagnosis consults
-   * first when this Member fails past the model's token limit. Absent means
-   * the diagnosis falls through to the compression model, and with that
-   * unset too the question goes straight to the Team Manager. Default empty
-   * by design: Members written before the field existed omit it.
+   * The Decision-model configuration this Member selects — the id of one
+   * deployment-wide {@link AgentTeamDecisionModelProfile}. The configuration's
+   * ordered routes answer the Member's `team_decide` calls and the
+   * token-length-error diagnosis consults its primary model first. Absent
+   * means the Member names no configuration: `team_decide` falls back to the
+   * deployment-wide default configuration (then the Member's own route), and
+   * the diagnosis falls through to the compression model and then the Team
+   * Manager. Members written before the field existed omit it.
    */
-  readonly decisionModel?: AgentTeamModelSelection | undefined
+  readonly decisionModel?: AgentTeamDecisionModelProfileId | undefined
   /** Durable capability intent; see AgentTeamMemberCapabilities. */
   readonly capabilities?: AgentTeamMemberCapabilities | undefined
   /** Durable prompt-shaping intent; see AgentTeamMemberPromptProfile. */
@@ -451,6 +478,23 @@ export interface AgentTeamAgentMember {
    * budget derivation; absent follows the route window.
    */
   readonly contextWindow?: number | undefined
+  /**
+   * Per-Member compaction hint ratio in (0, 1]: the share of the routed window
+   * that, once reached, advisories the Member with the injected compaction
+   * hint. Overrides the deployment-wide `compactionHintRatio` (default 0.8);
+   * absent follows the deployment default. Members written before the field
+   * existed omit it.
+   */
+  readonly compactionHintRatio?: number | undefined
+  /**
+   * Per-Member fallback forced-compaction ratio in (0, 1]: the share of the
+   * routed window that forces one proactive reduction when the Member's
+   * compression engine discloses no budget. Overrides the deployment-wide
+   * `forcedCompactionRatio` (default 0.95); absent follows the deployment
+   * default. The primary force trigger (window − budget − headroom buffer)
+   * does not read this field. Members written before the field existed omit it.
+   */
+  readonly forcedCompactionRatio?: number | undefined
   /**
    * The Human's or the designated Leader's capability rating for this
    * Member, 1 (weakest) to 10 (strongest), used for task assignment and

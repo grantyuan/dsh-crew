@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   SubagentWatchMonitor,
   subagentContinuePromptText,
+  subagentEscalationText,
   subagentSettlementText,
   SUBAGENT_CONTINUE_MARKER,
+  SUBAGENT_ESCALATION_MARKER,
+  SUBAGENT_RETRY_MAX,
   SUBAGENT_SETTLEMENT_MARKER,
   type SubagentContinueInput,
+  type SubagentEscalationInput,
   type SubagentSettlementInput,
   type SubagentWatchEnd,
   type SubagentWatchRun,
@@ -46,8 +50,10 @@ function harness(options: HarnessOptions = {}) {
   )
   let notifyError: Error | undefined
   let continueError: Error | undefined
+  let escalateError: Error | undefined
   const notifications: SubagentSettlementInput[] = []
   const continues: SubagentContinueInput[] = []
+  const escalations: SubagentEscalationInput[] = []
   const logs: string[] = []
   const monitor = new SubagentWatchMonitor({
     ownerOf: () => (options.noOwner === true ? undefined : builder),
@@ -61,12 +67,17 @@ function harness(options: HarnessOptions = {}) {
       if (continueError !== undefined) throw continueError
       continues.push(input)
     },
+    escalate: async input => {
+      if (escalateError !== undefined) throw escalateError
+      escalations.push(input)
+    },
     log: message => { logs.push(message) },
   })
   return {
-    monitor, notifications, continues, logs,
+    monitor, notifications, continues, escalations, logs,
     failNotify: (error: Error | undefined) => { notifyError = error },
     failContinue: (error: Error | undefined) => { continueError = error },
+    failEscalate: (error: Error | undefined) => { escalateError = error },
   }
 }
 
@@ -110,7 +121,9 @@ describe('SubagentWatchMonitor lifecycle feedback', () => {
     const { monitor, notifications, continues } = harness()
     const reasons = ['aborted', 'max-tokens', 'error', 'refusal']
     reasons.forEach((stopReason, index) => {
-      const recorded = run({ runId: `run:00000000-0000-0000-0000-00000000000${index + 2}` })
+      // A distinct child per stop reason: each is its own subagent earning its
+      // own single continue, not retries of one child.
+      const recorded = run({ runId: `run:00000000-0000-0000-0000-00000000000${index + 2}`, childSessionId: `session:child-${index}` })
       monitor.onSubagentStart(recorded)
       monitor.onSubagentEnd({ ...recorded, stopReason })
     })
@@ -119,6 +132,53 @@ describe('SubagentWatchMonitor lifecycle feedback', () => {
     expect(notifications.every(input => input.abnormal && input.continued)).toBe(true)
     expect(continues).toHaveLength(4)
     expect(continues.map(input => input.run.stopReason)).toEqual(reasons)
+    expect(monitor.activeRuns()).toEqual([])
+  })
+
+  it('caps the resumes per child at the retry budget, then escalates instead of resuming', async () => {
+    const { monitor, notifications, continues, escalations } = harness()
+    // Four abnormal endings over the SAME child (each a fresh residency epoch /
+    // run id): the first three earn a continue, the fourth escalates.
+    const stopReasons = ['error', 'max-tokens', 'aborted', 'error']
+    stopReasons.forEach((stopReason, index) => {
+      const recorded = run({ runId: `run:00000000-0000-0000-0000-00000000001${index}` })
+      monitor.onSubagentStart(recorded)
+      monitor.onSubagentEnd({ ...recorded, stopReason })
+    })
+    await drain()
+    // The first three abnormal ends each settle (with a resume); the fourth
+    // escalates instead of settling, so three settlement notices total.
+    expect(notifications).toHaveLength(SUBAGENT_RETRY_MAX)
+    expect(continues).toHaveLength(SUBAGENT_RETRY_MAX)
+    expect(escalations).toHaveLength(1)
+    expect(escalations[0]?.retries).toBe(SUBAGENT_RETRY_MAX)
+    expect(escalations[0]?.run.stopReason).toBe('error')
+    expect(escalations[0]?.memberId).toBe(builder)
+    // A fifth end over the same child keeps escalating rather than resuming.
+    monitor.onSubagentStart(run({ runId: 'run:00000000-0000-0000-0000-00000000009' }))
+    monitor.onSubagentEnd({ ...run({ runId: 'run:00000000-0000-0000-0000-00000000009' }), stopReason: 'error' })
+    await drain()
+    expect(continues).toHaveLength(SUBAGENT_RETRY_MAX)
+    expect(escalations).toHaveLength(2)
+    expect(notifications).toHaveLength(SUBAGENT_RETRY_MAX)
+  })
+
+  it('resets the retry budget after a normal completion so a later failure resumes again', async () => {
+    const { monitor, continues, escalations } = harness()
+    // Two abnormal ends spend part of the budget...
+    monitor.onSubagentStart(run({ runId: 'run:00000000-0000-0000-0000-00000000001' }))
+    monitor.onSubagentEnd({ ...run({ runId: 'run:00000000-0000-0000-0000-00000000001' }), stopReason: 'error' })
+    monitor.onSubagentStart(run({ runId: 'run:00000000-0000-0000-0000-00000000002' }))
+    monitor.onSubagentEnd({ ...run({ runId: 'run:00000000-0000-0000-0000-00000000002' }), stopReason: 'error' })
+    // ...then a normal completion clears it...
+    monitor.onSubagentStart(run({ runId: 'run:00000000-0000-0000-0000-00000000003' }))
+    monitor.onSubagentEnd({ ...run({ runId: 'run:00000000-0000-0000-0000-00000000003' }), stopReason: 'completed' })
+    // ...so a later abnormal end resumes afresh instead of escalating.
+    monitor.onSubagentStart(run({ runId: 'run:00000000-0000-0000-0000-00000000004' }))
+    monitor.onSubagentEnd({ ...run({ runId: 'run:00000000-0000-0000-0000-00000000004' }), stopReason: 'error' })
+    await drain()
+    expect(continues).toHaveLength(3)
+    expect(escalations).toHaveLength(0)
   })
 
   it('settles each run exactly once even if the end is observed twice', async () => {
@@ -190,6 +250,20 @@ describe('SubagentWatchMonitor lifecycle feedback', () => {
     expect(continues).toEqual([])
   })
 
+  it('a failed escalation delivery is logged and does not throw', async () => {
+    const { monitor, escalations, logs, failEscalate } = harness()
+    failEscalate(new Error('channel unreachable'))
+    // Spend the whole retry budget so the fourth end escalates.
+    for (let index = 0; index <= SUBAGENT_RETRY_MAX; index += 1) {
+      const runId = `run:00000000-0000-0000-0000-0000000001${index}`
+      monitor.onSubagentStart(run({ runId }))
+      monitor.onSubagentEnd({ ...run({ runId }), stopReason: 'error' })
+    }
+    await drain()
+    expect(escalations).toEqual([])
+    expect(logs.some(message => message.includes('escalation') && message.includes('failed'))).toBe(true)
+  })
+
   it('dispose silences later ends', () => {
     const { monitor, notifications, continues } = harness()
     monitor.dispose()
@@ -228,6 +302,37 @@ describe('subagentSettlementText', () => {
     expect(text).toContain('failed before it finished')
     expect(text).toContain('continue prompt has been sent')
     expect(text).toContain('alpha-worker')
+  })
+})
+
+describe('subagentEscalationText', () => {
+  it('names the member, the subagent, the spent retries, and the re-dispatch ask', () => {
+    const text = subagentEscalationText({
+      memberHandle: 'builder',
+      childName: 'alpha-worker',
+      stopReason: 'error',
+      retries: 3,
+    })
+    expect(text.startsWith(`@builder ${SUBAGENT_ESCALATION_MARKER}`)).toBe(true)
+    expect(text).toContain('alpha-worker')
+    expect(text).toContain('after 3 retry attempts')
+    expect(text).toContain('failed before it finished')
+    expect(text).toContain('re-dispatch or adjust the task')
+    // No leader resolved: no leader mention.
+    expect(text).not.toContain('Team leader')
+  })
+
+  it('cc the designated leader for review when one is resolved', () => {
+    const text = subagentEscalationText({
+      memberHandle: 'builder',
+      leaderHandle: 'architect',
+      childName: 'alpha-worker',
+      stopReason: 'max-tokens',
+      retries: 3,
+    })
+    expect(text).toContain('ran out of output room before it finished')
+    expect(text).toContain('@architect')
+    expect(text).toContain('Team leader')
   })
 })
 

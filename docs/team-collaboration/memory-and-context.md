@@ -8,17 +8,37 @@ English | [中文](memory-and-context.zh.md)
 Upkeep craft (what earns a line, the three tiers, compaction and demotion) is owned by the bundled `member-memory-manager` core skill, on the same pattern as skill craft in `member-skill-manager`; the persona carries only the resident rule that the index stays bounded and that detail lives in the note it names, and a Member's first-run `memory.md` scaffold states the same sections.
 
 ## Context pressure ownership
-The Host does not police a Member's context size. A Member manages its own context through `context_rollover` and `context_checkpoint`; besides the provider-overflow rescue below, the ratio-based forced compaction, and the Member's own explicit choice, the Host runs no compaction on its behalf.
+The Host keeps context pressure program-managed in stages. A Member still manages its own context through `context_rollover` and `context_checkpoint`; besides the provider-overflow rescue below, the staged pressure policy, and the Member's own explicit choice, the Host runs no other compaction. The same policy serves delegated children: the `team-subagent` preset mounts it beside the compaction engine, so a child the Member-activation wiring never reaches is pressure-managed identically.
 
 The budget thresholds the Member reads on demand — the `contextAdvice` section on an unread accept read, the `context_timeline` tool, and the checkpoint-return guard — still derive from the Member's live routed selection (the selection captured for the current step when it entered prompt assembly, its current selection otherwise) resolved through the LLM service, priced from the route's own model information rather than fixed product caps.
 
 The hard limit is the context window minus an output reserve (the route's disclosed default per-request output cap, floored at 16K), and the handoff budget subtracts a further handoff reserve of `max(8K, 4% of the window)`.
 
-Forced compaction adds the Team's ratio-based reduction trigger: once a Member's measured usage reaches the configured share of its routed model's window — the deployment-wide ratio, default `0.8` — the Host forces one reduction that keeps the most recent three requests verbatim and summarizes everything before them.
+The staged pressure policy owns the Team's program-driven triggers. Once an Agent's measured usage reaches the hint ratio of its routed model's window — the deployment-wide default `0.8`, or a per-Member `compactionHintRatio` override — the Host injects one advisory compaction hint into each step, telling the Agent that compaction is program-managed and what keeps the reduction lossless.
 
-The trigger is bounded to one forced compaction per pressure episode, re-armed by a successful assistant response or by usage falling back below the ratio, because each surface rewrite invalidates the provider's prompt cache; a ratio outside `(0, 1]` disables it.
+The force trigger reserves headroom for the reduction itself: once the remaining window headroom falls below the engine's compression budget plus a fixed 5K buffer — equivalently, once usage exceeds `(window − (compressionBudget + 5K)) / window` — the Host forces one reduction that keeps the most recent three conversation requests verbatim and summarizes everything before them; when the engine discloses no compression budget, the `forcedCompactionRatio` (deployment default `0.95`, overridable per Member) is the fallback trigger.
 
-The same keep-recent reduction is the reactive path the token-length error diagnosis calls for a Member without an explicit `compressionModel`, letting the Member-scoped engine resolve the summarizer to the Member's own routed model.
+In the keep-recent reduction, injected context messages — workspace instructions, skill catalogs, memory blocks, hints — never consume a retained request slot, because their producers re-provide them when shadowed.
+
+Both tiers are limited to one action per pressure episode (one hint, one forced compaction), re-armed by a successful response or usage dropping below the hint ratio, since each surface rewrite invalidates the provider prompt cache; forced reduction closes its episode only when the surface actually changed: failed or no-op attempts retry on the next step with a grown compressed head — one fewer retained request, floor one — so the uncompressed tail rides after the checkpoint summary, and delegated children re-arm every round; a ratio outside `(0, 1]` disables its tier.
+
+Every compaction archives the shadowed region's originals before the checkpoint replaces them: one JSONL file per compaction — one message per line — plus a file-level `index.jsonl`, under the Member's `compaction-archive/` directory beside `memory.md` (a delegated child archives under the bundle's shared archive root with its sanitized Session id).
+
+The committed checkpoint carries a deterministic one-line recall pointer naming that address, and the standing private-memory block lists the archive directory too, so the recall address is in context even between compactions. Recall is delegated: the Agent reads the JSONL files directly, or through an externally configured memory MCP when the operator has one — the bundle owns no recall tool — and an archive failure degrades the compaction to summary-only recall instead of failing it.
+
+An interrupted compaction — a process restart mid-summarization — used to leave an unmatched `compaction/start` holding the session's compaction lock, so every later reduction was rejected as busy forever; the pressure policy now closes such a stale bracket (appending the matching log-only `compaction/end`) before weighing the tiers, idempotently per bracket and never gating the step, while a cleanly closed bracket or one a newer session-seed already re-parented is left alone.
+
+When the trigger cannot decide — the Agent's route cannot be measured against a window, or the Agent's preset supplies no compaction service — it reports the reason once per pressure episode instead of skipping every step in silence.
+
+The same keep-recent reduction is the truncation tier: a turn that ended at the output-token cap (`turn/end` reason `max-tokens`) earns one program-forced keep-recent reduction once the driver is quiescent — armed while the Agent is idle, where it lands at the Agent's next pre-step boundary, before that attempt's first model request — so the next round starts with headroom without the Member deciding to compact.
+
+The same reduction is also the stop tier for Members and delegated children alike: a turn that ended without completing cleanly — a provider error, a block, or an abort — earns it while the measured context is hot (at or above the hint ratio), so a failure never leaves the context that killed it in place for the next attempt. It is also the reactive path the token-length error diagnosis calls for a Member without an explicit `compressionModel`, letting the Member-scoped engine resolve the summarizer to the Member's own routed model.
+
+The Member-scoped engine sizes the one-shot summary's generation budget to the routed window: the summary request replays the whole conversation beside the checkpoint instruction and tool schemas, so the budget is capped to the headroom the window leaves after that replay — floored so the checkpoint stays useful — and a compression near the window's top is never rejected before a single token lands.
+
+When the provider's own tokenizer prices the replayed conversation higher than the density heuristic and still rejects the summary request as over its window, the engine shrinks the replay — keeping the most recent tail — and retries up to twice, refitting the generation budget each time, before surfacing the failure; estimator drift therefore never deadlocks a compression.
+
+When the conversation itself grew past its window, the oldest replayed messages drop until the request fits: the checkpoint prioritizes current state, so a summary sized from the recent tail still compacts an overgrown context.
 
 A derived `monitoring` projection rides the same Host-side Member state for the Client's roster: true while a Member is not actively running a turn but still owns live child work — a Team background job, a Session-owned background job, or a running subagent — so the Client can tell "idle but supervising" apart from genuinely idle; it is a projection only, never persisted, and the declared work-status vocabulary is unchanged.
 
@@ -26,7 +46,7 @@ Supervision's whole progress judgment is the plain failure streak: three consecu
 
 A provider context-overflow refusal gets one bounded compact-and-retry sequence per open failure chain before surfacing, re-armed only by a successful request — each surface rewrite invalidates the provider's prompt cache, so a compaction loop would re-prefill the whole context per request. A lane whose routed proxy owns compression (the `dsh_compaction_refused` rejection) never retries: its overflows surface as ordinary failures for the streak to judge.
 
-A route whose window cannot be measured is an explicit rejection, never a silent over-limit submission. Accepted-Task auto compaction is retired: the overflow rescue, the ratio-based forced compaction, and the Member's own explicit choice are the Host compaction triggers.
+A route whose window cannot be measured is an explicit rejection, never a silent over-limit submission. Accepted-Task auto compaction is retired: the overflow rescue, the staged compaction pressure, and the Member's own explicit choice are the Host compaction triggers.
 
 ## Interrupt stack and continuation
 The pending-interrupt stack is the durable memory of interrupted work: one Host operation pair (`team/member-interrupt-recorded`, `team/member-interrupt-resolved`) on the same append-only ledger, projected into a per-Member LIFO stack of at most eight pending entries, one per checkpoint anchor. An entry pins a resolved checkpoint ref plus a bounded label and `incompleteState`; the full working state never enters the ledger — it stays in the Member's Session log and private memory, and the entry is only the resume pointer.
@@ -60,11 +80,15 @@ The automatic context renders only each group's newest instance in full and fold
 
 Hints are at-least-once notification intent, coalesced per Member and rediscovered on restart/resume. A consumed or ignored hint does not create another turn until a later relevant durable change or recovery. Runtime recovery, error thresholds, and the two UI recovery actions remain Host behavior; they do not create ledger authority beyond their documented operations.
 
-Automatic recovery acts only on two conservatively matched error families — transient network failures and rate limiting — and counts consecutive `agent/error` occurrences per Member rather than wakeups or error text: each of the first two occurrences schedules its own delayed wakeup, the third stands down and leaves the error with the operator, and a non-recoverable error cancels tracking outright. Only a clean turn end clears the count.
+Automatic recovery acts on two conservatively matched error families — transient network failures and rate limiting (quota exhaustion such as `insufficient_quota` counts here) — counting consecutive `agent/error` occurrences per Member rather than wakeups or error text: each below the limit schedules its delayed wakeup (two minutes transient network, five rate limiting, whose quota windows outlast short retries); the sixth stands the episode down until a later recoverable error re-arms it, and a non-recoverable error cancels tracking. Only a clean turn end clears the count.
 
-The Agent row menu carries two context actions over a live Member plus 历史会话 (session history) and 已暂停任务 (the pending-interrupt stack dialog) over every row.
+A restart re-arms that ownership: the episode state is process-local, so a Member restored over a turn that ended on an error re-establishes its runtime failure diagnostic — the recover entrance reads it — and hands the error turn back to the recovery policy. A recoverable error earns its delayed boot wake with the automatic resume instruction; a non-recoverable one stays with the operator through the diagnostic.
 
-重置 (reset) renews the Member Session through `clearMemberContext` via the durable rollover machinery — a new Session id with fork lineage back to the archived previous log, private memory untouched. 压缩 (compact) schedules one manual compaction through `compactMemberContext`: the Remote validates guards (enabled Member, no rollover in transition, an active handle, none already pending) and returns the unchanged status at once.
+The Agent row menu carries two context actions over a live Member plus 历史会话 (session history) over every row.
+
+重置 (reset) renews the Member Session through `clearMemberContext` via the durable rollover machinery — a new Session id with fork lineage back to the archived previous log, private memory untouched. The renewal also starts the Member again: it drops any durable stop episode and declares the ready work status, so the reset wakes it into its post-reset information recovery instead of leaving it paused.
+
+压缩 (compact) schedules one manual compaction through `compactMemberContext`: the Remote validates guards (enabled Member, no rollover in transition, an active handle, none already pending) and returns the unchanged status at once.
 
 历史会话 takes the conversation seat as one audit page per Member: the stored `parentSession` lineage as every generation, newest first. The live generation reads through the live handle — even after a context transition has moved the durable binding ahead of it — and an unreadable current binding degrades to a flagged entry whose walk continues at the ledger-recorded predecessor, so archived history survives the newest generation's failure to materialize. The page opens the newest readable generation and states honestly when none exists.
 

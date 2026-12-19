@@ -1310,11 +1310,11 @@ export class AgentTeamLedger {
       this.assertHandleAvailable(request.workspaceId, handle)
       this.assertModelSelection(request.member.model)
       this.assertModelSelection(request.member.compressionModel)
-      this.assertModelSelection(request.member.decisionModel)
+      this.assertDecisionModelProfileRef(request.member.decisionModel)
       this.assertModelSchedule(request.member.modelSchedule)
       if (request.member.capabilityScore !== undefined) this.assertCapabilityScore(request.member.capabilityScore)
       this.assertCapabilities(request.member.capabilities)
-      this.assertContextControl(request.member.contextStartPolicy, request.member.contextWindow)
+      this.assertContextControl(request.member.contextStartPolicy, request.member.contextWindow, request.member.compactionHintRatio, request.member.forcedCompactionRatio)
       this.assertPromptProfile(request.member.prompt)
       // The request's raw prompt must not ride the identity spread: a blank
       // paragraph normalizes to an absent field, and the profile spread below
@@ -1326,7 +1326,7 @@ export class AgentTeamLedger {
         ...(request.member.model === undefined ? {} : { model: Object.freeze({ ...request.member.model }) }),
         ...(request.member.modelFallbacks === undefined || request.member.modelFallbacks.length === 0 ? {} : { modelFallbacks: Object.freeze(request.member.modelFallbacks.map(fallback => Object.freeze({ ...fallback }))) }),
         ...(request.member.compressionModel === undefined ? {} : { compressionModel: Object.freeze({ ...request.member.compressionModel }) }),
-        ...(request.member.decisionModel === undefined ? {} : { decisionModel: Object.freeze({ ...request.member.decisionModel }) }),
+        ...(request.member.decisionModel === undefined ? {} : { decisionModel: request.member.decisionModel }),
         ...freezeModelSchedule(request.member.modelSchedule),
         ...freezeCapabilities(request.member.capabilities),
         ...freezePromptProfile(normalizePromptProfile(request.member.prompt)),
@@ -1361,12 +1361,12 @@ export class AgentTeamLedger {
       if (handle !== prior.handle) for (const workspaceId of this.workspacesOf(prior.memberId)) this.assertHandleAvailable(workspaceId, handle, prior.memberId)
       this.assertModelSelection(request.model)
       this.assertModelSelection(request.compressionModel)
-      this.assertModelSelection(request.decisionModel)
+      this.assertDecisionModelProfileRef(request.decisionModel)
       this.assertModelFallbacks(request.modelFallbacks, request.model)
       this.assertModelSchedule(request.modelSchedule)
       this.assertStopSchedule(request.stopSchedule)
       this.assertCapabilities(request.capabilities)
-      this.assertContextControl(request.contextStartPolicy, request.contextWindow)
+      this.assertContextControl(request.contextStartPolicy, request.contextWindow, request.compactionHintRatio, request.forcedCompactionRatio)
       this.assertPromptProfile(request.prompt)
       if (request.capabilityScore !== undefined && request.capabilityScore !== null) this.assertCapabilityScore(request.capabilityScore)
       // An absent model or capabilities field must CLEAR any override
@@ -1379,7 +1379,7 @@ export class AgentTeamLedger {
       // value when omitted (like `leader`): the Leader's `team_rate` and the
       // automatic assessment write the same fields, and an edit that does
       // not mention them must not wipe them.
-      const { model: _priorModel, modelFallbacks: _priorFallbacks, compressionModel: _priorCompression, decisionModel: _priorDecision, modelSchedule: _priorSchedule, stopSchedule: _priorStopSchedule, capabilityScore: _priorScore, autoCapabilityAssessment: _priorAssessment, capabilities: _priorCapabilities, prompt: _priorPrompt, contextStartPolicy: _priorPolicy, contextWindow: _priorWindow, ...priorWithoutOverlays } = prior
+      const { model: _priorModel, modelFallbacks: _priorFallbacks, compressionModel: _priorCompression, decisionModel: _priorDecision, modelSchedule: _priorSchedule, stopSchedule: _priorStopSchedule, capabilityScore: _priorScore, autoCapabilityAssessment: _priorAssessment, capabilities: _priorCapabilities, prompt: _priorPrompt, contextStartPolicy: _priorPolicy, contextWindow: _priorWindow, compactionHintRatio: _priorHintRatio, forcedCompactionRatio: _priorForceRatio, ...priorWithoutOverlays } = prior
       const nextScore = request.capabilityScore === undefined ? prior.capabilityScore
         : request.capabilityScore === null ? undefined
         : request.capabilityScore
@@ -1388,13 +1388,15 @@ export class AgentTeamLedger {
         ...(request.model === undefined ? {} : { model: Object.freeze({ ...request.model }) }),
         ...(request.modelFallbacks === undefined || request.modelFallbacks.length === 0 ? {} : { modelFallbacks: Object.freeze(request.modelFallbacks.map(fallback => Object.freeze({ ...fallback }))) }),
         ...(request.compressionModel === undefined ? {} : { compressionModel: Object.freeze({ ...request.compressionModel }) }),
-        ...(request.decisionModel === undefined ? {} : { decisionModel: Object.freeze({ ...request.decisionModel }) }),
+        ...(request.decisionModel === undefined ? {} : { decisionModel: request.decisionModel }),
         ...freezeModelSchedule(request.modelSchedule),
         ...freezeStopSchedule(request.stopSchedule),
         ...freezeCapabilities(request.capabilities),
         ...freezePromptProfile(normalizePromptProfile(request.prompt)),
         ...(request.contextStartPolicy === undefined ? {} : { contextStartPolicy: request.contextStartPolicy }),
         ...(request.contextWindow === undefined ? {} : { contextWindow: request.contextWindow }),
+        ...(request.compactionHintRatio === undefined ? {} : { compactionHintRatio: request.compactionHintRatio }),
+        ...(request.forcedCompactionRatio === undefined ? {} : { forcedCompactionRatio: request.forcedCompactionRatio }),
         ...(nextScore === undefined ? {} : { capabilityScore: nextScore }),
         ...(request.autoCapabilityAssessment === undefined ? {} : { autoCapabilityAssessment: request.autoCapabilityAssessment }),
         ...(request.leader === undefined ? {} : { leader: request.leader }),
@@ -1775,7 +1777,11 @@ export class AgentTeamLedger {
       const prior = this.requireMember(request.memberId)
       if (prior.state !== 'enabled') throw new Error(`Agent Member '${prior.handle}' is ${prior.state}; only enabled Members can start from a new context`)
       if (prior.sessionId === request.sessionId) throw new Error(`Agent Member '${prior.handle}' already runs Session '${request.sessionId}'`)
-      const member = Object.freeze({ ...prior, sessionId: request.sessionId })
+      // A context reset starts the Member again immediately: the fresh
+      // generation drops any durable stop episode and declares the ready
+      // work status, so the reset wakes it into its post-reset information
+      // recovery instead of leaving it paused under the old episode.
+      const member = Object.freeze({ ...prior, sessionId: request.sessionId, stopState: undefined, workStatus: 'waiting' as const })
       const operation: AgentTeamMemberSessionRenewedOperation = Object.freeze({
         ...this.operationBase(request, this.nextSequence()), kind: 'team/member-session-renewed',
         data: Object.freeze({ member, previousSessionId: prior.sessionId }),
@@ -8289,6 +8295,17 @@ export class AgentTeamLedger {
   }
 
   /**
+   * The Member's Decision-model selection is a configuration reference, not a
+   * route: only a whitespace-only value is rejected here — whether the id
+   * names a kept configuration is the Host's judgement (it owns the settings),
+   * checked at the write seam before the ledger runs.
+   */
+  private assertDecisionModelProfileRef(id: AgentTeamUpdateMemberRequest['decisionModel']): void {
+    if (id === undefined) return
+    if (typeof id !== 'string' || id.trim() === '') throw new Error('the member decision-model selection must name a decision-model configuration id')
+  }
+
+  /**
    * The ordered backup routes: each must name a provider and a model, the list
    * stays under the pinned cap, and no entry may repeat the primary route or
    * another entry (a duplicated candidate would burn a failover step on a
@@ -8369,12 +8386,18 @@ export class AgentTeamLedger {
   }
 
   /** The task-start policy is the closed continue/fresh pair; the window override is an integer floored at 8192 tokens. */
-  private assertContextControl(contextStartPolicy: AgentTeamUpdateMemberRequest['contextStartPolicy'], contextWindow: AgentTeamUpdateMemberRequest['contextWindow']): void {
+  private assertContextControl(contextStartPolicy: AgentTeamUpdateMemberRequest['contextStartPolicy'], contextWindow: AgentTeamUpdateMemberRequest['contextWindow'], compactionHintRatio?: number, forcedCompactionRatio?: number): void {
     if (contextStartPolicy !== undefined && contextStartPolicy !== 'continue' && contextStartPolicy !== 'fresh') {
       throw new Error(`member context start policy must be 'continue' or 'fresh', received '${String(contextStartPolicy)}'`)
     }
     if (contextWindow !== undefined && (!Number.isInteger(contextWindow) || contextWindow < MEMBER_CONTEXT_WINDOW_FLOOR)) {
       throw new Error(`member context window override must be an integer of at least ${MEMBER_CONTEXT_WINDOW_FLOOR} tokens`)
+    }
+    if (compactionHintRatio !== undefined && !(compactionHintRatio > 0 && compactionHintRatio <= 1)) {
+      throw new Error(`member compaction hint ratio must be a number in (0, 1], received '${String(compactionHintRatio)}'`)
+    }
+    if (forcedCompactionRatio !== undefined && !(forcedCompactionRatio > 0 && forcedCompactionRatio <= 1)) {
+      throw new Error(`member forced compaction ratio must be a number in (0, 1], received '${String(forcedCompactionRatio)}'`)
     }
   }
 
@@ -8431,6 +8454,8 @@ export class AgentTeamLedger {
       || !isDeepStrictEqual(operation.data.member.prompt ?? undefined, normalizePromptProfile(request.member.prompt))
       || (operation.data.member.contextStartPolicy ?? undefined) !== (request.member.contextStartPolicy ?? undefined)
       || (operation.data.member.contextWindow ?? undefined) !== (request.member.contextWindow ?? undefined)
+      || (operation.data.member.compactionHintRatio ?? undefined) !== (request.member.compactionHintRatio ?? undefined)
+      || (operation.data.member.forcedCompactionRatio ?? undefined) !== (request.member.forcedCompactionRatio ?? undefined)
       || !this.sameList(operation.data.channelRefs, this.normalizeUnique(request.channelRefs, 'initial Member Channels'))) this.throwRequestCollision(request.requestId)
   }
 
@@ -8520,6 +8545,8 @@ export class AgentTeamLedger {
       || !isDeepStrictEqual(operation.data.member.prompt ?? undefined, normalizePromptProfile(request.prompt))
       || (operation.data.member.contextStartPolicy ?? undefined) !== (request.contextStartPolicy ?? undefined)
       || (operation.data.member.contextWindow ?? undefined) !== (request.contextWindow ?? undefined)
+      || (operation.data.member.compactionHintRatio ?? undefined) !== (request.compactionHintRatio ?? undefined)
+      || (operation.data.member.forcedCompactionRatio ?? undefined) !== (request.forcedCompactionRatio ?? undefined)
       || (operation.data.member.leader ?? undefined) !== (request.leader ?? undefined)) this.throwRequestCollision(request.requestId)
   }
 

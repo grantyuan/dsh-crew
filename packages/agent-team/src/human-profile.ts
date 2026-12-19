@@ -98,22 +98,38 @@ export const HUMAN_PROFILE_SETTINGS_SCHEMA = z.object({
    */
   externalApiBind: z.string().volatile(),
   /**
-   * The Decision-model route for the `team_decide` tool, pinned deployment-wide.
-   * Volatile like the gateway fields, so an edit reaches the running Host live.
-   * Empty or absent means "follow the caller": the tool falls back to the calling
-   * Member's own current model route, so it never fails for missing config.
+   * The deployment-wide Decision-model configurations, as a JSON array of
+   * {@link AgentTeamDecisionModelProfile} — each a Human-given name plus its
+   * ordered routes (primary first, failover candidates behind). Managed by the
+   * standalone Decision-models settings page through the
+   * `setDecisionModelProfiles` remote, which validates and rewrites the whole
+   * list in one commit. Empty or absent means no configurations exist yet and
+   * `team_decide` resolves each caller's own selected configuration before
+   * falling back to the caller's own model route.
    */
-  decisionModelProvider: z.string().volatile(),
-  decisionModelModel: z.string().volatile(),
-  decisionModelReasoningEffort: z.string().volatile(),
+  decisionModelProfiles: z.string().volatile(),
   /**
-   * The global forced-compaction ratio: the share of a Member's routed model's
-   * context window that, once reached, forces one proactive reduction keeping the
-   * most recent requests verbatim. Volatile like the gateway fields, so an edit
-   * reaches the running Host live. A value outside (0, 1] disables the proactive
-   * trigger; the Member then manages its own context as before.
+   * The id of the default Decision-model configuration `team_decide` falls
+   * back to when the calling Member names none. Empty or absent means no
+   * deployment-wide default: the tool resolves the Member's own selected
+   * configuration, then the Member's own current model route.
    */
-  forcedCompactionRatio: z.number().default(0.8).volatile(),
+  decisionModelDefaultProfileId: z.string().volatile(),
+  /**
+   * The global forced-compaction force ratio: the share of an Agent's routed
+   * model's context window that, once reached, forces one proactive reduction
+   * keeping the most recent requests verbatim. Volatile like the gateway
+   * fields, so an edit reaches the running Host live. A value outside (0, 1]
+   * disables the force tier; the Agent then manages its own context as before.
+   */
+  forcedCompactionRatio: z.number().default(0.95).volatile(),
+  /**
+   * The global compaction hint ratio: the share of the routed window that,
+   * once reached, starts advisoring each step with the injected compaction
+   * hint — the hint tier of the staged pressure strategy. Volatile like the
+   * force ratio; a value outside (0, 1] disables the hint tier.
+   */
+  compactionHintRatio: z.number().default(0.8).volatile(),
 })
 
 /** Normalize one candidate display name the way Member handles normalize. */

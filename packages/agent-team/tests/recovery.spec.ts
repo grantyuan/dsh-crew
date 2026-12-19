@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { classifyRecoverableError, RecoveryCoordinator, RECOVERY_DELAY_MS, RECOVERY_MAX_CONSECUTIVE_ERRORS } from '../src/recovery.ts'
+import { classifyRecoverableError, RecoveryCoordinator, RECOVERY_DELAY_MS, RATE_LIMIT_RECOVERY_DELAY_MS, RECOVERY_MAX_CONSECUTIVE_ERRORS } from '../src/recovery.ts'
 import type { AgentTeamMemberId } from '../src/types.ts'
 
 describe('recoverable error classification', () => {
@@ -12,6 +12,12 @@ describe('recoverable error classification', () => {
     ['provider rate limit exceeded', 'rate limiting'],
     ['gateway returned 503 service unavailable', 'rate limiting'],
     ['model is overloaded, try again', 'rate limiting'],
+    ['Allocated quota exceeded, please increase your quota limit.', 'rate limiting'],
+    ['{"message":"Allocated quota exceeded, please increase your quota limit.","type":"insufficient_quota","code":"insufficient_quota"}', 'rate limiting'],
+    ['当前请求的额度已用尽', 'rate limiting'],
+    ['额度用尽，请稍后重试', 'rate limiting'],
+    ['额度不足，请充值后重试', 'rate limiting'],
+    ['429: 配额不足', 'rate limiting'],
   ])('classifies %j as %j', (message, kind) => {
     expect(classifyRecoverableError(message)).toBe(kind)
   })
@@ -44,14 +50,15 @@ describe('RecoveryCoordinator', () => {
     return { coordinator, wakeups }
   }
 
-  it('wakes once after each of the first two consecutive recoverable errors', () => {
+  it('wakes once after each consecutive recoverable error below the limit', () => {
     const { coordinator, wakeups } = harness()
-    coordinator.onError(memberId, 'fetch failed')
-    vi.advanceTimersByTime(RECOVERY_DELAY_MS)
-    coordinator.onError(memberId, 'HTTP 429')
-    vi.advanceTimersByTime(RECOVERY_DELAY_MS)
+    for (let attempt = 0; attempt < RECOVERY_MAX_CONSECUTIVE_ERRORS - 1; attempt++) {
+      coordinator.onError(memberId, 'fetch failed')
+      vi.advanceTimersByTime(RECOVERY_DELAY_MS)
+    }
 
-    expect(wakeups).toEqual([memberId, memberId])
+    expect(wakeups).toHaveLength(RECOVERY_MAX_CONSECUTIVE_ERRORS - 1)
+    expect(wakeups.every(id => id === memberId)).toBe(true)
   })
 
   it('counts every agent/error occurrence, including repeated equal errors', () => {
@@ -60,37 +67,54 @@ describe('RecoveryCoordinator', () => {
       wake: () => {},
       onStandDown: (id, failures) => { standDowns.push({ memberId: id, failures }) },
     })
-    coordinator.onError(memberId, 'fetch failed')
-    coordinator.onError(memberId, 'fetch failed')
-    expect(vi.getTimerCount()).toBe(2)
+    for (let attempt = 0; attempt < RECOVERY_MAX_CONSECUTIVE_ERRORS - 1; attempt++) {
+      coordinator.onError(memberId, 'fetch failed')
+    }
+    expect(vi.getTimerCount()).toBe(RECOVERY_MAX_CONSECUTIVE_ERRORS - 1)
+    expect(standDowns).toEqual([])
 
     coordinator.onError(memberId, 'fetch failed')
     expect(standDowns).toEqual([{ memberId, failures: RECOVERY_MAX_CONSECUTIVE_ERRORS }])
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('stands down immediately on the third consecutive recoverable error', () => {
-    const { coordinator, wakeups } = harness()
-    coordinator.onError(memberId, 'fetch failed')
-    vi.advanceTimersByTime(RECOVERY_DELAY_MS)
-    coordinator.onError(memberId, 'HTTP 429')
-    vi.advanceTimersByTime(RECOVERY_DELAY_MS)
-
-    coordinator.onError(memberId, 'socket hang up')
-    vi.advanceTimersByTime(RECOVERY_DELAY_MS * 2)
-    expect(wakeups).toEqual([memberId, memberId])
-  })
-
-  it('counts changing messages and recoverable kinds as one uninterrupted error run', () => {
+  it('keeps one episode across changing messages and recoverable kinds', () => {
     const { coordinator, wakeups } = harness()
     coordinator.onError(memberId, 'ECONNRESET')
     vi.advanceTimersByTime(RECOVERY_DELAY_MS)
     coordinator.onError(memberId, 'HTTP 429')
-    vi.advanceTimersByTime(RECOVERY_DELAY_MS)
+    vi.advanceTimersByTime(RATE_LIMIT_RECOVERY_DELAY_MS)
     coordinator.onError(memberId, 'socket hang up')
-    vi.advanceTimersByTime(RECOVERY_DELAY_MS * 2)
+    vi.advanceTimersByTime(RECOVERY_DELAY_MS)
 
-    expect(wakeups).toEqual([memberId, memberId])
+    expect(wakeups).toEqual([memberId, memberId, memberId])
+  })
+
+  it('gives rate limiting a longer recovery delay than transient network', () => {
+    const { coordinator, wakeups } = harness()
+    coordinator.onError(memberId, 'HTTP 429')
+    vi.advanceTimersByTime(RECOVERY_DELAY_MS)
+    // Two minutes is too short for a provider quota window to reset.
+    expect(wakeups).toEqual([])
+    vi.advanceTimersByTime(RATE_LIMIT_RECOVERY_DELAY_MS - RECOVERY_DELAY_MS)
+    expect(wakeups).toEqual([memberId])
+  })
+
+  it('re-arms recovery after stand-down when a later recoverable error arrives', () => {
+    const { coordinator, wakeups } = harness()
+    for (let attempt = 0; attempt < RECOVERY_MAX_CONSECUTIVE_ERRORS; attempt++) {
+      coordinator.onError(memberId, 'fetch failed')
+      vi.advanceTimersByTime(RECOVERY_DELAY_MS)
+    }
+    // The limit-th error stood the episode down: the five earlier ones woke,
+    // the stand-down itself schedules nothing.
+    expect(wakeups).toHaveLength(RECOVERY_MAX_CONSECUTIVE_ERRORS - 1)
+
+    // Whatever woke the Member next (Inbox, supervision, the operator) put
+    // it back to work; failing again re-arms recovery from a clean count.
+    coordinator.onError(memberId, 'HTTP 429')
+    vi.advanceTimersByTime(RATE_LIMIT_RECOVERY_DELAY_MS)
+    expect(wakeups).toHaveLength(RECOVERY_MAX_CONSECUTIVE_ERRORS)
   })
 
   it('clears the consecutive error count when a turn ends cleanly', () => {

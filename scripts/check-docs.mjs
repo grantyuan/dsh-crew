@@ -113,6 +113,7 @@ const BLOCK_CHARACTER_CEILINGS = {
   'team-collaboration/model-and-time.md': [530, 598],
   'team-collaboration/tools.md': [573, 564],
   'plans/2026-12-14-team-refine-design.md': [450, 350],
+  'plans/2026-12-18-compaction-redesign-design.md': [536, 290],
 }
 
 const args = process.argv.slice(2)

@@ -37,7 +37,7 @@ import { HUMAN_PROFILE_DEFAULT_NAME, HUMAN_PROFILE_REPO_URL, HUMAN_PROFILE_SETTI
 import { humanAvatarsRoot, readHumanAvatar, removeHumanAvatar, writeHumanAvatar } from './human-avatar.ts'
 import { createHumanUpdateChecker } from './human-update-check.ts'
 import { PressurePolicyCoordinator } from './pressure-policy.ts'
-import { ForcedCompactionPolicy } from './forced-compaction.ts'
+import { ForcedCompactionPolicy, createCompactionHintMessage } from './forced-compaction.ts'
 import { CONTEXT_CONTINUITY_PROJECTION_KEY, readContextTimeline, type ContextProjectionConfig, type ContextProjectionState, type ContextTimelineItem, type ContextTimelineSource, type TransitionPlan } from '@wowyuarm/dsh-context-continuity'
 import { createTeamContextManagement, TEAM_CONTEXT_CODEC } from './context-continuity-host.ts'
 import { AGENT_TEAM_PLUGIN_ID, isAgentTeamSource } from './context-source.ts'
@@ -50,7 +50,7 @@ import { PRUNE_WINDOW_DAYS, PRUNE_WINDOW_TURNS, countLineageTurns, foldLineageUs
 import { applyTokenCostContext, memberTokenCostProjectionDefinition, type MemberTokenCostState } from './token-cost.ts'
 import { CURATE_MAX_TOKENS, CURATE_TIMEOUT_MS, buildCurateMessages, parseCurateProposal, type CuratePromptInput } from './member-prompt-curation.ts'
 import { DIGEST_MAX_TOKENS, DIGEST_MESSAGE_LIMIT, DIGEST_TIMEOUT_MS, buildDigestMessages, parseThreadDigest, type ThreadDigestMessage } from './thread-digest.ts'
-import { DECISION_MAX_TOKENS, DECISION_TIMEOUT_MS, buildDecideMessages, parseDecideProposal, type DecisionProposal } from './decision-model.ts'
+import { DECISION_MAX_TOKENS, DECISION_PROFILE_MAX, DECISION_PROFILE_MODEL_MAX, DECISION_PROFILE_NAME_MAX, DECISION_TIMEOUT_MS, buildDecideMessages, parseDecideProposal, type DecisionProposal } from './decision-model.ts'
 import { listPrivateSkillNames } from './member-skills.ts'
 import { BlockAssembler, LlmError, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { MemberSkillSelectionRef } from './member-skills.ts'
@@ -65,7 +65,7 @@ import { CompletionLiaison, INTERRUPT_PUSH_SUMMARY, LIAISON_REPORT_CHECK_MARKER,
 import { TruncationEscalator, truncationAutoContinueText, truncationEscalationText, type TruncationLeader } from './truncation-escalation.ts'
 import { TOKEN_ERROR_VERDICTS, TokenErrorDiagnosticator, tokenErrorDiagnosisEscalationText, type TokenErrorDiagnosisMember, type TokenErrorEscalationReason } from './token-error-diagnosis.ts'
 import { MemberWatchMonitor, memberWatchNoticeText, type MemberWatchNotice, type MemberWatchSample, type MemberWatchTask } from './member-watch.ts'
-import { SubagentWatchMonitor, subagentContinuePromptText, subagentSettlementText, type SubagentContinueInput, type SubagentSettlementInput } from './subagent-watch.ts'
+import { SubagentWatchMonitor, subagentContinuePromptText, subagentEscalationText, subagentSettlementText, type SubagentContinueInput, type SubagentEscalationInput, type SubagentSettlementInput } from './subagent-watch.ts'
 import type { SubagentPromptRequestId } from '@deepseek-ai/dsh-subagent'
 import { queueAssignmentNotice, queueAdvanceNotice, queueReassignedNotice } from './queue-advance.ts'
 import { freeRequestNotice, freeDecisionNotice } from './free-request.ts'
@@ -119,9 +119,11 @@ import type {
   AgentTeamCreateChannelResult,
   AgentTeamDecideRequest,
   AgentTeamDecideResult,
-  AgentTeamDecisionModelConfig,
-  AgentTeamSetDecisionModelRequest,
-  AgentTeamSetDecisionModelResult,
+  AgentTeamDecisionModelProfile,
+  AgentTeamDecisionModelProfileId,
+  AgentTeamDecisionModelProfilesView,
+  AgentTeamSetDecisionModelProfilesRequest,
+  AgentTeamSetDecisionModelProfilesResult,
   AgentTeamForcedCompactionConfig,
   AgentTeamSetForcedCompactionRequest,
   AgentTeamSetForcedCompactionResult,
@@ -160,10 +162,6 @@ import type {
   AgentTeamMemberInterrupt,
   AgentTeamMessageAttachment,
   AgentTeamMemberId,
-  AgentTeamMemberInterrupts,
-  AgentTeamMemberInterruptsRequest,
-  AgentTeamResolveMemberInterruptRequest,
-  AgentTeamResolveMemberInterruptResult,
   AgentTeamRecordInterruptToolRequest,
   AgentTeamRecordInterruptToolOutcome,
   AgentTeamListInterruptsToolOutcome,
@@ -244,8 +242,6 @@ import type {
   AgentTeamTasksBatchRequest,
   AgentTeamTasksBatchResult,
   AgentTeamTasksRequest,
-  AgentTeamMemberTasks,
-  AgentTeamMemberTasksRequest,
   AgentTeamQueueAssignRequest,
   AgentTeamQueueAmendRequest,
   AgentTeamQueueReassignRequest,
@@ -686,21 +682,39 @@ export interface Config {
   /** Bind address for the listener; empty keeps the loopback-only default. */
   externalApiBind: Volatile<string | undefined>
   /**
-   * The deployment-wide Decision-model route for `team_decide` (see
-   * decisionModelSelection). Volatile like the gateway fields. Absent or empty
-   * provider+model means "follow the caller": the tool falls back to the calling
-   * Member's own current model route.
+   * The deployment-wide Decision-model configurations as a JSON array (see
+   * decisionModelProfilesOf). Volatile like the gateway fields: the standalone
+   * Decision-models settings page manages them through the
+   * `setDecisionModelProfiles` remote, which validates and rewrites the whole
+   * list in one commit. Absent or empty means no configurations exist yet.
    */
-  decisionModelProvider: Volatile<string | undefined>
-  decisionModelModel: Volatile<string | undefined>
-  decisionModelReasoningEffort: Volatile<string | undefined>
+  decisionModelProfiles: Volatile<string | undefined>
   /**
-   * The global forced-compaction ratio: the share of a Member's routed model
-   * context window that forces one proactive reduction (see
-   * ForcedCompactionPolicy). Volatile like the gateway fields; the schema
-   * default is 0.8. A value outside (0, 1] disables the proactive trigger.
+   * The id of the default Decision-model configuration `team_decide` falls
+   * back to when the calling Member names none (see
+   * decisionModelCandidates). Absent or empty means no deployment-wide
+   * default: the tool resolves the Member's own selected configuration, then
+   * the Member's own current model route.
+   */
+  decisionModelDefaultProfileId: Volatile<string | undefined>
+  /**
+   * The global forced-compaction force ratio: the fallback share of an Agent's
+   * routed model context window that forces one proactive reduction keeping
+   * the most recent requests verbatim, used when the Agent's compaction engine
+   * discloses no compression budget — the primary force trigger reserves the
+   * budget plus a fixed headroom buffer (see ForcedCompactionPolicy). Volatile
+   * like the gateway fields; the schema default is 0.95. A value outside
+   * (0, 1] disables the force tier.
    */
   forcedCompactionRatio: Volatile<number>
+  /**
+   * The global compaction hint ratio: the share of the routed window that,
+   * once reached, starts advisoring each step with the injected compaction
+   * hint (the hint tier of the staged pressure strategy). Volatile like the
+   * force ratio; the schema default is 0.8. A value outside (0, 1] disables
+   * the hint tier.
+   */
+  compactionHintRatio: Volatile<number>
 }
 
 /** Host owner of the single Agent Team in one dshHome. */
@@ -824,9 +838,9 @@ export default class AgentTeam extends TypertRemoteService {
       this.ctx.logger.info(`agent-team: automatic recovery wakeup for member '${this.memberLabel(memberId)}' after consecutive recoverable failures`)
       this.injectRecovery(memberId)
     },
-    onStandDown: (memberId, consecutiveFailures) => {
-      this.ctx.logger.warn(`agent-team: member '${this.memberLabel(memberId)}' reached ${consecutiveFailures}/${RECOVERY_MAX_CONSECUTIVE_ERRORS} consecutive recoverable failures; leaving it in error for the operator`)
-    },
+        onStandDown: (memberId, consecutiveFailures) => {
+          this.ctx.logger.warn(`agent-team: member '${this.memberLabel(memberId)}' reached ${consecutiveFailures}/${RECOVERY_MAX_CONSECUTIVE_ERRORS} consecutive recoverable failures; automatic recovery pauses until a later recoverable error re-arms it`)
+        },
   })
   /**
    * LLM response-shape guard: a completed model round that ends the turn with
@@ -1046,7 +1060,13 @@ export default class AgentTeam extends TypertRemoteService {
     memberForAgent: agent => {
       const member = this.memberForAgent(agent)
       if (member === undefined) return undefined
-      return { memberId: member.memberId, handle: member.handle, decisionModel: member.decisionModel, compressionModel: member.compressionModel }
+      // The diagnosis judges with the configured Decision-model route — the
+      // Member's selection, else the deployment-wide default — so a
+      // deployment decision model applies to platform tracking judgements
+      // even when the Member named none; a dangling or absent selection
+      // degrades to the compression-model fallback like before.
+      const decisionRoute = this.decisionModelCandidates(member.memberId)?.[0]
+      return { memberId: member.memberId, handle: member.handle, decisionModel: decisionRoute, compressionModel: member.compressionModel }
     },
     judge: async input => await this.runTokenErrorJudge(input),
     compress: async input => await this.applyTokenErrorCompaction(input),
@@ -1082,6 +1102,7 @@ export default class AgentTeam extends TypertRemoteService {
     handleOf: memberId => this.ledger?.getMember(memberId)?.handle,
     notify: async input => { await this.notifyMemberOfSubagentSettlement(input) },
     continueRun: async input => { await this.continueSubagentRun(input) },
+    escalate: async input => { await this.notifyMemberOfSubagentEscalation(input) },
     log: message => { this.ctx.logger.warn(`agent-team: ${message}`) },
   })
   /**
@@ -1317,8 +1338,17 @@ export default class AgentTeam extends TypertRemoteService {
       },
       compactionForAgent: agent => this.ctx.agentPresets.serviceFor(agent, 'compaction'),
       routeLimits: agent => this.routeLimitsForAgent(agent),
-      ratio: () => this.config.forcedCompactionRatio.get() ?? 0.8,
-      log: message => { this.ctx.logger.info(`agent-team: ${message}`) },
+      hintRatio: agent => this.memberForAgent(agent)?.compactionHintRatio ?? this.config.compactionHintRatio.get() ?? 0.8,
+      ratio: agent => this.memberForAgent(agent)?.forcedCompactionRatio ?? this.config.forcedCompactionRatio.get() ?? 0.95,
+      // The force trigger reserves the engine's summary generation cap plus a
+      // fixed headroom buffer; a scoped service that discloses no budget falls
+      // back to the configured ratio above.
+      compressionBudget: agent => (this.ctx.agentPresets.serviceFor(agent, 'compaction') as
+        { readonly config?: { readonly maxTokens?: number } } | undefined)?.config?.maxTokens,
+      // Tagged console line: product profiles mount no console exporter for
+      // ctx.logger, so the pressure policy's diagnostics must reach the
+      // operator log through the process console, like the shipped plugins.
+      log: message => { console.warn('[agent-team]', message) },
     })
     // Human profile: this Host row's own Config (name + avatarRef, both
     // volatile), so the settings service derives its form from the schema and
@@ -1553,7 +1583,22 @@ export default class AgentTeam extends TypertRemoteService {
     // any tool call streams, the map lookup succeeds.
     this.ctx.on('session/event', (session, event) => {
       const memberId = this.memberBySessionId.get(session.id)
-      if (memberId === undefined) return
+      if (memberId === undefined) {
+        // A non-member session (a delegated child) is observed by exactly one
+        // lane: the stop tier of the staged compaction strategy. A turn that
+        // ended without completing cleanly — truncated at the output cap, or
+        // dead on a provider error, a block, or an abort — earns the
+        // program-forced keep-recent reduction, so the next attempt starts
+        // with headroom instead of inheriting the context that killed it. The
+        // child never decides to compact itself.
+        if (event.type !== 'turn/end') return
+        const reasonKind = event.data.reason?.kind ?? 'unknown'
+        if (reasonKind === 'completed') return
+        const agent = this.ctx.agents.get(session.id)
+        if (agent === undefined) return
+        void this.compactStoppedTurn(agent, reasonKind === 'max-tokens')
+        return
+      }
       this.memberActivity.set(memberId, Date.now())
       const handle = this.handles.get(memberId)
       if (handle === undefined || handle.agent.session.id !== session.id) return
@@ -1605,8 +1650,18 @@ export default class AgentTeam extends TypertRemoteService {
         // A stop the provider forced at the output-token cap leaves the Member
         // idle on a truncated answer: the escalator sends one bounded
         // auto-continue while the Member holds unfinished work, and tells the
-        // designated leader so it can decide when the attempts run out.
-        if (reasonKind === 'max-tokens') this.truncationEscalation.onTruncatedStop(memberId)
+        // designated leader so it can decide when the attempts run out. The
+        // stop tier of the staged compaction strategy then reduces the context
+        // itself — the program forces the keep-recent reduction, never the
+        // Member deciding to compact — so the next attempt starts with
+        // headroom: a truncated stop always earns it, and any other stop that
+        // did not complete cleanly earns it while the context is hot.
+        if (reasonKind === 'max-tokens') {
+          this.truncationEscalation.onTruncatedStop(memberId)
+          void this.compactStoppedTurn(handle.agent, true)
+        } else if (reasonKind !== 'completed') {
+          void this.compactStoppedTurn(handle.agent, false)
+        }
         if (stopOutcome === 'completed') {
           // Closing a turn on a terminal team_set_status declaration ends any
           // open truncation episode: the Member is back to working through its
@@ -2546,7 +2601,7 @@ export default class AgentTeam extends TypertRemoteService {
       const workspace = this.requireWorkspace(request.workspaceId)
       await this.assertModelRoute(request.model)
       await this.assertModelRoute(request.compressionModel)
-      await this.assertModelRoute(request.decisionModel)
+      this.assertDecisionModelProfile(request.decisionModel)
       for (const window of request.modelSchedule?.windows ?? []) await this.assertModelRoute(window.selection)
       const memberId = `member:${randomUUID()}` as AgentTeamMemberId
       const member: AgentTeamAgentMember = Object.freeze({
@@ -2559,12 +2614,14 @@ export default class AgentTeam extends TypertRemoteService {
         ...(request.model === undefined ? {} : { model: Object.freeze({ ...request.model }) }),
         ...(request.modelFallbacks === undefined || request.modelFallbacks.length === 0 ? {} : { modelFallbacks: Object.freeze(request.modelFallbacks.map(fallback => Object.freeze({ ...fallback }))) }),
         ...(request.compressionModel === undefined ? {} : { compressionModel: Object.freeze({ ...request.compressionModel }) }),
-        ...(request.decisionModel === undefined ? {} : { decisionModel: Object.freeze({ ...request.decisionModel }) }),
+        ...(request.decisionModel === undefined ? {} : { decisionModel: request.decisionModel }),
         ...(request.modelSchedule === undefined ? {} : { modelSchedule: Object.freeze({ ...request.modelSchedule, windows: Object.freeze(request.modelSchedule.windows.map(w => Object.freeze({ ...w, selection: Object.freeze({ ...w.selection }) }))) }) }),
         ...(request.capabilities === undefined ? {} : { capabilities: Object.freeze(deepCopyCapabilities(request.capabilities)) }),
         ...(request.prompt === undefined ? {} : { prompt: Object.freeze(deepCopyPrompt(request.prompt)) }),
         ...(request.contextStartPolicy === undefined ? {} : { contextStartPolicy: request.contextStartPolicy }),
         ...(request.contextWindow === undefined ? {} : { contextWindow: request.contextWindow }),
+        ...(request.compactionHintRatio === undefined ? {} : { compactionHintRatio: request.compactionHintRatio }),
+        ...(request.forcedCompactionRatio === undefined ? {} : { forcedCompactionRatio: request.forcedCompactionRatio }),
         privateMemoryPath: dshHomePath('agent-team', 'members', memberMemoryDirectoryName(memberId)),
         state: 'enabled',
       })
@@ -3001,8 +3058,7 @@ export default class AgentTeam extends TypertRemoteService {
       if (stored === undefined || !this.requireLedger().participatesIn(request.memberId, request.workspaceId)) throw new Error(`unknown Member '${request.memberId}' in workspace '${request.workspaceId}'`)
       if (stored.state !== 'enabled') throw new Error(`Agent Member '${stored.handle}' is not enabled; only enabled Members can start from a new context`)
       const active = this.handles.get(request.memberId)
-      if (active === undefined) throw new Error(`Agent Member '${stored.handle}' has no active session to clear`)
-      if (this.runningAgents.has(active.agent.id)) throw new Error(`Agent Member '${stored.handle}' is still running; wait for the current turn to end before starting from a new context`)
+      if (active !== undefined && this.runningAgents.has(active.agent.id)) throw new Error(`Agent Member '${stored.handle}' is still running; wait for the current turn to end before starting from a new context`)
       // A Human reset supersedes any automatic coercion episode as well as its
       // exhausted latch; the fresh generation starts a new supervision streak.
       this.supervisionEscalation.delete(request.memberId)
@@ -3021,16 +3077,21 @@ export default class AgentTeam extends TypertRemoteService {
    * the requestId, so a retried identical request mints the same id and the
    * ledger dedupes it instead of colliding; the format matches addMember's
    * `agent-team-<uuid>`. Callers own their own preconditions (participation,
-   * enabled state, running-turn refusal) — this core only refuses a Member
-   * with no live generation.
+   * enabled state, running-turn refusal). A Member with no live generation
+   * (a failed activation, or a Session disposed outside the lifecycle) renews
+   * the same way: nothing carries from a retired generation and nothing
+   * retires — the fresh Session is built from scratch under the renewed
+   * binding, and the previous log stays on disk for history.
    */
   private async renewMemberContextNow(memberId: AgentTeamMemberId, requestId: AgentTeamRequestId, resetBy: 'human' | 'supervision' | 'teammate' | 'doctor' | 'policy' | 'schedule'): Promise<{ readonly receipt: AgentTeamClearMemberContextResult['receipt']; readonly member: AgentTeamAgentMember }> {
     const ledger = this.requireLedger()
     const stored = ledger.getMember(memberId)
     if (stored === undefined || stored.state !== 'enabled') throw new Error(`Agent Member '${this.memberLabel(memberId)}' is not enabled; only enabled Members can start from a new context`)
-    if (stored.stopState !== undefined) throw new Error(`Agent Member '${stored.handle}' is stopped; continue the same Session before renewing its context`)
+    // A reset starts the Member again immediately: the renewal drops any
+    // durable stop episode and declares the ready work status (`waiting`),
+    // so the fresh generation wakes into its post-reset information recovery
+    // instead of staying paused under the old episode.
     const active = this.handles.get(memberId)
-    if (active === undefined) throw new Error(`Agent Member '${stored.handle}' has no active session to clear`)
     const previousSessionId = stored.sessionId
     const sessionId = SessionId(`agent-team-${requestId}`)
     const result = await ledger.renewMemberSession({ requestId, workspaceId: stored.workspaceId, memberId, sessionId, actor: agentTeamHumanActor() })
@@ -3053,8 +3114,8 @@ export default class AgentTeam extends TypertRemoteService {
     // generation freezes its assembly to these bytes instead of rebuilding,
     // so a registry or MCP difference between the two assemblies cannot void
     // the provider prefix cache on the first request (see member-prompt-carry).
-    const carriedSystemPrompt = carriedSystemPromptOfSession(active.agent.session)
-    await this.retireMemberGeneration(memberId, active, previousSessionId)
+    const carriedSystemPrompt = active === undefined ? undefined : carriedSystemPromptOfSession(active.agent.session)
+    if (active !== undefined) await this.retireMemberGeneration(memberId, active, previousSessionId)
     // Defer the ordinary Inbox wake so the reset notice reads as the fresh
     // generation's first Team word; the wake is rederived right after it.
     await this.activateMember(renewed, undefined, undefined, previousSessionId, {
@@ -3263,7 +3324,11 @@ export default class AgentTeam extends TypertRemoteService {
       this.ctx.logger.warn(`agent-team: dispatch context judgement for member '${member.handle}': no LLM service is available — ${failureKeeps ? 'keeping the live context' : 'renewing before delivery'}`)
       return failureKeeps
     }
-    const selection = this.currentModelSelectionOf(memberId)
+    // The configured Decision-model route answers the tracking judgement when
+    // the deployment names one — the Member's selection, else the
+    // deployment-wide default — exactly as team_decide routes; without a
+    // configuration the Member's own route answers, as before.
+    const selection = (this.decisionModelCandidates(memberId) ?? [this.currentModelSelectionOf(memberId)])[0]!
     const { system, messages } = buildRelevanceJudge({ handle: member.handle, task: assignment, history })
     const signal = AbortSignal.timeout(RELEVANCE_JUDGE_TIMEOUT_MS)
     const assembler = new BlockAssembler()
@@ -3529,6 +3594,8 @@ export default class AgentTeam extends TypertRemoteService {
       ...(member.capabilities === undefined ? {} : { capabilities: member.capabilities }),
       ...(member.contextStartPolicy === undefined ? {} : { contextStartPolicy: member.contextStartPolicy }),
       ...(member.contextWindow === undefined ? {} : { contextWindow: member.contextWindow }),
+      ...(member.compactionHintRatio === undefined ? {} : { compactionHintRatio: member.compactionHintRatio }),
+      ...(member.forcedCompactionRatio === undefined ? {} : { forcedCompactionRatio: member.forcedCompactionRatio }),
       actor: agentTeamHumanActor(),
     })
     if (result.committed) this.emitCommitted(result.value.receipt)
@@ -4554,6 +4621,30 @@ export default class AgentTeam extends TypertRemoteService {
     }, new AbortController().signal)
   }
 
+  /**
+   * Escalation delivered once a child's retry budget is spent: the launching
+   * Member's Channel carries the failure notice, and when the Workspace has a
+   * designated leader other than the Member, that leader is mentioned so the
+   * notice reaches them too. A delivery throw stays contained by the monitor.
+   */
+  private async notifyMemberOfSubagentEscalation(input: SubagentEscalationInput): Promise<void> {
+    const ledger = this.requireLedger()
+    const workspaceId = this.subagentWatchWorkspaceOf(input.memberId)
+    if (workspaceId === undefined) throw new Error(`member '${input.memberHandle}' has no Workspace for the subagent escalation notice`)
+    const channelRef = ledger.channelsForMember(input.memberId, workspaceId)[0]
+    if (channelRef === undefined) throw new Error(`member '${input.memberHandle}' has no Channel in workspace '${workspaceId}'`)
+    const leader = this.designatedLeaderOf(workspaceId)
+    const leaderHandle = leader !== undefined && leader.memberId !== input.memberId ? leader.handle : undefined
+    await this.sendMessageAs(agentTeamAssistantActor(), {
+      requestId: randomUUID() as AgentTeamRequestId,
+      workspaceId,
+      channelRef,
+      body: subagentEscalationText({ memberHandle: input.memberHandle, leaderHandle, childName: input.childName, stopReason: input.run.stopReason, retries: input.retries }),
+      recipients: [input.memberId],
+      asTask: false,
+    })
+  }
+
   /** The Member that owns a subagent tree from the run's direct creator upward. */
   private subagentWatchOwnerOf(parentSessionId: string): AgentTeamMemberId | undefined {
     const agentById = new Map(this.ctx.agents.list().map(agent => [agent.id, agent]))
@@ -4696,7 +4787,7 @@ export default class AgentTeam extends TypertRemoteService {
     return this.enqueueLifecycle(async () => {
       await this.assertModelRoute(request.model)
       await this.assertModelRoute(request.compressionModel)
-      await this.assertModelRoute(request.decisionModel)
+      this.assertDecisionModelProfile(request.decisionModel)
       for (const window of request.modelSchedule?.windows ?? []) await this.assertModelRoute(window.selection)
       // A Human edit (a pinned model swap especially) is a manual intervention
       // on the Member's runtime: it ends a supervision-exhausted latch.
@@ -5032,38 +5123,6 @@ export default class AgentTeam extends TypertRemoteService {
     return result.value
   }
 
-  /** Human queue management: append or insert open Tasks into one Member's private task queue. */
-  @Remote('queueAssign')
-  async queueAssign(request: AgentTeamQueueAssignRequest): Promise<AgentTeamQueueResult> {
-    this.requireAccepting()
-    this.requireWorkspace(request.workspaceId)
-    const result = await this.requireLedger().queueAssign({ ...request, actor: agentTeamHumanActor() })
-    this.emitCommittedOutcome(result)
-    if (result.committed) void this.announceQueueAssignment(request)
-    return result.value
-  }
-
-  /** Human queue management: remove a pending entry, retune a note, or reorder one Member's queue. */
-  @Remote('queueAmend')
-  async queueAmend(request: AgentTeamQueueAmendRequest): Promise<AgentTeamQueueResult> {
-    this.requireAccepting()
-    this.requireWorkspace(request.workspaceId)
-    const result = await this.requireLedger().queueAmend({ ...request, actor: agentTeamHumanActor() })
-    this.emitCommittedOutcome(result)
-    return result.value
-  }
-
-  /** Human queue management: move one pending entry to another Member's queue atomically. */
-  @Remote('queueReassign')
-  async queueReassign(request: AgentTeamQueueReassignRequest): Promise<AgentTeamQueueReassignResult> {
-    this.requireAccepting()
-    this.requireWorkspace(request.workspaceId)
-    const result = await this.requireLedger().queueReassign({ ...request, actor: agentTeamHumanActor() })
-    this.emitCommittedOutcome(result)
-    if (result.committed) void this.announceQueueReassignment('the Human', request, result.value)
-    return result.value
-  }
-
   /**
    * The Human's decision on one Member's pending free request through the
    * Web Client's row menu — the same ledger operation the Leader tool path
@@ -5374,74 +5433,137 @@ export default class AgentTeam extends TypertRemoteService {
   }
 
   /**
-   * The deployment-wide Decision-model pin for `team_decide`, as a read-only
-   * view for the settings Client. `configured` is true only when both a
-   * provider and a model are pinned; otherwise the Host falls back to each
-   * Member's own current model route. Mirrors {@link gatewayConfigForClient}.
+   * The deployment-wide Decision-model configurations, as a read-only view for
+   * the standalone Decision-models settings page: the whole list plus the
+   * default configuration `team_decide` falls back to. Mirrors
+   * {@link gatewayConfigForClient} — the configurations are the Host row's own
+   * volatile Config, and the view answers what the running Host holds now.
    */
-  @Remote('decisionModelConfig')
-  decisionModelConfigForClient(): AgentTeamDecisionModelConfig {
-    const provider = this.config.decisionModelProvider.get()?.trim() ?? ''
-    const model = this.config.decisionModelModel.get()?.trim() ?? ''
-    const reasoningEffort = this.config.decisionModelReasoningEffort.get()?.trim() ?? ''
+  @Remote('decisionModelProfiles')
+  decisionModelProfilesForClient(): AgentTeamDecisionModelProfilesView {
+    const defaultProfileId = this.config.decisionModelDefaultProfileId.get()?.trim() ?? ''
     return Object.freeze({
-      ...(provider === '' ? {} : { provider }),
-      ...(model === '' ? {} : { model }),
-      ...(reasoningEffort === '' ? {} : { reasoningEffort }),
-      configured: provider !== '' && model !== '',
+      profiles: this.decisionModelProfilesOf(),
+      ...(defaultProfileId === '' ? {} : { defaultProfileId: defaultProfileId as AgentTeamDecisionModelProfileId }),
     })
   }
 
   /**
-   * Overwrite the deployment-wide Decision-model pin — the same ownership
-   * story as {@link setGatewayConfig}: the pin is the Host row's own volatile
-   * Config, the schema supplies the shape, this method supplies the judgement
-   * (trim, keep provider and model consistent), and the settings service
-   * persists and applies the result live. An empty provider or model clears the
-   * pin so `team_decide` falls back to each Member's own route.
+   * Replace the whole Decision-model configuration list — the same ownership
+   * story as {@link setGatewayConfig}: the configurations are the Host row's
+   * own volatile Config, the schema supplies the shape, this method supplies
+   * the judgement (a real name, a real ordered route list, a default that
+   * names a kept configuration), and the settings service persists and applies
+   * the result live. Every edit surface sends the complete draft it holds; a
+   * configuration without an id is new and the Host mints its id. An absent or
+   * null `defaultProfileId` clears the deployment-wide default so `team_decide`
+   * resolves each caller's own selected configuration before falling back to
+   * the caller's own model route.
    */
-  @Remote('setDecisionModelConfig')
-  async setDecisionModelConfig(request: AgentTeamSetDecisionModelRequest): Promise<AgentTeamSetDecisionModelResult> {
+  @Remote('setDecisionModelProfiles')
+  async setDecisionModelProfiles(request: AgentTeamSetDecisionModelProfilesRequest): Promise<AgentTeamSetDecisionModelProfilesResult> {
     this.requireAccepting()
     const settings = this.ctx.get('settings')
     if (settings === undefined) throw new Error('the settings service is unavailable')
-    const nextProvider = (request.provider ?? this.config.decisionModelProvider.get() ?? '').trim()
-    const nextModel = (request.model ?? this.config.decisionModelModel.get() ?? '').trim()
-    const nextEffort = (request.reasoningEffort ?? this.config.decisionModelReasoningEffort.get() ?? '').trim()
-    if (request.provider !== undefined && typeof request.provider !== 'string') {
-      throw new Error('the decision-model provider must be a string')
+    if (!Array.isArray(request.profiles)) throw new Error('the decision-model configurations must be a list')
+    if (request.profiles.length > DECISION_PROFILE_MAX) throw new Error(`at most ${DECISION_PROFILE_MAX} decision-model configurations are allowed`)
+    const keptIds = new Set<AgentTeamDecisionModelProfileId>()
+    const profiles: AgentTeamDecisionModelProfile[] = request.profiles.map(input => {
+      if (input === null || typeof input !== 'object') throw new Error('a decision-model configuration must be an object')
+      const name = typeof input.name === 'string' ? input.name.trim() : ''
+      if (name === '' || name.length > DECISION_PROFILE_NAME_MAX) {
+        throw new Error(`a decision-model configuration name must be 1..${DECISION_PROFILE_NAME_MAX} characters`)
+      }
+      if (!Array.isArray(input.models) || input.models.length === 0 || input.models.length > DECISION_PROFILE_MODEL_MAX) {
+        throw new Error(`a decision-model configuration must carry 1..${DECISION_PROFILE_MODEL_MAX} models`)
+      }
+      const routes = new Set<string>()
+      const models = input.models.map((model: AgentTeamModelSelection) => {
+        if (model === null || typeof model !== 'object' || typeof model.provider !== 'string' || typeof model.model !== 'string') {
+          throw new Error(`a decision-model route must name a provider and a model id`)
+        }
+        const provider = model.provider.trim()
+        const id = model.model.trim()
+        if (provider === '' || id === '') throw new Error('a decision-model route must name a provider route and a model id')
+        const route = `${provider}\u0000${id}`
+        if (routes.has(route)) throw new Error(`a decision-model configuration must not repeat a route; '${provider}/${id}' appears twice`)
+        routes.add(route)
+        const effort = typeof model.reasoningEffort === 'string' ? model.reasoningEffort.trim() : ''
+        return Object.freeze({
+          provider,
+          model: id,
+          ...(effort === '' ? {} : { reasoningEffort: effort as ReasoningEffortId }),
+        })
+      })
+      const kept = typeof input.id === 'string' && input.id !== '' ? input.id as AgentTeamDecisionModelProfileId : undefined
+      if (kept !== undefined) {
+        if (keptIds.has(kept)) throw new Error(`decision-model configuration id '${kept}' appears twice`)
+        keptIds.add(kept)
+      }
+      return Object.freeze({
+        id: kept ?? (`decision-model:${randomUUID()}` as AgentTeamDecisionModelProfileId),
+        name,
+        models: Object.freeze(models),
+      })
+    })
+    const names = new Set<string>()
+    for (const profile of profiles) {
+      const lowered = profile.name.toLowerCase()
+      if (names.has(lowered)) throw new Error(`decision-model configuration names must be unique; '${profile.name}' appears twice`)
+      names.add(lowered)
     }
-    if (request.model !== undefined && typeof request.model !== 'string') {
-      throw new Error('the decision-model model id must be a string')
+    const defaultProfileId = request.defaultProfileId == null || request.defaultProfileId === ''
+      ? undefined
+      : request.defaultProfileId as AgentTeamDecisionModelProfileId
+    if (defaultProfileId !== undefined && !profiles.some(profile => profile.id === defaultProfileId)) {
+      throw new Error(`the default decision-model configuration must name one of the kept configurations`)
     }
-    if (request.reasoningEffort !== undefined && typeof request.reasoningEffort !== 'string') {
-      throw new Error('the decision-model reasoning effort must be a string')
-    }
-    const ops: SettingsPathOp[] = []
-    if (request.provider !== undefined) ops.push({ op: 'set', path: ['decisionModelProvider'], value: nextProvider })
-    if (request.model !== undefined) ops.push({ op: 'set', path: ['decisionModelModel'], value: nextModel })
-    if (request.reasoningEffort !== undefined) ops.push({ op: 'set', path: ['decisionModelReasoningEffort'], value: nextEffort })
-    if (ops.length !== 0) await settings.mutate(HUMAN_PROFILE_SETTINGS_NAMESPACE, ops)
-    return this.decisionModelConfigForClient()
+    const ops: SettingsPathOp[] = [
+      { op: 'set', path: ['decisionModelProfiles'], value: JSON.stringify(profiles) },
+      { op: 'set', path: ['decisionModelDefaultProfileId'], value: defaultProfileId ?? '' },
+    ]
+    await settings.mutate(HUMAN_PROFILE_SETTINGS_NAMESPACE, ops)
+    return this.decisionModelProfilesForClient()
   }
 
   /**
-   * The deployment-wide forced-compaction ratio, as a read-only view for the
-   * settings Client. `ratio` is the share (0, 1] of a Member's routed model
-   * context window that forces one proactive reduction keeping the most recent
-   * requests verbatim. Mirrors {@link decisionModelConfigForClient}.
+   * The live staged pressure ratios: the share of the routed window that
+   * starts advisoring each step with the injected compaction hint (hint tier)
+   * and the fallback share that forces one proactive reduction keeping the
+   * most recent requests verbatim (force tier — the primary trigger reserves
+   * the engine's compression budget plus a fixed headroom buffer, and this
+   * ratio drives the trigger when no budget is disclosed). The child preset
+   * plugin reads these at step time, so children follow the same
+   * deployment-wide authority as Members.
+   */
+  contextPressureRatios(): { readonly hintRatio: number, readonly ratio: number } {
+    return {
+      hintRatio: this.config.compactionHintRatio.get() ?? 0.8,
+      ratio: this.config.forcedCompactionRatio.get() ?? 0.95,
+    }
+  }
+
+  /**
+   * The deployment-wide staged compaction ratios, as a read-only view for the
+   * settings Client. `hintRatio` is the share (0, 1] of an Agent's routed
+   * model context window that starts advisoring each step with the injected
+   * compaction hint; `ratio` is the share that forces one proactive reduction
+   * keeping the most recent requests verbatim. Mirrors
+   * {@link decisionModelProfilesForClient}.
    */
   @Remote('forcedCompactionConfig')
   forcedCompactionConfigForClient(): AgentTeamForcedCompactionConfig {
-    return Object.freeze({ ratio: this.config.forcedCompactionRatio.get() ?? 0.8 })
+    const ratios = this.contextPressureRatios()
+    return Object.freeze({ ratio: ratios.ratio, hintRatio: ratios.hintRatio })
   }
 
   /**
-   * Overwrite the deployment-wide forced-compaction ratio — the same ownership
-   * story as {@link setDecisionModelConfig}: the ratio is the Host row's own
-   * volatile Config, the schema supplies the shape, this method supplies the
-   * judgement, and the settings service persists and applies the result live. A
-   * value outside (0, 1] disables the proactive trigger.
+   * Overwrite the deployment-wide compaction ratios — the same ownership
+   * story as {@link setDecisionModelProfiles}: the ratios are the Host row's
+   * own volatile Config, the schema supplies the shape, this method supplies
+   * the judgement, and the settings service persists and applies the result
+   * live. An omitted field is left unchanged; a value outside (0, 1] disables
+   * its tier.
    */
   @Remote('setForcedCompactionConfig')
   async setForcedCompactionConfig(request: AgentTeamSetForcedCompactionRequest): Promise<AgentTeamSetForcedCompactionResult> {
@@ -5451,9 +5573,12 @@ export default class AgentTeam extends TypertRemoteService {
     if (request.ratio !== undefined && typeof request.ratio !== 'number') {
       throw new Error('the forced-compaction ratio must be a number')
     }
-    const nextRatio = request.ratio ?? this.config.forcedCompactionRatio.get() ?? 0.8
+    if (request.hintRatio !== undefined && typeof request.hintRatio !== 'number') {
+      throw new Error('the compaction hint ratio must be a number')
+    }
     const ops: SettingsPathOp[] = []
-    if (request.ratio !== undefined) ops.push({ op: 'set', path: ['forcedCompactionRatio'], value: nextRatio })
+    if (request.ratio !== undefined) ops.push({ op: 'set', path: ['forcedCompactionRatio'], value: request.ratio })
+    if (request.hintRatio !== undefined) ops.push({ op: 'set', path: ['compactionHintRatio'], value: request.hintRatio })
     if (ops.length !== 0) await settings.mutate(HUMAN_PROFILE_SETTINGS_NAMESPACE, ops)
     return this.forcedCompactionConfigForClient()
   }
@@ -5691,13 +5816,6 @@ export default class AgentTeam extends TypertRemoteService {
   tasks(request: AgentTeamTasksRequest): AgentTeamTasks {
     this.requireWorkspace(request.workspaceId)
     return this.requireLedger().tasksForWorkspace(request)
-  }
-
-  /** Human's per-Member working queues: current Claims and unclaimed Channel work, one read for the roster. */
-  @Remote('memberTasks')
-  memberTasks(request: AgentTeamMemberTasksRequest): AgentTeamMemberTasks {
-    this.requireWorkspace(request.workspaceId)
-    return this.requireLedger().memberTasksForWorkspace(request)
   }
 
   /** Human's durable, atomically acknowledged Thread read. */
@@ -5976,9 +6094,13 @@ export default class AgentTeam extends TypertRemoteService {
    * decision question the calling Member answers itself so it can proceed
    * without blocking the main session thread. Propose-only — it commits nothing
    * to the ledger, the same ephemeral shape as the Thread digest and Prompt
-   * curation. The route resolves to the deployment-wide Decision model when the
-   * operator pinned one (`decisionModelSelection`), otherwise to the calling
-   * Member's own current model route, so the tool never fails for missing config.
+   * curation. The routes resolve to the calling Member's selected
+   * Decision-model configuration when it names one, otherwise to the
+   * deployment-wide default configuration (`decisionModelCandidates`), and
+   * with neither to the Member's own current model route — so the tool never
+   * fails for missing config. Within a configuration the ordered models fail
+   * over: an earlier route that fails at the stream level, truncates, or
+   * answers off-contract moves the call to the next candidate.
    */
   async decideForAgent(agent: Agent, request: AgentTeamDecideRequest): Promise<AgentTeamDecideResult> {
     const actor = this.memberCall(agent, request.workspaceId)
@@ -5989,52 +6111,97 @@ export default class AgentTeam extends TypertRemoteService {
       ...(request.options === undefined ? {} : { options: request.options }),
       ...(request.context === undefined ? {} : { context: request.context }),
     })
-    const selection = this.decisionModelSelection() ?? this.currentModelSelectionOf(actor.memberId)
-    const timeout = AbortSignal.timeout(DECISION_TIMEOUT_MS)
-    const assembler = new BlockAssembler()
-    try {
-      for await (const chunk of llm.stream({
-        provider: selection.provider,
-        model: selection.model,
-        messages: [...messages],
-        system,
-        maxTokens: DECISION_MAX_TOKENS,
-        signal: timeout,
-      })) assembler.push(chunk)
-    } catch (error) {
-      if (timeout.aborted) throw new Error('decision call was cancelled or timed out')
-      throw error
+    const candidates = this.decisionModelCandidates(actor.memberId) ?? [this.currentModelSelectionOf(actor.memberId)]
+    let lastFailure: unknown
+    for (const selection of candidates) {
+      const timeout = AbortSignal.timeout(DECISION_TIMEOUT_MS)
+      const assembler = new BlockAssembler()
+      try {
+        for await (const chunk of llm.stream({
+          provider: selection.provider,
+          model: selection.model,
+          messages: [...messages],
+          system,
+          maxTokens: DECISION_MAX_TOKENS,
+          signal: timeout,
+        })) assembler.push(chunk)
+      } catch (error) {
+        if (timeout.aborted) { lastFailure = new Error('decision call was cancelled or timed out'); continue }
+        lastFailure = error
+        continue
+      }
+      if (timeout.aborted) { lastFailure = new Error('decision call was cancelled or timed out'); continue }
+      const finish = assembler.finish
+      if (finish.kind === 'error' || finish.kind === 'aborted') { lastFailure = LlmError.fromFailure(finish.failure); continue }
+      if (finish.kind === 'max-tokens') { lastFailure = new Error('decision reply was truncated at the token cap'); continue }
+      const text = assembler.blocks().filter(block => block.type === 'text').map(block => block.text).join('')
+      try {
+        const parsed = parseDecideProposal(text)
+        return Object.freeze({
+          choice: parsed.choice,
+          ...(parsed.rationale === undefined ? {} : { rationale: parsed.rationale }),
+          ...(parsed.confidence === undefined ? {} : { confidence: parsed.confidence }),
+          modelUsed: selection,
+        })
+      } catch (error) {
+        // An off-contract answer is a failed route like any other: the next
+        // candidate gets the same bounded brief.
+        lastFailure = error
+      }
     }
-    if (timeout.aborted) throw new Error('decision call was cancelled or timed out')
-    const finish = assembler.finish
-    if (finish.kind === 'error' || finish.kind === 'aborted') throw LlmError.fromFailure(finish.failure)
-    if (finish.kind === 'max-tokens') throw new Error('decision reply was truncated at the token cap')
-    const text = assembler.blocks().filter(block => block.type === 'text').map(block => block.text).join('')
-    const parsed = parseDecideProposal(text)
-    return Object.freeze({
-      choice: parsed.choice,
-      ...(parsed.rationale === undefined ? {} : { rationale: parsed.rationale }),
-      ...(parsed.confidence === undefined ? {} : { confidence: parsed.confidence }),
-      modelUsed: selection,
-    })
+    throw lastFailure instanceof Error
+      ? new Error(`decision call failed on all ${candidates.length} configured route(s): ${lastFailure.message}`)
+      : new Error(`decision call failed on all ${candidates.length} configured route(s)`)
   }
 
   /**
-   * The deployment-wide Decision-model route for `team_decide`, or `undefined`
-   * when the operator has not pinned one. A pin exists only when both provider
-   * and model are non-empty; reasoningEffort rides along when set. With no pin
-   * the caller (`decideForAgent`) falls back to the Member's own route.
+   * The deployment-wide Decision-model configurations, parsed from the Host
+   * row's volatile JSON setting. A malformed stored value reads as "no
+   * configurations yet" — the settings page rewrites the whole list on its
+   * next save, and no read path throws on stale storage.
    */
-  private decisionModelSelection(): AgentTeamModelSelection | undefined {
-    const provider = this.config.decisionModelProvider.get()
-    const model = this.config.decisionModelModel.get()
-    if (provider === undefined || provider.trim() === '' || model === undefined || model.trim() === '') return undefined
-    const effort = this.config.decisionModelReasoningEffort.get()
-    return Object.freeze({
-      provider: provider.trim(),
-      model: model.trim(),
-      ...(effort === undefined || effort.trim() === '' ? {} : { reasoningEffort: effort.trim() as ReasoningEffortId }),
-    })
+  private decisionModelProfilesOf(): readonly AgentTeamDecisionModelProfile[] {
+    const stored = this.config.decisionModelProfiles.get()
+    if (stored === undefined || stored.trim() === '') return []
+    try {
+      const parsed: unknown = JSON.parse(stored)
+      if (!Array.isArray(parsed)) return []
+      return parsed.filter((entry): entry is AgentTeamDecisionModelProfile =>
+        entry !== null && typeof entry === 'object'
+        && typeof (entry as AgentTeamDecisionModelProfile).id === 'string'
+        && typeof (entry as AgentTeamDecisionModelProfile).name === 'string'
+        && Array.isArray((entry as AgentTeamDecisionModelProfile).models))
+    } catch {
+      return []
+    }
+  }
+
+  /** One Decision-model configuration by id, or `undefined` when the id is unknown or dangling. */
+  private decisionModelProfileOf(id: AgentTeamDecisionModelProfileId): AgentTeamDecisionModelProfile | undefined {
+    return this.decisionModelProfilesOf().find(profile => profile.id === id)
+  }
+
+  /**
+   * The ordered routes one Member's decision calls may use: the Member's
+   * selected configuration's models when it names a kept configuration, else
+   * the deployment-wide default configuration's models when one is set, else
+   * `undefined` — the caller (`decideForAgent`) then answers from the
+   * Member's own current model route. A dangling selection (a configuration
+   * removed after the Member named it) degrades to the same fallback instead
+   * of failing the decision.
+   */
+  private decisionModelCandidates(memberId: AgentTeamMemberId): readonly AgentTeamModelSelection[] | undefined {
+    const member = this.ledger?.getMember(memberId)
+    if (member?.decisionModel !== undefined) {
+      const profile = this.decisionModelProfileOf(member.decisionModel)
+      if (profile !== undefined && profile.models.length > 0) return profile.models
+    }
+    const defaultId = this.config.decisionModelDefaultProfileId.get()?.trim() ?? ''
+    if (defaultId !== '') {
+      const profile = this.decisionModelProfileOf(defaultId as AgentTeamDecisionModelProfileId)
+      if (profile !== undefined && profile.models.length > 0) return profile.models
+    }
+    return undefined
   }
 
   /**
@@ -6073,6 +6240,25 @@ export default class AgentTeam extends TypertRemoteService {
     if (finish.kind === 'max-tokens') throw new Error('token-error diagnosis reply was truncated at the token cap')
     const text = assembler.blocks().filter(block => block.type === 'text').map(block => block.text).join('')
     return parseDecideProposal(text)
+  }
+
+  /**
+   * The program-forced post-stop reduction of the staged compaction strategy:
+   * once the driver is quiescent, a truncated stop (the output-token cap)
+   * always earns the keep-recent reduction, and any other non-completed stop
+   * earns it while the measured context is hot (see
+   * ForcedCompactionPolicy.compactIfHot). A failure only logs — the stopped
+   * turn stays usable either way.
+   */
+  private async compactStoppedTurn(agent: Agent, truncated: boolean): Promise<void> {
+    try {
+      await agent.whenIdle()
+      const signal = new AbortController().signal
+      if (truncated) await this.forcedCompaction.forceKeepRecentRequests(agent, signal)
+      else await this.forcedCompaction.compactIfHot(agent, signal)
+    } catch (error) {
+      this.ctx.logger.warn(`agent-team: stop-tier compaction failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**
@@ -7112,14 +7298,17 @@ export default class AgentTeam extends TypertRemoteService {
    */
   private async routeLimitsForAgent(agent: Agent): Promise<{ readonly usageTokens: number; readonly hardLimit: number; readonly handoffAt: number; readonly contextWindow: number } | undefined> {
     const member = this.memberForAgent(agent)
-    if (member === undefined) return undefined
     // The pressure budget must match the route the CURRENT step actually
-    // uses: the live selection ref's `assembled` capture when the step has
-    // entered prompt assembly, its `current` selection otherwise. Re-deriving
-    // from the ledger or the Host default would race a concurrent default
-    // change or live model edit and split the budget from the real route.
-    const selection = this.handles.get(member.memberId)?.agent.model.current()
-      ?? member.scheduledModel ?? member.model ?? this.ctx.agentDefaultModel.currentSelection()
+    // uses. A Member resolves through its live handle's selection, its
+    // scheduled or durable model, and finally the Host default; a delegated
+    // child is not a Member and resolves through its own live selection with
+    // the Host default as the fallback. Re-deriving from the ledger or the
+    // Host default alone would race a concurrent default change or live model
+    // edit and split the budget from the real route.
+    const selection = member === undefined
+      ? agent.model.current() ?? this.ctx.agentDefaultModel.currentSelection()
+      : this.handles.get(member.memberId)?.agent.model.current()
+        ?? member.scheduledModel ?? member.model ?? this.ctx.agentDefaultModel.currentSelection()
     const meter = agent.ctx.get('tokenMeter')
     const usageTokens = meter?.measure(agent.session)?.totalTokens
     if (usageTokens === undefined) return undefined
@@ -7131,10 +7320,17 @@ export default class AgentTeam extends TypertRemoteService {
         contextWindow = persisted.contextWindow
       }
     }
-    if (contextWindow === undefined) return undefined
+    // A route whose window cannot be resolved — neither disclosed by the route
+    // nor persisted in the Session's request context — prices against the
+    // conservative fallback window rather than yielding no budget, so the
+    // pressure readers (and the forced-compaction trigger) still decide on a
+    // measurable usage figure instead of skipping in silence.
+    if (contextWindow === undefined) contextWindow = CONTEXT_FALLBACK_ROUTE_WINDOW
     // A Member's durable window override caps — never raises — the routed
     // model's capacity; the LLM route cannot be widened from Team settings.
-    const effectiveWindow = member.contextWindow === undefined ? contextWindow : Math.min(member.contextWindow, contextWindow)
+    const effectiveWindow = member === undefined || member.contextWindow === undefined
+      ? contextWindow
+      : Math.min(member.contextWindow, contextWindow)
     // The override narrows the priced window itself, so the route's output
     // reserve applies against the narrowed budget exactly as against the bare
     // route — an override below the reserve floors to a zero budget.
@@ -7858,37 +8054,6 @@ export default class AgentTeam extends TypertRemoteService {
     }))
   }
 
-  /** Human read: one Member's pending interrupts, newest first, annotated when the Member is live. */
-  @Remote('memberInterrupts')
-  async memberInterrupts(request: AgentTeamMemberInterruptsRequest): Promise<AgentTeamMemberInterrupts> {
-    this.requireAccepting()
-    this.requireWorkspace(request.workspaceId)
-    const member = this.requireLedger().getMember(request.memberId)
-    if (member === undefined) throw new Error(`unknown Agent Member '${request.memberId}'`)
-    const pending = this.requireLedger().pendingInterruptsForMember(member.memberId).filter(interrupt => interrupt.workspaceId === request.workspaceId)
-    return Object.freeze({
-      memberId: member.memberId,
-      items: await this.interruptViews(member.memberId, this.handles.get(member.memberId)?.agent, pending),
-    })
-  }
-
-  /** Human release of one Member's pending interrupt; `resumed` stays exclusively the Host's own close. */
-  @Remote('resolveMemberInterrupt')
-  async resolveMemberInterrupt(request: AgentTeamResolveMemberInterruptRequest): Promise<AgentTeamResolveMemberInterruptResult> {
-    this.requireAccepting()
-    const result = await this.requireLedger().resolveMemberInterrupt({
-      requestId: request.requestId,
-      workspaceId: request.workspaceId,
-      memberId: request.memberId,
-      actor: this.humanCall(request.workspaceId),
-      interruptRef: request.interruptRef,
-      resolution: 'released',
-      ...(request.reason === undefined ? {} : { reason: request.reason }),
-    })
-    if (result.committed) this.emitCommitted(result.value.receipt)
-    return result.value
-  }
-
   private emitCommittedOutcome<T extends { readonly kind: string; readonly receipt?: AgentTeamOperationReceipt }>(
     result: { readonly committed: boolean; readonly value: T },
     replay = false,
@@ -8461,6 +8626,21 @@ export default class AgentTeam extends TypertRemoteService {
   }
 
   /**
+   * Validate one Member Decision-model selection: it must name a kept
+   * Decision-model configuration, so the editor refuses a dangling reference
+   * at write time instead of the Member silently deciding without one. A
+   * configuration removed after a Member named it still degrades gracefully
+   * at decision time ({@link decisionModelCandidates}).
+   */
+  private assertDecisionModelProfile(id: AgentTeamDecisionModelProfileId | undefined): void {
+    if (id === undefined) return
+    if (typeof id !== 'string' || id.trim() === '') throw new Error('the decision-model selection must be a decision-model configuration id')
+    if (this.decisionModelProfileOf(id.trim() as AgentTeamDecisionModelProfileId) === undefined) {
+      throw new Error(`the decision-model selection names an unknown configuration '${id}'`)
+    }
+  }
+
+  /**
    * Session headers currently durable in the persistence backend.
    *
    * The Host retires a disposed Session's log without awaiting it, so a
@@ -8589,18 +8769,22 @@ export default class AgentTeam extends TypertRemoteService {
             this.contextManagement.captureClaimedInput(agent, messages)
             return { kind: 'reject' as const }
           }
-          // Forced compaction: one bounded proactive reduction per pressure
-          // episode when the Member's context reaches the global ratio of its
-          // routed model's window, keeping the most recent requests verbatim.
-          // It never gates the step — a failed reduction logs and proceeds.
-          await this.forcedCompaction.onPreStep(agent, signal)
+          // Staged compaction pressure: the policy measures the step against
+          // the routed window, hands back one advisory hint to inject (hint
+          // tier), and forces one bounded keep-recent reduction at the force
+          // ratio. It never gates the step — a failed reduction logs and
+          // proceeds.
+          const hint = await this.forcedCompaction.onPreStep(agent, signal)
           const decision = await next()
           if (decision.kind === 'reject') return decision
           if (this.contextManagement.needsAdmissionGate(agent)) {
             this.contextManagement.captureClaimedInput(agent, messages)
             return { kind: 'reject' as const }
           }
-          return this.admitStoppedMemberPrompt(agent, decision)
+          const withHint = hint === undefined
+            ? decision
+            : { ...decision, messages: [...decision.messages, createCompactionHintMessage(hint)] }
+          return this.admitStoppedMemberPrompt(agent, withHint)
         })
         // Provider context-overflow recovery: one bounded compact-and-retry
         // sequence per failure chain through the Team-owned policy.
@@ -8737,6 +8921,18 @@ export default class AgentTeam extends TypertRemoteService {
           && Date.now() - tail.at <= BOOT_FAULT_REMINDER_WINDOW_MS
           && !this.requireLedger().notificationFacts(member.memberId).some(({ item }) => item.directCount > 0)) {
           this.responseGuard.onStoppedAtBoot(member.memberId, 'faulty')
+        } else if (tail.outcome === 'none' && tail.error !== undefined) {
+          // The previous generation's last turn died on an error. Error turns
+          // belong to the recovery policy, but its episode state is
+          // process-local: a restart would silently drop ownership and leave
+          // the Member dead while its children keep reporting it working.
+          // Re-establish the runtime failure diagnostic — the operator's
+          // recover entrance reads it — then hand the turn back to the
+          // recovery policy: a recoverable error earns its delayed boot wake
+          // (which folds in any pending Inbox facts itself), a non-recoverable
+          // one stays with the operator through the diagnostic.
+          this.setMemberFailure(member.memberId, 'runtime', tail.error, created.agent.id)
+          this.recovery.onError(member.memberId, tail.error)
         }
       }
       // A restart between a durable rollover intent and its swap replays the

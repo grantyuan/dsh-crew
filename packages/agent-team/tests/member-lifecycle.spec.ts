@@ -291,6 +291,18 @@ function textResponse(text: string): StreamChunk[] {
   ]
 }
 
+function truncatedResponse(text: string): StreamChunk[] {
+  // The provider-forced stop shape: the same text close cut off at the
+  // per-request output cap, so the turn ends at reason `max-tokens`.
+  return [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text },
+    { type: 'block-end', index: 0, block: { type: 'text', text } },
+    { type: 'usage', usage: { inputTokens: 10, outputTokens: text.length } },
+    { type: 'finish', reason: { kind: 'max-tokens' } },
+  ]
+}
+
 function waitForIdle(ctx: Context, agent: NonNullable<ReturnType<Context['agents']['get']>>): Promise<void> {
   // State-aware: an agent already idle resolves immediately; the event
   // listener only covers agents that still have a transition ahead.
@@ -332,6 +344,7 @@ async function realHarness(
   adapter: LlmAdapter = new EmptyAdapter(),
   persistenceBackend: PersistenceBackend = 'jsonl',
   reopen?: { readonly root: string },
+  options?: { readonly realMeter?: boolean; readonly decisionModelProfiles?: string; readonly decisionModelDefaultProfileId?: string },
 ): Promise<{
   readonly ctx: Context
   readonly workspaceId: WorkspaceId
@@ -353,11 +366,13 @@ async function realHarness(
   if (reopen === undefined) await Promise.all([mkdir(project), mkdir(persistence)])
   process.env.DSH_HOME = join(root, 'dsh-home')
   // The preset's compaction row points at a real file with a file: URL, so
-  // its health check and the `compaction` service are both genuine.
+  // its health check and the `compaction` service are both genuine. The
+  // forced-reduction entry point replaces the older span with one checkpoint
+  // message, so the surface generation advances like a real engine's.
   const compactionStub = join(root, 'compaction-stub.mjs')
   await writeFile(compactionStub, [
     "export const name = 'test-compaction'",
-    "export function apply(scope) { scope.provide('compaction', { compactNow: async () => null, compactIfNeeded: async () => null }) }",
+    "export function apply(scope) { scope.provide('compaction', { compactNow: async () => null, compactIfNeeded: async () => null, compactRegion: async (start, end, agent) => { const shadowed = agent.session.surface.nodes.filter(seq => seq >= start && seq <= end).slice(1); if (shadowed.length === 0) return null; agent.session.append([['user/message', { id: 'msg-stub-checkpoint', role: 'user', content: [{ type: 'text', text: 'Stub compaction checkpoint.' }], source: { kind: 'user' } }, { surfaceOp: { op: 'replace', startSeq: shadowed[0], endSeq: shadowed[shadowed.length - 1] }, sourceEventSeqs: shadowed }]]); return null } }) }",
     '',
   ].join('\n'))
   // The team-member definition as one declarative row, the same shape the
@@ -398,12 +413,19 @@ async function realHarness(
   // and manual compaction measures through the same Host seam; tests that
   // need pressure control override this with a writable fake. The fake keeps
   // the real measurement's `nodes` shape (empty: nothing priced) so compaction
-  // reads it as a surface with nothing compactable.
+  // reads it as a surface with nothing compactable. A `realMeter` harness
+  // mounts the shipped TokenMeter instead, so a test can exercise the real
+  // measurement path end to end.
   const pressureState = { usageTokens: 0, bySession: new Map<string, number>(), failFor: new Set<string>() }
-  ctx.provide('tokenMeter', { measure: (session: { id: string }): { totalTokens: number; nodes: readonly never[] } => {
-    if (pressureState.failFor.has(session.id)) throw new Error('meter unavailable for this session')
-    return { totalTokens: pressureState.bySession.get(session.id) ?? pressureState.usageTokens, nodes: [] }
-  } })
+  if (options?.realMeter === true) {
+    const { default: TokenMeter } = await import('@deepseek-ai/dsh-token-meter')
+    await ctx.plugin(TokenMeter)
+  } else {
+    ctx.provide('tokenMeter', { measure: (session: { id: string }): { totalTokens: number; nodes: readonly never[] } => {
+      if (pressureState.failFor.has(session.id)) throw new Error('meter unavailable for this session')
+      return { totalTokens: pressureState.bySession.get(session.id) ?? pressureState.usageTokens, nodes: [] }
+    } })
+  }
   // The rollover job guard reads the member-scoped jobs registry; a writable
   // fake lets tests drive owned-job states.
   const jobsState: { jobs: Array<{ id: string; label: string; status: string; reported: boolean }> } = { jobs: [] }
@@ -426,7 +448,10 @@ async function realHarness(
     list: () => [],
     archiveSession: async (sessionId: SessionId) => { archived.push(sessionId) },
   })
-  const teamFiber = await ctx.plugin(AgentTeam)
+  const teamFiber = await ctx.plugin(AgentTeam, {
+    ...(options?.decisionModelProfiles === undefined ? {} : { decisionModelProfiles: options.decisionModelProfiles }),
+    ...(options?.decisionModelDefaultProfileId === undefined ? {} : { decisionModelDefaultProfileId: options.decisionModelDefaultProfileId }),
+  })
   cleanups.push(async () => { await ctx.fiber.dispose(); await facility.closeAll(); await rm(root, { recursive: true, force: true }) })
   return { ctx, workspaceId, root, project, workspaces, teamFiber, archived, presets: ctx.agentPresets as TestablePresets, pressureState, jobsState }
 }
@@ -490,6 +515,174 @@ describe('Agent Team Member lifecycle', () => {
     expect(agent.status).toBe('idle')
     expect(adapter.requests).toHaveLength(0)
     expect(agent.inbox.nextTurn).toHaveLength(0)
+  })
+
+  it('forces one proactive compaction at the pre-step boundary when measured context reaches the ratio', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId, pressureState } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('forced-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const sessionId = added.status.member.sessionId
+    const agent = ctx.agents.get(sessionId)!
+    // Drive the fake meter over the default 0.95 force ratio of the mock
+    // route's window (320,000 tokens): 310,000 prices at ~97%.
+    pressureState.usageTokens = 310_000
+    const logs: string[] = []
+    vi.spyOn(console, 'warn').mockImplementation(((...parts: unknown[]) => { logs.push(parts.map(String).join(' ')) }) as never)
+    // Five turns so the surface carries enough request boundaries for the
+    // keep-recent range: injected context messages (memory blocks, catalogs,
+    // hints) no longer consume a retained request, so the reduction needs
+    // five real conversations — three kept verbatim, the rest compactable —
+    // wherever the loop lands the admitted message.
+    for (let turn = 0; turn < 5; turn += 1) adapter.enqueue(textResponse(`Turn ${turn + 1} continues.`))
+    for (let turn = 0; turn < 5; turn += 1) {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: `Keep going ${turn + 1}.` }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+    }
+    // The pre-step boundary forced one keep-recent reduction once the surface
+    // carried enough boundaries: the policy logged it, and the session carries
+    // the stub engine's checkpoint replacement over the older span.
+    expect(logs.join('\n')).toContain(`forced compaction kept the last 3 requests for ${memberId}`)
+    expect(agent.session.ownEvents().some(event => event.type === 'user/message'
+      && JSON.stringify(event).includes('Stub compaction checkpoint.'))).toBe(true)
+  })
+
+  it('forces proactive compaction through the shipped token meter when measured context reaches the ratio', async () => {
+    const adapter = new ScriptedAdapter()
+    // A small route window so the real measurement crosses the 0.95 force
+    // ratio within a few turns; the scripted usage chunks
+    // (`outputTokens: text.length`) and the assembled surface both price well
+    // over the threshold here.
+    adapter.resolveModelWindow = () => 400
+    const { ctx, workspaceId } = await realHarness(adapter, 'jsonl', undefined, { realMeter: true })
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('real-meter-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const sessionId = added.status.member.sessionId
+    const agent = ctx.agents.get(sessionId)!
+    const logs: string[] = []
+    vi.spyOn(console, 'warn').mockImplementation(((...parts: unknown[]) => { logs.push(parts.map(String).join(' ')) }) as never)
+    // Five turns so the surface carries enough request boundaries for the
+    // keep-recent range wherever the loop lands the admitted message.
+    const body = 'Steady progress on the builder role: the implementation holds, the checks stay green, and the next bounded step is already scoped. '
+    for (let turn = 0; turn < 5; turn += 1) adapter.enqueue(textResponse(body.repeat(2)))
+    for (let turn = 0; turn < 5; turn += 1) {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: `Continue the build, turn ${turn + 1}.` }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+    }
+    // The real TokenMeter feeds the same trigger: once the measured context
+    // reaches the force ratio and the surface carries enough boundaries, the
+    // policy forces one keep-recent reduction and logs it.
+    expect(logs.join('\n')).toContain(`forced compaction kept the last 3 requests for ${memberId}`)
+    expect(agent.session.ownEvents().some(event => event.type === 'user/message'
+      && JSON.stringify(event).includes('Stub compaction checkpoint.'))).toBe(true)
+  })
+
+  it('forces the truncation-tier keep-recent reduction when a turn ends at the output-token cap', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('truncation-tier-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const sessionId = added.status.member.sessionId
+    const agent = ctx.agents.get(sessionId)!
+    const logs: string[] = []
+    vi.spyOn(console, 'warn').mockImplementation(((...parts: unknown[]) => { logs.push(parts.map(String).join(' ')) }) as never)
+    // Four working turns so the surface carries enough request boundaries for
+    // the keep-recent range; the last round is cut off at the output cap.
+    for (let turn = 0; turn < 3; turn += 1) adapter.enqueue(textResponse(`Turn ${turn + 1} continues.`))
+    adapter.enqueue(truncatedResponse('The final answer that gets cut off mid-sent'))
+    // A bounded continue the response guard may open after the truncated stop,
+    // and the next attempt that lands the armed keep-recent reduction at its
+    // pre-step boundary.
+    adapter.enqueue(textResponse('The bounded continue after the truncation.'))
+    adapter.enqueue(textResponse('The next attempt starts with headroom.'))
+    for (let turn = 0; turn < 4; turn += 1) {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: `Keep going ${turn + 1}.` }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+    }
+    // The truncated stop armed the keep-recent reduction at the idle boundary
+    // (the engine's automatic region path needs an open turn): the next turn's
+    // pre-step lands it before that attempt's first model request.
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Keep going 5.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    // The truncation tier: the program forces the keep-recent reduction
+    // itself once the driver is quiescent — the Member never decides to
+    // compact, and the reduction lands on the truncated turn's session.
+    await vi.waitUntil(() => logs.join('\n').includes(`keep-recent compaction kept the last 3 requests for ${memberId}`))
+    expect(agent.session.ownEvents().some(event => event.type === 'user/message'
+      && JSON.stringify(event).includes('Stub compaction checkpoint.'))).toBe(true)
+  })
+
+  it('forces the stop-tier keep-recent reduction when a turn fails while the context is hot', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId, pressureState } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('stop-tier-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const sessionId = added.status.member.sessionId
+    const agent = ctx.agents.get(sessionId)!
+    const logs: string[] = []
+    vi.spyOn(console, 'warn').mockImplementation(((...parts: unknown[]) => { logs.push(parts.map(String).join(' ')) }) as never)
+    // Drive the fake meter so the measured context is hot (~94% of the mock
+    // route's 320,000-token window) yet still under the force tier: the only
+    // reduction observable here comes from the stop tier.
+    pressureState.usageTokens = 300_000
+    // Three working turns so the surface carries enough request boundaries
+    // for the keep-recent range; the fourth turn gets no enqueued response, so
+    // its model request fails and the turn ends on a plain error.
+    for (let turn = 0; turn < 3; turn += 1) adapter.enqueue(textResponse(`Turn ${turn + 1} continues.`))
+    for (let turn = 0; turn < 4; turn += 1) {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: `Keep going ${turn + 1}.` }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+    }
+    // The failed stop armed the keep-recent reduction at the idle boundary:
+    // the next turn's pre-step lands it before that attempt's first request.
+    adapter.enqueue(textResponse('The next attempt starts with headroom.'))
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Keep going 5.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    // The stop tier: the failed hot turn earned the program-forced keep-recent
+    // reduction once the driver was quiescent — no truncation, no ratio
+    // crossing, the provider failure itself is what reduced the context.
+    await vi.waitUntil(() => logs.join('\n').includes(`keep-recent compaction kept the last 3 requests for ${memberId}`), { timeout: 15_000 })
+    expect(agent.session.ownEvents().some(event => event.type === 'user/message'
+      && JSON.stringify(event).includes('Stub compaction checkpoint.'))).toBe(true)
+  })
+
+  it('prices a route that discloses no context window against the fallback budget instead of skipping the trigger', async () => {
+    // A route that names neither a context window nor an output cap: the
+    // pressure budget must fall back to the conservative window, so the
+    // forced-compaction trigger still decides on the measured usage instead
+    // of reporting the route unmeasurable and skipping in silence.
+    class NoWindowAdapter extends ScriptedAdapter {
+      override resolveModel(provider: string, model: string) {
+        // Discloses neither a context window nor an output cap: the pressure
+        // budget must fall back to the conservative window.
+        return Promise.resolve({ provider, id: model, name: model } as {
+          context: { contextWindow: number }; defaultMaxTokens?: number; provider: string; id: string; name: string
+        })
+      }
+    }
+    const adapter = new NoWindowAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('fallback-window-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const sessionId = added.status.member.sessionId
+    const agent = ctx.agents.get(sessionId)!
+    const logs: string[] = []
+    vi.spyOn(console, 'warn').mockImplementation(((...parts: unknown[]) => { logs.push(parts.map(String).join(' ')) }) as never)
+    for (let turn = 0; turn < 3; turn += 1) adapter.enqueue(textResponse(`Turn ${turn + 1} continues.`))
+    for (let turn = 0; turn < 3; turn += 1) {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: `Keep going ${turn + 1}.` }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+    }
+    // The unmeasurable-route diagnostic must stay absent: the usage figure is
+    // measurable, so the unknown window prices against the fallback budget.
+    expect(logs.join('\n')).not.toContain('could not be measured')
+    // The Member stays live and usable on the fallback-priced budget.
+    expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)?.availability).toBe('active')
   })
 
   it('does not cancel a newer stop episode when an old Stop Now request is replayed', async () => {
@@ -1455,9 +1648,13 @@ describe('Agent Team Member lifecycle', () => {
     expect(archived).toContain(added.status.member.sessionId)
     expect(archived).not.toContain(cleared.status.member.sessionId)
 
-    // Private memory and the workspace binding survive.
+    // Private memory and the workspace binding survive. The Member's own
+    // closing declaration moves the transient work status after the renewal,
+    // so the comparison covers everything but that status.
     await expect(access(join(added.status.member.privateMemoryPath, 'notes', 'kept.md'))).resolves.toBeUndefined()
-    expect(ctx.agentTeam.memberForAgent(liveAfter)).toEqual(cleared.status.member)
+    const { workStatus: _liveStatus, ...liveFacts } = ctx.agentTeam.memberForAgent(liveAfter)!
+    const { workStatus: _clearedStatus, ...clearedFacts } = cleared.status.member
+    expect(liveFacts).toEqual(clearedFacts)
 
     // The renewal replays cleanly and dedupes by request.
     expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
@@ -1470,6 +1667,35 @@ describe('Agent Team Member lifecycle', () => {
     await ctx.agentTeam.suspendMember({ requestId: requestId('clear-suspend'), memberId: added.status.member.memberId })
     await expect(ctx.agentTeam.clearMemberContext({ requestId: requestId('clear-suspended'), workspaceId, memberId: added.status.member.memberId }))
       .rejects.toThrow(/only enabled Members can start from a new context/)
+  })
+
+  it('renews a stopped Member back to an immediately working generation', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('reset-stop-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    // Stop the Member: the durable episode keeps its Session alive but paused.
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId('reset-stop'), workspaceId, memberId, action: 'stop-now' })
+    await vi.waitFor(() => expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)?.member.stopState?.phase).toBe('stopped'))
+
+    // The Host's private reset notice opens the fresh Session's first turn,
+    // so one scripted reply is budgeted for it.
+    adapter.enqueue(textResponse('Re-oriented from the Team history.'))
+    const cleared = await ctx.agentTeam.clearMemberContext({ requestId: requestId('reset-stop-clear'), workspaceId, memberId })
+    // A reset starts the Member again immediately: the fresh generation drops
+    // the stop episode, declares the ready work status, and wakes into its
+    // post-reset information recovery.
+    expect(cleared.status.member.stopState).toBeUndefined()
+    expect(cleared.status.member.workStatus).toBe('waiting')
+    expect(cleared.status.availability).toBe('active')
+    expect(cleared.status.presence).toBe('working')
+    const liveAfter = ctx.agents.get(cleared.status.member.sessionId)!
+    await liveAfter.whenIdle()
+    const freshUserTexts = liveAfter.session.ownEvents()
+      .filter(event => event.type === 'user/message')
+      .map(event => JSON.stringify(event))
+    expect(freshUserTexts.filter(text => text.includes('Context reset notice'))).toHaveLength(1)
   })
 
   it('notices the reset Member privately and posts nothing to the Channels after a manual clear', async () => {
@@ -2470,6 +2696,69 @@ describe('Agent Team Member lifecycle', () => {
       expect(request).toContain(started.task!.taskRef)
       expect(request).not.toContain('Unread through automatic recovery')
       expect(request).not.toMatch(/operator asked|automatic recovery|attempt|stop|handoff/i)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('re-arms recovery when a Member is restored over an error-turn tail', async () => {
+    vi.useFakeTimers()
+    try {
+      // The model stream fails on a rate-limit-shaped error on every attempt,
+      // so every recorded turn end is an error turn the recovery policy owns.
+      class QuotaFailingAdapter extends ScriptedAdapter {
+        override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+          this.requests.push(options)
+          this.requestSessions.push((options as { sessionId?: string }).sessionId)
+          throw new Error('429: Allocated quota exceeded')
+        }
+      }
+      const adapter = new QuotaFailingAdapter()
+      const { ctx, workspaceId, teamFiber } = await realHarness(adapter)
+      const channel = await ctx.agentTeam.createChannel({ requestId: requestId('boot-error-channel'), workspaceId, name: 'engineering', description: 'Boot error recovery' })
+      const builder = await ctx.agentTeam.addMember({ requestId: requestId('boot-error-builder'), workspaceId, handle: 'builder', description: 'Dies on an error turn', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+      const started = await ctx.agentTeam.sendMessage({ asTask: true, requestId: requestId('boot-error-task'), workspaceId, channelRef: channel.channel.channelRef, body: 'Investigate the boot error tail' })
+      if (started.kind !== 'committed') throw new Error(`expected committed start, received ${started.kind}`)
+      // The committed Task alone does not open the turn in the harness; the
+      // followup drives it, and the always-failing stream ends it as an
+      // error turn. Settle by walking fake time in chunks — the retry
+      // backoff is the loop's own — and stop right after the error turn end
+      // lands, before the recovery wake (end + 120s) or the continuation
+      // watcher's quiet hold can reopen the log. The tail the restart reads
+      // must be the error turn itself.
+      const agent = ctx.agents.get(builder.status.member.sessionId)!
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Start the assigned work.' }], source: { kind: 'user' } }))
+      for (let i = 0; i < 60; i++) {
+        if (agent.session.ownEvents().some(event => event.type === 'turn/end')) break
+        await vi.advanceTimersByTimeAsync(10_000)
+      }
+      expect(agent.session.ownEvents().some(event => event.type === 'turn/end')).toBe(true)
+
+      // Restart over the persisted Session: the boot restore must
+      // re-establish the runtime failure diagnostic the previous generation's
+      // error left (the recover entrance reads it) and hand the error turn
+      // back to the recovery policy, whose episode state died with the old
+      // process instead of silently dropping ownership.
+      const disposed = teamFiber.dispose()
+      await vi.advanceTimersByTimeAsync(1_000)
+      await disposed
+      await ctx.plugin(AgentTeam)
+      const restored = ctx.agentTeam.members().find(item => item.member.handle === 'builder')
+      expect(restored?.presence).toBe('error')
+      expect(restored?.diagnostic).toMatchObject({ class: 'runtime', detail: '429: Allocated quota exceeded' })
+
+      // The re-armed recovery policy wakes the restored Member after its
+      // delay with the automatic resume instruction. Pump fake time in
+      // chunks until the wake's own turn reaches the model — the wake and
+      // the turn it opens are separate hops — then assert the instruction.
+      let request = ''
+      for (let i = 0; i < 60; i++) {
+        request = JSON.stringify(adapter.requests.at(-1)?.messages ?? [])
+        if (request.includes('Your previous turn ended early')) break
+        await vi.advanceTimersByTimeAsync(10_000)
+      }
+      expect(request).toContain('Your previous turn ended early due to a temporary service error')
+      expect(request).toContain('Please continue the work you were doing before the error.')
     } finally {
       vi.useRealTimers()
     }
@@ -6414,6 +6703,43 @@ describe('Agent Team member context control (ticket 01)', () => {
     expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
   })
 
+  it('routes the platform tracking judgement through the configured decision model', async () => {
+    const adapter = new JudgingAdapter()
+    // The deployment names a decision-model route as its default: the
+    // platform tracking judgement rides that route, not the Member's own
+    // turn route.
+    const { ctx, workspaceId } = await realHarness(adapter, 'jsonl', undefined, {
+      decisionModelProfiles: '[{"id":"decision-model:tracking","name":"Tracking judge","models":[{"provider":"mock","model":"decision-model-x"}]}]',
+      decisionModelDefaultProfileId: 'decision-model:tracking',
+    })
+    const channel = await ctx.agentTeam.createChannel({ requestId: requestId('route-channel'), workspaceId, name: 'engineering', description: 'Engineering work' })
+    const mgr = await ctx.agentTeam.addMember({ requestId: requestId('route-mgr'), workspaceId, handle: 'manager', description: 'Dispatches work', presetId: 'team-member', channelRefs: [channel.channel.channelRef] })
+    const designated = await ctx.agentTeam.updateMember({ requestId: requestId('route-designate'), memberId: mgr.status.member.memberId, handle: 'manager', description: 'Dispatches work', leader: true })
+    if (!designated.status.member.leader) throw new Error('the roster never gained a designated leader')
+    const worker = await ctx.agentTeam.addMember({ requestId: requestId('route-worker'), workspaceId, handle: 'worker', description: 'Executes dispatched work', presetId: 'team-member', channelRefs: [channel.channel.channelRef], contextStartPolicy: 'fresh' })
+    for (let turn = 0; turn < 16; turn += 1) adapter.enqueue(textResponse('Acknowledged.'))
+    const workerAgent = ctx.agents.get(worker.status.member.sessionId)!
+
+    // The Member reports finished work, then the Leader dispatches a
+    // continuation: the relevance judgement asks the configured decision model.
+    const authored = await executeToolCall(ctx.tools, workerAgent, ToolCallId('route-author'), 'team_message',
+      { action: 'start', channelRef: channel.channel.channelRef, body: 'Assembly of the unified config finished' })
+    expect(authored.isError, authored.isError ? authored.error.message : 'ok').toBe(false)
+    workerAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'finish current work' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, workerAgent)
+    const mgrAgent = ctx.agents.get(mgr.status.member.sessionId)!
+    adapter.verdict(0.92)
+    const continued = await ctx.agentTeam.sendMessageForAgent(mgrAgent, { requestId: requestId('route-continued'), workspaceId, channelRef: channel.channel.channelRef, body: 'Continue with the next hop @worker' })
+    expect(continued.kind).toBe('committed')
+    await waitFor(() => (adapter.judgements.length === 1 ? true : undefined))
+    // The Member's own turn route is mock/mock; the judgement riding the
+    // configured decision route names that route's model instead.
+    const judgement = adapter.requests.find(options => typeof options.system === 'string' && options.system.includes(RELEVANCE_JUDGE_SYSTEM_PREFIX))
+    expect(judgement?.provider).toBe('mock')
+    expect(judgement?.model).toBe('decision-model-x')
+    expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
+  })
+
   it('judges an unarmed fresh Member\'s dispatched task instead of silently continuing', async () => {
     const adapter = new JudgingAdapter()
     const { ctx, workspaceId, archived } = await realHarness(adapter)
@@ -6619,6 +6945,37 @@ describe('Agent Team member context control (ticket 01)', () => {
     expect(session1).toBe(session0)
     expect(ctx.agents.get(session1)).toBeDefined()
     await waitForIdle(ctx, ctx.agents.get(session1)!)
+    expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
+  })
+
+  it('resets a stopped Member from a new context even when its Session was disposed outside the Team lifecycle', async () => {
+    const adapter = new ScriptedAdapter()
+    const { ctx, workspaceId } = await realHarness(adapter)
+    const added = await ctx.agentTeam.addMember({ requestId: requestId('stopped-clear-add'), workspaceId,
+      handle: 'builder', description: '', presetId: 'team-member', channelRefs: [] })
+    const memberId = added.status.member.memberId
+    const sessionId = added.status.member.sessionId
+    await ctx.agentTeam.changeMemberStopState({ requestId: requestId('stopped-clear-stop'), workspaceId, memberId, action: 'stop' })
+    await vi.waitFor(() => expect(ctx.agentTeam.members().find(row => row.member.memberId === memberId)?.member.stopState?.phase).toBe('stopped'))
+
+    // The reported failure shape: the Member stopped, then a grouping surface
+    // (or any teardown the Team lifecycle did not drive) disposed its Session,
+    // so the Human reset meets no live generation to carry or retire. A
+    // stopped Member stays `active` while stopped, so the disposal is observed
+    // through its Agent teardown instead of the availability flag.
+    ctx.emit('session/disposed', { id: sessionId } as never)
+    await vi.waitFor(() => expect(ctx.agents.get(sessionId)).toBeUndefined())
+
+    adapter.enqueue(textResponse('Re-oriented from a stopped rebuild.'))
+    const cleared = await ctx.agentTeam.clearMemberContext({ requestId: requestId('stopped-clear'), workspaceId, memberId })
+    // The renewal commits under a fresh session id, the durable stop episode
+    // is dropped, and the fresh generation is live again in its ready work
+    // status — the reset never fails for want of a retired generation.
+    expect(cleared.status.availability).toBe('active')
+    expect(cleared.status.member.sessionId).not.toBe(sessionId)
+    expect(cleared.status.member.stopState).toBeUndefined()
+    expect(cleared.status.member.workStatus).toBe('waiting')
+    expect(ctx.agents.get(cleared.status.member.sessionId)).toBeDefined()
     expect(() => ctx.agentTeam.validateLedger()).not.toThrow()
   })
 

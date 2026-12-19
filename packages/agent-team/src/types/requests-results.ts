@@ -13,6 +13,8 @@ import type {
   AgentTeamClaimRef,
   AgentTeamConfirmationToken,
   AgentTeamContextCheckpointRef,
+  AgentTeamDecisionModelProfile,
+  AgentTeamDecisionModelProfileId,
   AgentTeamDirectMarker,
   AgentTeamInterruptRef,
   AgentTeamInterruptResolution,
@@ -94,11 +96,12 @@ export interface AgentTeamAddMemberRequest {
    */
   readonly compressionModel?: AgentTeamModelSelection
   /**
-   * Route the token-length-error diagnosis judges with first. Absent means
-   * the diagnosis falls through to the compression model, then to the Team
-   * Manager.
+   * The Decision-model configuration this Member selects — the id of one
+   * deployment-wide profile. Absent means the Member names none: `team_decide`
+   * falls back to the deployment-wide default configuration, and the
+   * token-length-error diagnosis falls through to the compression model.
    */
-  readonly decisionModel?: AgentTeamModelSelection
+  readonly decisionModel?: AgentTeamDecisionModelProfileId
   /** Time-interval model-routing intent; see AgentTeamMemberModelSchedule. Absent means no schedule. */
   readonly modelSchedule?: AgentTeamMemberModelSchedule
   /** Durable capability intent; see AgentTeamMemberCapabilities. */
@@ -109,6 +112,10 @@ export interface AgentTeamAddMemberRequest {
   readonly contextStartPolicy?: 'continue' | 'fresh'
   /** Context-window override in tokens; absent follows the route window. */
   readonly contextWindow?: number
+  /** Compaction hint ratio (0, 1]; absent follows the deployment-wide default (0.8). */
+  readonly compactionHintRatio?: number
+  /** Fallback forced-compaction ratio (0, 1]; absent follows the deployment-wide default (0.95). */
+  readonly forcedCompactionRatio?: number
   /** Capability rating, 1..10; absent starts the Member unrated. */
   readonly capabilityScore?: number
   /** Existing Channels in this Workspace; may be empty — the Member joins Channels later and stays reachable through its DM view. */
@@ -184,10 +191,12 @@ export interface AgentTeamUpdateMemberRequest {
    */
   readonly compressionModel?: AgentTeamModelSelection
   /**
-   * Absent clears the decision-model override back to "fall through to the
-   * compression model, then to the Team Manager", matching `model`.
+   * The id of the Decision-model configuration this Member selects. Absent
+   * clears the selection back to "name no configuration", matching `model`:
+   * `team_decide` then falls back to the deployment-wide default configuration
+   * and the diagnosis to the compression model.
    */
-  readonly decisionModel?: AgentTeamModelSelection
+  readonly decisionModel?: AgentTeamDecisionModelProfileId
   /**
    * Absent clears the time-interval schedule back to no routing intent,
    * matching `model`. Editing the schedule never switches the live route by
@@ -210,6 +219,10 @@ export interface AgentTeamUpdateMemberRequest {
   readonly contextStartPolicy?: 'continue' | 'fresh'
   /** Absent clears the window override back to route inheritance, matching `model`. */
   readonly contextWindow?: number
+  /** Absent clears the hint-ratio override back to the deployment-wide default (0.8), matching `model`. */
+  readonly compactionHintRatio?: number
+  /** Absent clears the fallback force-ratio override back to the deployment-wide default (0.95), matching `model`. */
+  readonly forcedCompactionRatio?: number
   /**
    * Designate or un-designate this Member as the Team's leader — the Member
    * the idle continuation watcher nudges when every Agent is stopped with
@@ -1764,38 +1777,53 @@ export interface AgentTeamSummarizeThreadResult {
   readonly revision: number
 }
 
-/** The deployment-wide Decision-model route the `team_decide` tool uses, as read
- * back for the global settings page. `configured` is false when no model is pinned,
- * in which case the tool falls back to each calling Member's own model route. */
-export interface AgentTeamDecisionModelConfig {
-  readonly provider?: string
-  readonly model?: string
-  readonly reasoningEffort?: string
-  readonly configured: boolean
+/** One Decision-model configuration under edit. An absent `id` marks a new
+ * configuration — the Host mints it; a present `id` keeps the existing
+ * configuration's identity so Member references survive the edit. */
+export interface AgentTeamDecisionModelProfileInput {
+  readonly id?: AgentTeamDecisionModelProfileId
+  /** Human label, unique across configurations, 1..64 characters after trim. */
+  readonly name: string
+  /** Ordered routes: primary first, then up to four failover candidates. */
+  readonly models: readonly AgentTeamModelSelection[]
 }
 
-/** Human request to pin (or clear) the deployment-wide Decision model. An omitted
- * field is left unchanged; sending an empty provider+model pair clears the pin. */
-export interface AgentTeamSetDecisionModelRequest {
-  readonly provider?: string
-  readonly model?: string
-  readonly reasoningEffort?: string
+/** The deployment-wide Decision-model configurations the standalone settings
+ * page manages: the whole list plus the default configuration `team_decide`
+ * falls back to when a Member names none. */
+export interface AgentTeamDecisionModelProfilesView {
+  readonly profiles: readonly AgentTeamDecisionModelProfile[]
+  readonly defaultProfileId?: AgentTeamDecisionModelProfileId
 }
 
-export type AgentTeamSetDecisionModelResult = AgentTeamDecisionModelConfig
+/** Human request to replace the whole Decision-model configuration list. The
+ * write is one atomic whole-list commit — every edit surface (add, edit,
+ * remove, default switch) sends the complete draft it holds. `defaultProfileId`
+ * names the deployment-wide fallback configuration; absent or null clears it,
+ * and `team_decide` then resolves each caller's own selected configuration
+ * before falling back to the caller's own model route. */
+export interface AgentTeamSetDecisionModelProfilesRequest {
+  readonly profiles: readonly AgentTeamDecisionModelProfileInput[]
+  readonly defaultProfileId?: AgentTeamDecisionModelProfileId | null
+}
 
-/** The deployment-wide forced-compaction ratio, as read back for the settings
- * page. `ratio` is the share (0, 1] of a Member's routed model context window
- * that forces one proactive reduction; the reduction keeps the most recent
- * requests verbatim. A value outside (0, 1] disables the proactive trigger. */
+export type AgentTeamSetDecisionModelProfilesResult = AgentTeamDecisionModelProfilesView
+
+/** The deployment-wide staged compaction ratios, as read back for the settings
+ * page. `hintRatio` is the share (0, 1] of a routed model context window that
+ * starts advisoring each step with the injected compaction hint; `ratio` is the
+ * share that forces one proactive reduction keeping the most recent requests
+ * verbatim. A value outside (0, 1] disables its tier. */
 export interface AgentTeamForcedCompactionConfig {
   readonly ratio: number
+  readonly hintRatio: number
 }
 
-/** Human request to set the global forced-compaction ratio. An omitted ratio is
- * left unchanged. A value outside (0, 1] disables the proactive trigger. */
+/** Human request to set the deployment-wide compaction ratios. An omitted
+ * field is left unchanged. A value outside (0, 1] disables its tier. */
 export interface AgentTeamSetForcedCompactionRequest {
   readonly ratio?: number
+  readonly hintRatio?: number
 }
 
 export type AgentTeamSetForcedCompactionResult = AgentTeamForcedCompactionConfig

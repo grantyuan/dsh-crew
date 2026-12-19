@@ -36,8 +36,8 @@ async function shippedHarnessName(): Promise<string> {
 // improvement squeezed into the last few characters. The 2026-11-07 delegation
 // discipline (decompose implementation work into small-grained sub-tasks and
 // settle each through subagent) moved it up again on the operator's
-// instruction, replacing the old per-bullet delegation sentence. The 2026-11-17 task-queue routing discipline (walk the private queue in order, merge/split only with the Leader's confirmation) moved it up once more. The 2026-12-08 truncation-prevention rule (large deliverables go to files; one oversized response gets cut at the model's output cap) moved it up again on the leader's decision (C+A, task t-mxenf7xz-5taf7d).
-const PERSONA_CHARACTER_BUDGET = 16500
+// instruction, replacing the old per-bullet delegation sentence. The 2026-11-17 task-queue routing discipline (walk the private queue in order, merge/split only with the Leader's confirmation) moved it up once more. The 2026-12-08 truncation-prevention rule (large deliverables go to files; one oversized response gets cut at the model's output cap) moved it up again on the leader's decision (C+A, task t-mxenf7xz-5taf7d). The 2026-12-16 decision-model self-judgment rule (decide bounded choices with team_decide instead of blocking the Human or leader) moved it up again on the operator's instruction. The 2026-12-17 task-list discipline (register the work's steps in todo_write before executing, mandatory per-completion status update) and the broadened decision-model quick-judgment guidance (tool choice, command-result judgement, every choice or probability judgement) moved it up once more on the operator's instruction; the budget spans the whole preset group's persona text, so the delegated child's matching task-list sentence is counted here too.
+const PERSONA_CHARACTER_BUDGET = 18500
 
 // The team-member preset rides the shipped patch as one declarative definition
 // row; these assertions scope to exactly that row, from its `- id:` marker to
@@ -201,7 +201,18 @@ describe('Agent Team shipping contract', () => {
     expect([...dshPeerRanges(bundleManifest)]).toEqual(['>=0.3.0-rc.2 <0.3.1'])
     expect(preset).toContain('compaction: true')
     expect(preset).toContain('toolResultPruner: true')
-    expect(preset).toContain('team_inbox, team_thread, team_message, team_set_status, team_claim, team_queue, team_view, team_rate, team_supervise, team_watch, team_job, team_topic, and no_more_remind')
+    expect(preset).toContain('team_inbox, team_thread, team_message, team_set_status, team_claim, team_queue, team_view, team_rate, team_supervise, team_watch, team_job, team_topic, team_decide, and no_more_remind')
+    // The decision-model rule teaches the workflow itself: bounded choices are
+    // the Member's own to decide via team_decide, not escalations to the Human
+    // or leader; the answer stays a proposal the Member adopts.
+    expect(preset).toContain('Decide bounded choices yourself with team_decide instead of blocking the Human or leader')
+    expect(preset).toContain('The answer is your proposal to adopt and act on; escalate only decisions genuinely theirs')
+    // The etiquette rule keeps the Member proactive about replying: once a
+    // review, acceptance, or decision settles someone's work, the outcome goes
+    // back to that person (DM for one-to-one, Thread mention when the team
+    // should see it) instead of leaving them waiting on silence.
+    expect(preset).toContain("When your review, acceptance, or decision settles someone's work, reply to that person with the outcome")
+    expect(preset).toContain('never leave them waiting on silence')
     expect(preset).toContain('An idle check-in asks the leader to sweep unfinished work')
     expect(preset).toContain('call `no_more_remind` to end the check-ins')
     expect(preset).toContain('If you are the Team Leader: team_watch watches another Member')

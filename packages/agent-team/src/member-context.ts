@@ -7,6 +7,7 @@ import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { matchesProducerKind } from './context-source.ts'
 import type { AgentTeamAgentMember } from './types.ts'
 import { memberMemoryDirectoryPath } from './member-runtime.ts'
+import { COMPACTION_ARCHIVE_DIR_NAME } from './compaction-archive.ts'
 
 export const name = 'wowyuarm-agent-team-member-context'
 
@@ -91,9 +92,9 @@ export function renderMemberWorkspaces(workspaces: readonly { readonly workspace
   ].join('\n')
 }
 
-/** The four private-memory paths plus the out-of-cwd warning; callers append their own sentence. */
+/** The five private paths plus the out-of-cwd warning; callers append their own sentence. */
 function memoryPathsBlock(privateMemoryPath: string): string {
-  return `Private memory directory: ${privateMemoryPath}\nMemory index: ${privateMemoryPath}/memory.md\nNotes directory: ${privateMemoryPath}/notes\nPrivate skills directory: ${privateMemoryPath}/skills\nThese paths are outside the Workspace cwd.`
+  return `Private memory directory: ${privateMemoryPath}\nMemory index: ${privateMemoryPath}/memory.md\nNotes directory: ${privateMemoryPath}/notes\nPrivate skills directory: ${privateMemoryPath}/skills\nCompaction archive directory: ${join(privateMemoryPath, COMPACTION_ARCHIVE_DIR_NAME)} — JSONL originals of the compacted history; recall historical fragments by reading those files, directly or through a configured memory MCP.\nThese paths are outside the Workspace cwd.`
 }
 
 export function renderMemberMemory(raw: Buffer, privateMemoryPath = '<private-memory-path>'): string {

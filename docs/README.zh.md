@@ -38,6 +38,7 @@
 | [`frontend-design/refresh-copy-accessibility.zh.md`](frontend-design/refresh-copy-accessibility.zh.md) | 刷新语义、文案、可访问性与演进 | 修改刷新行为、文案或可访问性 |
 | [`harness-navigation.zh.md`](harness-navigation.zh.md) | 本仓库与 `../deepseek-harness` 的查阅路线、源码入口、已知接入陷阱 | 不确定应该查哪个 Harness 文档/package/source 时 |
 | [`plans/2026-12-14-team-refine-design.zh.md`](plans/2026-12-14-team-refine-design.zh.md) | Team 精简波次设计：prompt、decision-model 工具、非阻塞 manager、上下文注入 | 审阅当前精简波次的设计决策 |
+| [`plans/2026-12-18-compaction-redesign-design.zh.md`](plans/2026-12-18-compaction-redesign-design.zh.md) | 压缩重设计：受保护稳定前缀、磁盘原文存档、召回指针、陈旧锁恢复 | 审阅压缩重设计的设计决策 |
 
 ## 文档规则
 

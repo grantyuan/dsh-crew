@@ -8,7 +8,21 @@ import type { AgentTeamMemberId } from './types.ts'
 export type RecoverableErrorKind = 'transient network' | 'rate limiting'
 
 const TRANSIENT_NETWORK_PATTERNS = [/fetch failed/i, /econnreset/i, /etimedout/i, /socket hang up/i]
-const RATE_LIMIT_PATTERNS = [/\b429\b/, /rate limit/i, /\b503\b/, /overloaded/i]
+// Quota exhaustion counts as rate limiting: providers phrase it without a 429
+// (e.g. Alibaba Cloud Model Studio's "Allocated quota exceeded" with
+// type `insufficient_quota`, or its localized "当前请求的额度已用尽"), and a
+// delayed continue wakeup is the right remedy.
+const RATE_LIMIT_PATTERNS = [
+  /\b429\b/,
+  /rate limit/i,
+  /\b503\b/,
+  /overloaded/i,
+  /insufficient_quota/i,
+  /quota (?:exceeded|limit)/i,
+  // Localized (Chinese) quota-exhaustion phrasing: 额度/配额 + 用尽/不足/超出.
+  /额度(?:已)?(?:用尽|不足|用完|超出)/,
+  /配额(?:已)?(?:用尽|不足|超出)/,
+]
 
 export function classifyRecoverableError(message: string): RecoverableErrorKind | undefined {
   if (RATE_LIMIT_PATTERNS.some(pattern => pattern.test(message))) return 'rate limiting'
@@ -19,10 +33,20 @@ export function classifyRecoverableError(message: string): RecoverableErrorKind 
 export interface RecoveryCoordinatorOptions {
   /** Performs a delayed recovery wakeup; throwing means the Member is gone and tracking stops. */
   readonly wake: (memberId: AgentTeamMemberId) => void
-  /** Called once when an episode reaches its failure limit and tracking stands down. */
+  /**
+   * Called each time an episode reaches its failure limit and stands down;
+   * a later recoverable error re-arms the episode, so stand-down pauses
+   * recovery instead of ending it.
+   */
   readonly onStandDown?: (memberId: AgentTeamMemberId, consecutiveFailures: number) => void
-  /** Delay between a recoverable error and its automatic recovery wakeup. */
+  /** Delay between a transient-network error and its automatic recovery wakeup. */
   readonly delayMs?: number
+  /**
+   * Delay between a rate-limiting error and its automatic recovery wakeup;
+   * provider quota windows outlast short retries, so this is longer than
+   * {@link delayMs}.
+   */
+  readonly rateLimitDelayMs?: number
   /** Consecutive recoverable errors allowed before automatic recovery stands down. */
   readonly maxConsecutiveErrors?: number
 }
@@ -34,30 +58,45 @@ interface EpisodeState {
 }
 
 export const RECOVERY_DELAY_MS = 120_000
-export const RECOVERY_MAX_CONSECUTIVE_ERRORS = 3
+/**
+ * Rate limiting and provider quota exhaustion wait longer: a quota window
+ * (e.g. Alibaba Cloud Model Studio's `insufficient_quota`) outlasts the
+ * transient-network delay, so a patient wake beats burning the run on
+ * retries that the provider refuses anyway.
+ */
+export const RATE_LIMIT_RECOVERY_DELAY_MS = 300_000
+export const RECOVERY_MAX_CONSECUTIVE_ERRORS = 6
 
 /**
  * Per-member automatic recovery episodes. An episode is every recoverable
  * `agent/error` occurrence until a clean turn end, regardless of error text
- * or family. Each of the first two occurrences schedules its own wakeup.
+ * or family. Each occurrence below the limit schedules its own wakeup — two
+ * minutes for transient network, five for rate limiting — and the limit-th
+ * stands the episode down; stand-down pauses the episode, so a later
+ * recoverable error (the Member woken by Inbox, supervision, or the operator
+ * and failing again) re-arms recovery from a clean count instead of leaving
+ * the Member stopped for good.
  */
 export class RecoveryCoordinator {
   private readonly episodes = new Map<AgentTeamMemberId, EpisodeState>()
   private readonly wake: RecoveryCoordinatorOptions['wake']
   private readonly onStandDown: RecoveryCoordinatorOptions['onStandDown']
   private readonly delayMs: number
+  private readonly rateLimitDelayMs: number
   private readonly maxConsecutiveErrors: number
 
   constructor(options: RecoveryCoordinatorOptions) {
     this.wake = options.wake
     this.onStandDown = options.onStandDown
     this.delayMs = options.delayMs ?? RECOVERY_DELAY_MS
+    this.rateLimitDelayMs = options.rateLimitDelayMs ?? RATE_LIMIT_RECOVERY_DELAY_MS
     this.maxConsecutiveErrors = options.maxConsecutiveErrors ?? RECOVERY_MAX_CONSECUTIVE_ERRORS
   }
 
   /** Observe one `agent/error` occurrence for a Member. */
   onError(memberId: AgentTeamMemberId, errorMessage: string): void {
-    if (classifyRecoverableError(errorMessage) === undefined) {
+    const kind = classifyRecoverableError(errorMessage)
+    if (kind === undefined) {
       // A non-recoverable failure cancels anything pending: retrying cannot help.
       this.stopTracking(memberId)
       return
@@ -68,7 +107,13 @@ export class RecoveryCoordinator {
       episode = { consecutiveFailures: 0, timers: new Set() }
       this.episodes.set(memberId, episode)
     }
-    if (episode.stoodDown === true) return
+    if (episode.stoodDown === true) {
+      // A fresh recoverable error is a fresh run: whatever woke the Member
+      // (Inbox, supervision, the operator) already put it back to work, so
+      // recovery resumes rather than staying silently stopped.
+      episode.stoodDown = false
+      episode.consecutiveFailures = 0
+    }
 
     episode.consecutiveFailures += 1
     if (episode.consecutiveFailures >= this.maxConsecutiveErrors) {
@@ -78,6 +123,7 @@ export class RecoveryCoordinator {
       return
     }
 
+    const delayMs = kind === 'rate limiting' ? this.rateLimitDelayMs : this.delayMs
     const timer = setTimeout(() => {
       episode!.timers.delete(timer)
       try {
@@ -85,7 +131,7 @@ export class RecoveryCoordinator {
       } catch {
         this.stopTracking(memberId)
       }
-    }, this.delayMs)
+    }, delayMs)
     episode.timers.add(timer)
   }
 

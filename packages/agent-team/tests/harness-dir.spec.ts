@@ -64,6 +64,10 @@ describe('harness checkout pointer', () => {
       for (const name of options.checkouts ?? []) await mkdir(join(root, name))
       if (options.marker !== undefined) await writeFile(join(projectRoot, '.generated-harness'), options.marker)
       const environment: Record<string, string> = { PATH: process.env.PATH ?? '' }
+      // An Electron-as-node runner needs this flag in the child too, or `-e`
+      // boots the desktop app instead of evaluating the script. Plain Node
+      // ignores it.
+      if (process.env.ELECTRON_RUN_AS_NODE !== undefined) environment.ELECTRON_RUN_AS_NODE = process.env.ELECTRON_RUN_AS_NODE
       for (const [key, value] of Object.entries(options.env ?? {})) environment[key] = value
       // A file URL survives the -e string literal on every platform; a raw
       // Windows path's backslashes would be read as escapes.
