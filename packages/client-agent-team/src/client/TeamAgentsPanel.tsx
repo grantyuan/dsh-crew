@@ -2,21 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentTeamAddMemberRequest,
   AgentTeamClientMemberStatus,
-  AgentTeamInterruptRef,
-  AgentTeamInterruptView,
-  AgentTeamMemberId,
-  AgentTeamMemberTaskQueue,
   AgentTeamModelSelection,
-  AgentTeamQueueEntryItem,
-  AgentTeamQueueEntryRef,
   AgentTeamRequestId,
-  AgentTeamTaskRow,
-  AgentTeamView,
 } from '@grantyuan/dsh-crew/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, IconCheckCircleOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconCloseCircleFillRegular, IconArchiveOutlineRegular, IconClockOutlineRegular, IconEditOutlineRegular, IconGaugeOutlineRegular, IconInspectOutlineRegular, IconNewChatOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, Input, Menu, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconCheckCircleOutlineRegular, IconCloseCircleFillRegular, IconArchiveOutlineRegular, IconClockOutlineRegular, IconEditOutlineRegular, IconGaugeOutlineRegular, IconInspectOutlineRegular, IconNewChatOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, Input, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { formatAbsoluteTime, formatInboxTime, taskStatusDot } from './team-formatters.ts'
 import type { TeamSidebarProps } from './slots.ts'
 import { TeamMemberIdentity } from './TeamMemberRow.tsx'
 import { SortableRow, useSidebarRowDrag } from './sidebar-drag.tsx'
@@ -26,27 +17,16 @@ import { mintRequestId } from './requests.ts'
 import { diagnosticText } from './TeamPresenceDot.tsx'
 import { TeamRowMenu } from './TeamRowMenu.tsx'
 import { TeamSidebarSection } from './TeamSidebarSection.tsx'
-import { TeamStateDot } from './TeamStateDot.tsx'
-import { AgentEditorDialog, ContextPickerField, MemberPromptDialog, ModelFallbackPickerField, ModelPickerField, parseContextWindow, sameModel, warmModelCatalog } from './TeamMemberEditor.tsx'
+import { AgentEditorDialog, ContextPickerField, MemberPromptDialog, ModelFallbackPickerField, ModelPickerField, parseCompactionRatio, parseContextWindow, sameModel, warmModelCatalog } from './TeamMemberEditor.tsx'
 import { TeamAgentImport } from './TeamAgentImport.tsx'
 import createCss from './create.module.css'
 import css from './sidebar.module.css'
 
-/** Stable empty queue-entries list: a Member without a queue never re-renders from a fresh literal. */
-const EMPTY_ENTRIES: readonly AgentTeamQueueEntryItem[] = []
-
 interface TeamAgentsPanelProps {
   readonly workspaceId: WorkspaceId
   readonly loadMembers: TeamSidebarProps['loadMembers']
-  readonly loadMemberTasks: TeamSidebarProps['loadMemberTasks']
-  readonly loadTasks: TeamSidebarProps['loadTasks']
-  readonly queueAssign: TeamSidebarProps['queueAssign']
-  readonly queueAmend: TeamSidebarProps['queueAmend']
-  readonly queueReassign: TeamSidebarProps['queueReassign']
   /** Human free-approval decision behind the Agent row menu. */
   readonly memberFreeDecide: TeamSidebarProps['memberFreeDecide']
-  /** Human Channel-membership grant behind the queue dialog's join-and-reassign fallback. */
-  readonly joinChannel: TeamSidebarProps['joinChannel']
   readonly subscribeChanges: TeamSidebarProps['subscribeChanges']
   readonly addMember: TeamSidebarProps['addMember']
   readonly updateMember: TeamSidebarProps['updateMember']
@@ -57,17 +37,14 @@ interface TeamAgentsPanelProps {
   readonly recoverMember: TeamSidebarProps['recoverMember']
   readonly clearMemberContext: TeamSidebarProps['clearMemberContext']
   readonly compactMemberContext: TeamSidebarProps['compactMemberContext']
-  readonly loadMemberInterrupts: TeamSidebarProps['loadMemberInterrupts']
-  readonly releaseMemberInterrupt: TeamSidebarProps['releaseMemberInterrupt']
   readonly selectSessionHistory: TeamSidebarProps['selectSessionHistory']
   readonly diagnoseMember: TeamSidebarProps['diagnoseMember']
   readonly archiveMember: TeamSidebarProps['archiveMember']
   readonly joinWorkspace: TeamSidebarProps['joinWorkspace']
   readonly leaveWorkspace: TeamSidebarProps['leaveWorkspace']
-  readonly loadChannels: TeamSidebarProps['loadChannels']
   readonly loadModels: TeamSidebarProps['loadModels']
-  readonly sendMessage: TeamSidebarProps['sendMessage']
-  readonly selectThread: TeamSidebarProps['selectThread']
+  /** The deployment-wide Decision-model configurations behind the editor's configuration picker. */
+  readonly loadDecisionModelProfiles: TeamSidebarProps['loadDecisionModelProfiles']
   /** The Member Session currently embedded in the conversation seat, if any. */
   readonly memberSessionId?: AgentTeamClientMemberStatus['member']['sessionId']
   readonly openMemberSession: TeamSidebarProps['openMemberSession']
@@ -75,9 +52,8 @@ interface TeamAgentsPanelProps {
   readonly t: TeamSidebarProps['t']
 }
 
-export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, joinChannel, sendMessage, subscribeChanges, addMember, updateMember, loadPromptView, curateMemberPrompt, changeMemberStopState, selectMessages, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, joinWorkspace, leaveWorkspace, loadChannels, loadModels, selectThread, memberSessionId, openMemberSession, onCreatingChange, t }: TeamAgentsPanelProps) {
+export function TeamAgentsPanel({ workspaceId, loadMembers, memberFreeDecide, subscribeChanges, addMember, updateMember, loadPromptView, curateMemberPrompt, changeMemberStopState, selectMessages, recoverMember, clearMemberContext, compactMemberContext, selectSessionHistory, diagnoseMember, archiveMember, joinWorkspace, leaveWorkspace, loadModels, loadDecisionModelProfiles, memberSessionId, openMemberSession, onCreatingChange, t }: TeamAgentsPanelProps) {
   const [members, setMembers] = useState<readonly AgentTeamClientMemberStatus[]>([])
-  const [queues, setQueues] = useState<readonly AgentTeamMemberTaskQueue[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string>()
   const [formOpen, setFormOpen] = useState(false)
@@ -88,10 +64,16 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
   const [fallbacks, setFallbacks] = useState<readonly AgentTeamModelSelection[]>([])
   const [policy, setPolicy] = useState<'continue' | 'fresh'>('continue')
   const [windowText, setWindowText] = useState('')
+  const [hintText, setHintText] = useState('')
+  const [forceText, setForceText] = useState('')
   const [promptText, setPromptText] = useState('')
   const [promptOpen, setPromptOpen] = useState(false)
   const parsedWindow = parseContextWindow(windowText)
   const windowInvalid = Number.isNaN(parsedWindow)
+  const parsedHint = parseCompactionRatio(hintText)
+  const hintInvalid = Number.isNaN(parsedHint)
+  const parsedForce = parseCompactionRatio(forceText)
+  const forceInvalid = Number.isNaN(parsedForce)
   const [creating, setCreating] = useState(false)
   const [retryRequest, setRetryRequest] = useState<AgentTeamAddMemberRequest>()
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -103,7 +85,6 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
     const byId = new Map(members.map(status => [status.member.memberId, status]))
     return orderedAgentRefs.map(memberId => byId.get(memberId)).filter(status => status !== undefined)
   }, [orderedAgentRefs, members])
-  const queueEntriesByMember = useMemo(() => new Map(queues.map(queue => [queue.memberId, queue.entries])), [queues])
   const applyMove = (movedRef: typeof agentRefs[number], targetRef: typeof agentRefs[number], marker: 'before' | 'after'): void => {
     void moveSidebarItem(workspaceId, 'agents', orderedAgentRefs, movedRef, targetRef, marker)
   }
@@ -165,14 +146,8 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
   const loadedRef = useRef(false)
   const refresh = useCallback(async () => {
     if (!loadedRef.current) setLoading(true)
-    // The queue strip rides the same refresh as the roster: one wake refreshes
-    // both, so the working Task and the queued tail never outlive the row.
-    // Each read settles on its own — a rejected queue read hides the strip
-    // without failing the roster, whose dialog stays the surface that
-    // reports queue-read failures.
-    const [membersSettled, tasksSettled] = await Promise.allSettled([loadMembers({ workspaceId }), loadMemberTasks({ workspaceId })])
-    if (membersSettled.status === 'fulfilled') {
-      const result = membersSettled.value
+    try {
+      const result = await loadMembers({ workspaceId })
       if (result.ok) {
         // Archived Members are hidden from every surface; the row disappears
         // the moment the workspace-scope wake delivers the archived state.
@@ -184,13 +159,11 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
       } else {
         setError(result.error.message)
       }
-    } else {
-      setError(membersSettled.reason instanceof Error ? membersSettled.reason.message : String(membersSettled.reason))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
     }
-    if (tasksSettled.status === 'fulfilled' && tasksSettled.value.ok) setQueues(tasksSettled.value.value.queues)
-    else setQueues([])
     setLoading(false)
-  }, [loadMembers, loadMemberTasks, workspaceId, followRollover])
+  }, [loadMembers, workspaceId, followRollover])
 
   useEffect(() => { void refresh() }, [refresh])
   // Warm the Host model catalog while the roster loads, so the create and
@@ -241,6 +214,8 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
         setFallbacks([])
         setPolicy('continue')
         setWindowText('')
+        setHintText('')
+        setForceText('')
         setPromptText('')
         setFormOpen(false)
         if (result.value.status.presence === 'unavailable') {
@@ -265,13 +240,15 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
     event.preventDefault()
     const normalizedHandle = handle.trim()
     const normalizedDescription = description.trim()
-    if (normalizedHandle.length === 0 || creating || windowInvalid) return
+    if (normalizedHandle.length === 0 || creating || windowInvalid || hintInvalid || forceInvalid) return
     const stagedPrompt = promptText.trim() === '' ? undefined : promptText
     const sameRequest = retryRequest !== undefined && retryRequest.workspaceId === workspaceId
       && retryRequest.handle === normalizedHandle && retryRequest.description === normalizedDescription
       && sameModel(retryRequest.model, model)
       && (retryRequest.contextStartPolicy ?? 'continue') === policy
       && retryRequest.contextWindow === parsedWindow
+      && retryRequest.compactionHintRatio === parsedHint
+      && retryRequest.forcedCompactionRatio === parsedForce
       && (retryRequest.prompt?.customPrompt ?? undefined) === stagedPrompt
       && retryRequest.channelRefs.length === 0
     void provision(sameRequest ? retryRequest : {
@@ -290,6 +267,8 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
       // window".
       ...(policy === 'fresh' ? { contextStartPolicy: policy } : {}),
       ...(parsedWindow === undefined ? {} : { contextWindow: parsedWindow }),
+      ...(parsedHint === undefined ? {} : { compactionHintRatio: parsedHint }),
+      ...(parsedForce === undefined ? {} : { forcedCompactionRatio: parsedForce }),
       // The staged paragraph rides the member-added commit; an empty or blank
       // one stays absent — the same shape the Host's normalization stores.
       ...(stagedPrompt === undefined ? {} : { prompt: { customPrompt: stagedPrompt } }),
@@ -325,6 +304,12 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
             windowText={windowText}
             onWindowTextChange={text => { setWindowText(text); setRetryRequest(undefined) }}
             invalid={windowInvalid}
+            hintText={hintText}
+            onHintTextChange={text => { setHintText(text); setRetryRequest(undefined) }}
+            hintInvalid={hintInvalid}
+            forceText={forceText}
+            onForceTextChange={text => { setForceText(text); setRetryRequest(undefined) }}
+            forceInvalid={forceInvalid}
             disabled={creating}
             t={t}
           />
@@ -364,7 +349,7 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
         <div className={css.agentList}>
           {orderedMembers.map(status => (
             <SortableRow key={status.member.memberId} drag={drag} orderKey={status.member.memberId}>
-              <AgentRow workspaceId={workspaceId} leaveWorkspace={leaveWorkspace} status={status} queueEntries={queueEntriesByMember.get(status.member.memberId) ?? EMPTY_ENTRIES} {...(memberSessionId === undefined ? {} : { current: status.member.sessionId === memberSessionId })} updateMember={updateMember} loadPromptView={loadPromptView} curateMemberPrompt={curateMemberPrompt} changeMemberStopState={changeMemberStopState} selectMessages={selectMessages} recoverMember={recoverMember} clearMemberContext={clearMemberContext} compactMemberContext={compactMemberContext} loadMemberInterrupts={loadMemberInterrupts} releaseMemberInterrupt={releaseMemberInterrupt} selectSessionHistory={selectSessionHistory} diagnoseMember={diagnoseMember} archiveMember={archiveMember} loadChannels={loadChannels} loadModels={loadModels} openMemberSession={openMemberSession} members={members} loadMemberTasks={loadMemberTasks} loadTasks={loadTasks} queueAssign={queueAssign} queueAmend={queueAmend} queueReassign={queueReassign} memberFreeDecide={memberFreeDecide} joinChannel={joinChannel} sendMessage={sendMessage} selectThread={selectThread} onUpdated={refresh} t={t} />
+              <AgentRow workspaceId={workspaceId} leaveWorkspace={leaveWorkspace} status={status} {...(memberSessionId === undefined ? {} : { current: status.member.sessionId === memberSessionId })} updateMember={updateMember} loadPromptView={loadPromptView} curateMemberPrompt={curateMemberPrompt} changeMemberStopState={changeMemberStopState} selectMessages={selectMessages} recoverMember={recoverMember} clearMemberContext={clearMemberContext} compactMemberContext={compactMemberContext} selectSessionHistory={selectSessionHistory} diagnoseMember={diagnoseMember} archiveMember={archiveMember} loadModels={loadModels} loadDecisionModelProfiles={loadDecisionModelProfiles} openMemberSession={openMemberSession} memberFreeDecide={memberFreeDecide} onUpdated={refresh} t={t} />
             </SortableRow>
           ))}
         </div>
@@ -382,16 +367,12 @@ export function TeamAgentsPanel({ workspaceId, loadMembers, loadMemberTasks, loa
 /**
  * One sidebar Agent row: the select button opens the Member's own Session
  * conversation page, the avatar carries identity plus the presence badge, and
- * the row menu opens the editor. The row's second line is the Member's
- * working-queue strip — the Task under way and the queued tail — whose click
- * opens the Task-queue dialog, the one surface that manages the queue.
+ * the row menu opens the editor.
  */
-function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, updateMember, loadPromptView, curateMemberPrompt, changeMemberStopState, selectMessages, recoverMember, clearMemberContext, compactMemberContext, loadMemberInterrupts, releaseMemberInterrupt, selectSessionHistory, diagnoseMember, archiveMember, loadChannels, loadModels, openMemberSession, members, loadMemberTasks, loadTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, joinChannel, sendMessage, selectThread, onUpdated, t }: {
+function AgentRow({ workspaceId, leaveWorkspace, status, current, updateMember, loadPromptView, curateMemberPrompt, changeMemberStopState, selectMessages, recoverMember, clearMemberContext, compactMemberContext, selectSessionHistory, diagnoseMember, archiveMember, loadModels, loadDecisionModelProfiles, openMemberSession, memberFreeDecide, onUpdated, t }: {
   readonly workspaceId: WorkspaceId
   readonly leaveWorkspace: TeamSidebarProps['leaveWorkspace']
   readonly status: AgentTeamClientMemberStatus
-  /** This Member's queue projection entries, in execution order. */
-  readonly queueEntries: readonly AgentTeamQueueEntryItem[]
   /** This Member's Session is the one embedded in the conversation seat. */
   readonly current?: boolean
   readonly updateMember: TeamSidebarProps['updateMember']
@@ -402,35 +383,20 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
   readonly recoverMember: TeamSidebarProps['recoverMember']
   readonly clearMemberContext: TeamSidebarProps['clearMemberContext']
   readonly compactMemberContext: TeamSidebarProps['compactMemberContext']
-  readonly loadMemberInterrupts: TeamSidebarProps['loadMemberInterrupts']
-  readonly releaseMemberInterrupt: TeamSidebarProps['releaseMemberInterrupt']
   readonly selectSessionHistory: TeamSidebarProps['selectSessionHistory']
   readonly diagnoseMember: TeamSidebarProps['diagnoseMember']
   readonly archiveMember: TeamSidebarProps['archiveMember']
-  readonly loadChannels: TeamSidebarProps['loadChannels']
   readonly loadModels: TeamSidebarProps['loadModels']
+  /** The deployment-wide Decision-model configurations behind the editor's configuration picker. */
+  readonly loadDecisionModelProfiles: TeamSidebarProps['loadDecisionModelProfiles']
   readonly openMemberSession: TeamSidebarProps['openMemberSession']
-  /** Human Message lane behind the freeform-requirement assignment. */
-  readonly sendMessage: TeamSidebarProps['sendMessage']
-  /** The Workspace roster, behind the queue dialog's reassign and append pickers. */
-  readonly members: readonly AgentTeamClientMemberStatus[]
-  readonly loadMemberTasks: TeamSidebarProps['loadMemberTasks']
-  readonly loadTasks: TeamSidebarProps['loadTasks']
-  readonly queueAssign: TeamSidebarProps['queueAssign']
-  readonly queueAmend: TeamSidebarProps['queueAmend']
-  readonly queueReassign: TeamSidebarProps['queueReassign']
   /** Human free-approval decision behind this row's menu while a request pends. */
   readonly memberFreeDecide: TeamSidebarProps['memberFreeDecide']
-  /** Human Channel-membership grant behind the reassign dialog's join-and-reassign fallback. */
-  readonly joinChannel: TeamSidebarProps['joinChannel']
-  readonly selectThread: TeamSidebarProps['selectThread']
   readonly onUpdated: () => Promise<void> | void
   readonly t: TeamSidebarProps['t']
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [editing, setEditing] = useState(false)
-  const [interruptsOpen, setInterruptsOpen] = useState(false)
-  const [tasksOpen, setTasksOpen] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [compacting, setCompacting] = useState(false)
@@ -620,7 +586,9 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
   return (
     <>
       <div className={css.agentRow} data-agent-row data-menu-open={menuOpen || undefined}>
-        <button type="button" className={css.agentSelect} aria-label={t('openAgentSession', { name: status.member.handle })} aria-current={current ? 'page' : undefined} disabled={status.availability !== 'active' || status.member.stopState !== undefined} onClick={() => { openMemberSession(status.member.sessionId) }}>
+        {/* A stopped Member keeps its Session alive, so the row stays openable
+            while stopped — the stop lifecycle is steered from the row menu. */}
+        <button type="button" className={css.agentSelect} aria-label={t('openAgentSession', { name: status.member.handle })} aria-current={current ? 'page' : undefined} disabled={status.availability !== 'active'} onClick={() => { openMemberSession(status.member.sessionId) }}>
           <TeamMemberIdentity status={status} name={status.member.handle.replace(/^@/, '')} className={css.agentCopy} t={t} />
         </button>
         <span className={css.rowMenu}>
@@ -651,23 +619,20 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
               ...(status.availability === 'unavailable' && status.member.stopState === undefined ? [{ id: 'restart', label: t('restartAgent'), icon: <IconRefreshOutlineRegular /> }] : []),
               // Both context actions need a live Member Session: the Host
               // rollover replaces the active log, and compaction is scheduled
-              // behind the active Agent's current activity.
+              // behind the active Agent's current activity. A stopped Member
+              // keeps its Session, so reset stays available while stopped —
+              // the renewal starts the Member again from the fresh context.
               ...(status.availability === 'active' && status.member.stopState === undefined ? [
                 { id: 'reset', label: t('resetAgent'), icon: <IconNewChatOutlineRegular /> },
                 { id: 'compact', label: t('compactAgent'), icon: <IconGaugeOutlineRegular /> },
+              ] : status.member.stopState !== undefined ? [
+                { id: 'reset', label: t('resetAgent'), icon: <IconNewChatOutlineRegular /> },
               ] : []),
               // Session history reads the stored lineage: it works for every
               // lifecycle state, because archived logs survive suspensions
               // and renewals alike.
               { id: 'history', label: t('sessionHistory'), icon: <IconClockOutlineRegular /> },
               { id: 'messages', label: t('agentMessages'), icon: <IconInspectOutlineRegular /> },
-              // The Member's working queue: current Claims plus unclaimed
-              // Channel work, each row navigable and reassignable.
-              { id: 'tasks', label: t('agentTasks'), icon: <IconChecklistOutlineRegular /> },
-              // The interrupt stack is a durable ledger read: the Host annotates
-              // the return verdict only while the Member is live, and the dialog
-              // degrades to unverified entries otherwise.
-              { id: 'interrupts', label: t('interrupts'), icon: <IconPauseOutlineRegular /> },
               { id: 'archive', label: t(withdrawing ? 'withdrawAgent' : 'archiveAgent'), icon: <IconArchiveOutlineRegular size={16} />, danger: true },
             ]}
             onSelect={(id) => {
@@ -676,8 +641,6 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
               else if (id === 'reset') setResetting(true)
               else if (id === 'history') selectSessionHistory(status.member.memberId)
               else if (id === 'messages') selectMessages(status.member.memberId)
-              else if (id === 'tasks') setTasksOpen(true)
-              else if (id === 'interrupts') setInterruptsOpen(true)
               else if (id === 'compact') {
                 setCompactModel(undefined)
                 setCompacting(true)
@@ -691,7 +654,6 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
             onOpenChange={setMenuOpen}
           />
         </span>
-        <AgentQueueStrip status={status} entries={queueEntries} onOpen={() => { setTasksOpen(true) }} t={t} />
         {freeDecisionNotice !== undefined && <div className={`${css.rowAlert} ${css.freeDecisionNotice}`} role="alert">{freeDecisionNotice.text}</div>}
       </div>
       {!archiving && !resetting && !compacting && !stopPending && rowAlert !== undefined && <div className={css.rowAlert} role="alert">{rowAlert}</div>}
@@ -752,680 +714,12 @@ function AgentRow({ workspaceId, leaveWorkspace, status, queueEntries, current, 
           loadPromptView={loadPromptView}
           curateMemberPrompt={curateMemberPrompt}
           loadModels={loadModels}
+          loadDecisionModelProfiles={loadDecisionModelProfiles}
           onCommitted={onUpdated}
           onClose={() => { setEditing(false) }}
           t={t}
         />
       )}
-      {interruptsOpen && (
-        <MemberInterruptsDialog
-          workspaceId={workspaceId}
-          status={status}
-          loadMemberInterrupts={loadMemberInterrupts}
-          releaseMemberInterrupt={releaseMemberInterrupt}
-          onClose={() => { setInterruptsOpen(false) }}
-          t={t}
-        />
-      )}
-      {tasksOpen && (
-        <MemberTasksDialog
-          workspaceId={workspaceId}
-          status={status}
-          members={members}
-          loadMemberTasks={loadMemberTasks}
-          loadTasks={loadTasks}
-          loadChannels={loadChannels}
-          sendMessage={sendMessage}
-          queueAssign={queueAssign}
-          queueAmend={queueAmend}
-          queueReassign={queueReassign}
-          joinChannel={joinChannel}
-          selectThread={selectThread}
-          onClose={() => { setTasksOpen(false) }}
-          t={t}
-        />
-      )}
     </>
-  )
-}
-
-/**
- * The Member's working queue, as the Agent row's second line: the Task under
- * way (or handed off and awaiting acceptance) leads, and the queued tail
- * follows as a count — the at-a-glance answer to "what is this Agent working
- * on, and what comes next". The whole line opens the Member's queue dialog,
- * the one surface that manages the queue, so the strip carries no writes of
- * its own. An empty queue renders nothing and leaves the row untouched.
- */
-function AgentQueueStrip({ status, entries, onOpen, t }: {
-  readonly status: AgentTeamClientMemberStatus
-  readonly entries: readonly AgentTeamQueueEntryItem[]
-  readonly onOpen: () => void
-  readonly t: TeamSidebarProps['t']
-}) {
-  const current = entries.find(entry => entry.standing === 'working') ?? entries.find(entry => entry.standing === 'awaiting')
-  const pending = entries.filter(entry => entry.standing === 'pending')
-  if (current === undefined && pending.length === 0) return null
-  return (
-    <button type="button" className={css.agentQueueStrip} aria-label={t('agentQueueStripOpen', { name: status.member.handle.replace(/^@/, '') })} onClick={onOpen}>
-      {current === undefined
-        ? <span className={css.agentQueueStripNext} title={pending[0]?.task.subject}>{t('agentQueueStripNext', { number: pending[0]!.task.taskNumber, subject: pending[0]!.task.subject })}</span>
-        : <>
-          <TeamStateDot state={taskStatusDot(current.task.status)} />
-          {current.standing === 'awaiting' && <span className={css.agentQueueStripFlag}>{t('agentQueueStripAwaiting')}</span>}
-          <strong className={css.agentQueueStripRef}>{t('taskLabel', { number: current.task.taskNumber })}</strong>
-          <span className={css.agentQueueStripSubject} title={current.task.subject}>{current.task.subject}</span>
-        </>}
-      {pending.length > 0 && <span className={css.agentQueueStripTail}>{t('agentQueueStripQueued', { count: pending.length })}</span>}
-    </button>
-  )
-}
-
-/** Abbreviated anchor display: the full ref rides the row's title. */
-const shortCheckpointRef = (ref: string): string => ref.length > 30 ? `${ref.slice(0, 24)}…` : ref
-
-/**
- * One Member's pending interrupt stack, newest first: the durable memory the
- * Member pinned when its work was interrupted, each entry annotated with the
- * Host's live verdict on whether the anchor can still be returned to. The
- * Human can release an entry the Member will never resume; `resumed` closes
- * stay the Host's own and are never offered here.
- */
-function MemberInterruptsDialog({ workspaceId, status, loadMemberInterrupts, releaseMemberInterrupt, onClose, t }: {
-  readonly workspaceId: WorkspaceId
-  readonly status: AgentTeamClientMemberStatus
-  readonly loadMemberInterrupts: TeamSidebarProps['loadMemberInterrupts']
-  readonly releaseMemberInterrupt: TeamSidebarProps['releaseMemberInterrupt']
-  readonly onClose: () => void
-  readonly t: TeamSidebarProps['t']
-}) {
-  const [items, setItems] = useState<readonly AgentTeamInterruptView[]>()
-  const [error, setError] = useState<string>()
-  const [releasingRef, setReleasingRef] = useState<AgentTeamInterruptRef>()
-  const reload = useCallback(async () => {
-    try {
-      const result = await loadMemberInterrupts({ workspaceId, memberId: status.member.memberId })
-      if (result.ok) {
-        setItems(result.value.items)
-        setError(undefined)
-      } else {
-        setError(t('interruptsLoadFailed', { message: result.error.message }))
-      }
-    } catch (cause) {
-      setError(t('interruptsLoadFailed', { message: cause instanceof Error ? cause.message : String(cause) }))
-    }
-  }, [loadMemberInterrupts, workspaceId, status.member.memberId, t])
-  useEffect(() => { void reload() }, [reload])
-  const release = async (interruptRef: AgentTeamInterruptRef): Promise<void> => {
-    if (releasingRef !== undefined) return
-    setReleasingRef(interruptRef)
-    try {
-      const result = await releaseMemberInterrupt({ requestId: mintRequestId(), workspaceId, memberId: status.member.memberId, interruptRef })
-      if (!result.ok) setError(t('interruptsReleaseFailed', { message: result.error.message }))
-      await reload()
-    } catch (cause) {
-      setError(t('interruptsReleaseFailed', { message: cause instanceof Error ? cause.message : String(cause) }))
-    } finally {
-      setReleasingRef(undefined)
-    }
-  }
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={t('interruptsTitle', { name: status.member.handle })}
-      closeLabel={t('close')}
-      contentClassName={createCss.dialogContent!}
-      footer={<Button variant="outline" onClick={onClose}>{t('close')}</Button>}
-    >
-      {items === undefined && error === undefined && <p className={createCss.state}>{t('interruptsLoading')}</p>}
-      {items !== undefined && items.length === 0 && <p className={createCss.state}>{t('interruptsEmpty')}</p>}
-      {items !== undefined && items.length > 0 && <ul className={createCss.sectionList}>
-        {items.map(item => (
-          <li key={item.interruptRef} className={createCss.sectionRow}>
-            <span className={createCss.badge}>{item.restorable ? t('interruptsRestorable') : t('interruptsNotRestorable')}</span>
-            <span>{item.label}</span>
-            <small>{item.incompleteState}</small>
-            <small title={item.checkpointRef}>{t('interruptsCheckpoint', { ref: shortCheckpointRef(item.checkpointRef) })} · {formatAbsoluteTime(item.recordedAt)}</small>
-            {!item.restorable && item.reason !== undefined && <small>{item.reason}</small>}
-            <Button variant="outline" disabled={releasingRef !== undefined} onClick={() => { void release(item.interruptRef) }}>{releasingRef === item.interruptRef ? t('interruptsReleasing') : t('interruptsRelease')}</Button>
-          </li>
-        ))}
-      </ul>}
-      {error !== undefined && <p className={createCss.error} role="alert">{error}</p>}
-    </Modal>
-  )
-}
-
-/**
- * One Member's private task queue: the ordered todo-list the Human and the
- * Leader assign work through. The working section (active or handed-off
- * Claims) leads, the pending section follows in execution order. Pending
- * entries carry the Human's real queue writes — reassign, remove, move
- * up/down — plus the append picker; started entries are the Task lifecycle's
- * to retire, so their controls disable with the reason. Every write is a
- * non-optimistic ledger operation: one stable requestId per action, refusal
- * shown in place, projection re-read after the commit.
- */
-function MemberTasksDialog({ workspaceId, status, members, loadMemberTasks, loadTasks, loadChannels, sendMessage, queueAssign, queueAmend, queueReassign, joinChannel, selectThread, onClose, t }: {
-  readonly workspaceId: WorkspaceId
-  readonly status: AgentTeamClientMemberStatus
-  /** The Workspace roster, behind the reassign and append pickers. */
-  readonly members: readonly AgentTeamClientMemberStatus[]
-  readonly loadMemberTasks: TeamSidebarProps['loadMemberTasks']
-  readonly loadTasks: TeamSidebarProps['loadTasks']
-  readonly loadChannels: TeamSidebarProps['loadChannels']
-  /** Human Message lane behind the freeform-requirement assignment. */
-  readonly sendMessage: TeamSidebarProps['sendMessage']
-  readonly queueAssign: TeamSidebarProps['queueAssign']
-  readonly queueAmend: TeamSidebarProps['queueAmend']
-  readonly queueReassign: TeamSidebarProps['queueReassign']
-  readonly joinChannel: TeamSidebarProps['joinChannel']
-  readonly selectThread: TeamSidebarProps['selectThread']
-  readonly onClose: () => void
-  readonly t: TeamSidebarProps['t']
-}) {
-  const [queue, setQueue] = useState<AgentTeamMemberTaskQueue>()
-  const [error, setError] = useState<string>()
-  const [pendingAction, setPendingAction] = useState<string>()
-  const [reassigning, setReassigning] = useState<AgentTeamQueueEntryItem>()
-  const [appending, setAppending] = useState(false)
-  // One stable requestId per (action, entry): a retried click replays the
-  // committed operation instead of double-writing.
-  const requestIds = useRef(new Map<string, ReturnType<typeof mintRequestId>>())
-  const requestIdFor = (key: string): AgentTeamRequestId => {
-    let value = requestIds.current.get(key)
-    if (value === undefined) {
-      value = mintRequestId()
-      requestIds.current.set(key, value)
-    }
-    return value
-  }
-  const reload = useCallback(async () => {
-    try {
-      const result = await loadMemberTasks({ workspaceId })
-      if (result.ok) {
-        setQueue(result.value.queues.find(item => item.memberId === status.member.memberId))
-        setError(undefined)
-      } else {
-        setError(t('agentTasksLoadFailed', { message: result.error.message }))
-      }
-    } catch (cause) {
-      setError(t('agentTasksLoadFailed', { message: cause instanceof Error ? cause.message : String(cause) }))
-    }
-  }, [loadMemberTasks, workspaceId, status.member.memberId, t])
-  useEffect(() => { void reload() }, [reload])
-  const entries = queue?.entries ?? []
-  const working = entries.filter(entry => entry.standing !== 'pending')
-  const pending = entries.filter(entry => entry.standing === 'pending')
-
-  const runAmend = async (key: string, action: 'remove' | 'reorder', payload: { readonly entryRef?: AgentTeamQueueEntryRef; readonly order?: readonly AgentTeamQueueEntryRef[] }): Promise<void> => {
-    if (pendingAction !== undefined) return
-    setPendingAction(key)
-    setError(undefined)
-    try {
-      const result = await queueAmend({ requestId: requestIdFor(key), workspaceId, memberId: status.member.memberId, action, ...payload })
-      if (!result.ok) setError(result.error.message)
-      await reload()
-    } catch (cause) {
-      setError(t('agentTasksActionFailed', { message: cause instanceof Error ? cause.message : String(cause) }))
-    } finally {
-      setPendingAction(undefined)
-    }
-  }
-
-  // One reorder is the whole pending order swapped across the nearest pending
-  // neighbour; working and awaiting entries hold their seats at the head.
-  const move = (entryRef: AgentTeamQueueEntryRef, direction: 'up' | 'down'): void => {
-    if (pendingAction !== undefined) return
-    const order = entries.map(entry => entry.entryRef)
-    const index = order.indexOf(entryRef)
-    const step = direction === 'up' ? -1 : 1
-    let target = index + step
-    while (target >= 0 && target < entries.length && entries[target]?.standing !== 'pending') target += step
-    if (index < 0 || target < 0 || target >= entries.length) return
-    const moved = order[index]!
-    order[index] = order[target]!
-    order[target] = moved
-    void runAmend(`reorder:${entryRef}`, 'reorder', { order })
-  }
-
-  const remove = (entryRef: AgentTeamQueueEntryRef): void => { void runAmend(`remove:${entryRef}`, 'remove', { entryRef }) }
-  // The assigner NAME inside the row's 「由 {name} 安排」 label: the Human is
-  // not an Agent roster row and names itself; a departed Member degrades to
-  // the raw id the ledger stored.
-  const addedByName = (memberId: AgentTeamMemberId): string => {
-    if (memberId === 'member:human') return 'Human'
-    const roster = members.find(member => member.member.memberId === memberId)
-    return roster === undefined ? memberId : roster.member.handle.replace(/^@/, '')
-  }
-  const renderEntry = (entry: AgentTeamQueueEntryItem, position?: number, menuLabel?: string) => (
-    <li key={entry.entryRef} className={createCss.sectionRow}>
-      <button type="button" className={css.queueRowMain} title={entry.note === undefined ? entry.task.subject : `${entry.task.subject} — ${entry.note}`}
-        onClick={() => { selectThread(entry.task.threadRef, entry.task.channelRef, entry.task.taskRef, entry.task.taskNumber) }}>
-        {position !== undefined && <strong className={css.queuePosition}>{position}</strong>}
-        <TeamStateDot state={taskStatusDot(entry.task.status)} />
-        <strong>{t('taskLabel', { number: entry.task.taskNumber })}</strong>
-        <span className={css.queueRowSubject}>{entry.task.subject}</span>
-        {entry.note !== undefined && <small title={entry.note}>{entry.note}</small>}
-        <small>{t('agentTasksAddedBy', { name: addedByName(entry.addedBy) })}</small>
-        <small>{formatInboxTime(entry.addedAt, t)}</small>
-      </button>
-      {entry.standing === 'pending' && menuLabel !== undefined && (
-        <TeamRowMenu
-          label={menuLabel}
-          items={[
-            { id: 'reassign', label: t('agentTasksReassign') },
-            { id: 'remove', label: t('agentTasksRemove'), danger: true },
-            { id: 'up', label: t('agentTasksMoveUp') },
-            { id: 'down', label: t('agentTasksMoveDown') },
-          ]}
-          onSelect={(id) => {
-            if (id === 'reassign') setReassigning(entry)
-            else if (id === 'remove') remove(entry.entryRef)
-            else move(entry.entryRef, id === 'up' ? 'up' : 'down')
-          }}
-        />
-      )}
-    </li>
-  )
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={t('agentTasksTitle', { name: status.member.handle })}
-      closeLabel={t('close')}
-      contentClassName={createCss.dialogContent!}
-      footer={<>
-        <Button variant="outline" onClick={onClose}>{t('close')}</Button>
-        <Button variant="primary" onClick={() => { setAppending(true) }}>{t('agentTasksAppend')}</Button>
-      </>}
-    >
-      <p className={createCss.notice}>{t('agentTasksQueueHint')}</p>
-      {queue === undefined && error === undefined && <p className={createCss.state}>{t('agentTasksLoading')}</p>}
-      {queue !== undefined && entries.length === 0 && <p className={createCss.state}>{t('agentTasksEmpty')}</p>}
-      {working.length > 0 && <h3 className={css.queueHeading}>{t('agentTasksCurrent')}</h3>}
-      {working.length > 0 && <ul className={createCss.sectionList}>
-        {working.map(entry => renderEntry(entry, undefined, t('agentTasksEntryMenu', { number: entry.task.taskNumber })))}
-      </ul>}
-      {working.length > 0 && <p className={createCss.notice}>{t('agentTasksStartedHint')}</p>}
-      {pending.length > 0 && <h3 className={css.queueHeading}>{t('agentTasksPending')}</h3>}
-      {pending.length > 0 && <ul className={createCss.sectionList}>
-        {pending.map((entry, index) => renderEntry(entry, index + 1, t('agentTasksEntryMenu', { number: entry.task.taskNumber })))}
-      </ul>}
-      {error !== undefined && <p className={createCss.error} role="alert">{error}</p>}
-      {reassigning !== undefined && (
-        <QueueReassignDialog
-          workspaceId={workspaceId}
-          entry={reassigning}
-          holder={status}
-          members={members}
-          queueReassign={queueReassign}
-          joinChannel={joinChannel}
-          onCommitted={reload}
-          onClose={() => { setReassigning(undefined) }}
-          t={t}
-        />
-      )}
-      {appending && (
-        <QueueAppendDialog
-          workspaceId={workspaceId}
-          holder={status}
-          members={members}
-          loadTasks={loadTasks}
-          loadMemberTasks={loadMemberTasks}
-          loadChannels={loadChannels}
-          sendMessage={sendMessage}
-          queueAssign={queueAssign}
-          onCommitted={reload}
-          onClose={() => { setAppending(false) }}
-          t={t}
-        />
-      )}
-    </Modal>
-  )
-}
-
-/**
- * The real reassignment: pick a receiving Member and one ledger operation
- * moves the pending entry from this queue into theirs. When the receiver has
- * not joined the Task's Channel, the refusal offers the one-step fallback —
- * join the Channel, then replay the same reassignment request.
- */
-function QueueReassignDialog({ workspaceId, entry, holder, members, queueReassign, joinChannel, onCommitted, onClose, t }: {
-  readonly workspaceId: WorkspaceId
-  readonly entry: AgentTeamQueueEntryItem
-  readonly holder: AgentTeamClientMemberStatus
-  readonly members: readonly AgentTeamClientMemberStatus[]
-  readonly queueReassign: TeamSidebarProps['queueReassign']
-  readonly joinChannel: TeamSidebarProps['joinChannel']
-  readonly onCommitted: () => Promise<void> | void
-  readonly onClose: () => void
-  readonly t: TeamSidebarProps['t']
-}) {
-  const [targetId, setTargetId] = useState<string>()
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const [committing, setCommitting] = useState(false)
-  const [joining, setJoining] = useState(false)
-  const [committed, setCommitted] = useState(false)
-  const [needsJoin, setNeedsJoin] = useState(false)
-  const [error, setError] = useState<string>()
-  // One request identity for the whole dialog: the join fallback replays the
-  // exact refused reassignment, and a double click replays the committed one.
-  const requestId = useRef<ReturnType<typeof mintRequestId> | undefined>(undefined)
-  const requestIdFor = (): AgentTeamRequestId => {
-    requestId.current ??= mintRequestId()
-    return requestId.current
-  }
-  const targets = members.filter(member => member.member.state === 'enabled' && member.member.memberId !== holder.member.memberId)
-  const target = targets.find(member => member.member.memberId === targetId)
-  const commit = async (): Promise<boolean> => {
-    if (target === undefined) return false
-    const result = await queueReassign({ requestId: requestIdFor(), workspaceId, entryRef: entry.entryRef,
-      fromMemberId: holder.member.memberId, toMemberId: target.member.memberId })
-    if (!result.ok) {
-      // The ledger's channel-authority refusal names the missing membership:
-      // surface the one-step join-and-reassign fallback for exactly that case.
-      if (/has not joined Channel|does not participate/.test(result.error.message)) setNeedsJoin(true)
-      else setError(result.error.message)
-      return false
-    }
-    return true
-  }
-  const reassign = async (): Promise<void> => {
-    if (target === undefined || committing) return
-    setCommitting(true)
-    setError(undefined)
-    try {
-      if (await commit()) {
-        setCommitted(true)
-        await onCommitted()
-      }
-    } catch (cause) {
-      setError(t('agentTasksActionFailed', { message: cause instanceof Error ? cause.message : String(cause) }))
-    } finally {
-      setCommitting(false)
-    }
-  }
-  const joinAndReassign = async (): Promise<void> => {
-    if (target === undefined || joining) return
-    setJoining(true)
-    setError(undefined)
-    try {
-      const joined = await joinChannel({ requestId: mintRequestId(), workspaceId, channelRef: entry.task.channelRef, memberId: target.member.memberId })
-      if (!joined.ok) throw new Error(joined.error.message)
-      if (await commit()) {
-        setCommitted(true)
-        await onCommitted()
-      }
-    } catch (cause) {
-      setError(t('agentTasksActionFailed', { message: cause instanceof Error ? cause.message : String(cause) }))
-    } finally {
-      setJoining(false)
-    }
-  }
-  const items: MenuEntry[] = targets.map(member => ({
-    id: member.member.memberId,
-    label: <>{member.member.handle.replace(/^@/, '')}<small className={css.menuHint}>{` ${member.member.description}`}</small></>,
-  }))
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={t('agentTasksReassignTitle', { number: entry.task.taskNumber })}
-      closeLabel={t('close')}
-      contentClassName={createCss.dialogContent!}
-      footer={committed
-        ? <Button variant="primary" onClick={onClose}>{t('close')}</Button>
-        : <>
-          <Button variant="outline" disabled={committing || joining} onClick={onClose}>{t('cancel')}</Button>
-          {needsJoin
-            ? <Button variant="primary" disabled={committing || joining || target === undefined} onClick={() => { void joinAndReassign() }}>{joining ? t('agentTasksJoining') : t('agentTasksJoinAndAssign')}</Button>
-            : <Button variant="primary" disabled={committing || joining || target === undefined} onClick={() => { void reassign() }}>{committing ? t('agentTasksReassignCommitting') : t('agentTasksReassignConfirm')}</Button>}
-        </>}
-    >
-      {committed ? <p className={createCss.notice}>{t('agentTasksReassignCommitted')}</p> : <>
-        <p className={createCss.notice}>{t('agentTasksReassignIntro', { number: entry.task.taskNumber, subject: entry.task.subject })}</p>
-        {targets.length === 0 && <p className={createCss.error}>{t('agentTasksReassignNoTargets')}</p>}
-        {targets.length > 0 && (
-          <div className={createCss.field}>
-            <span>{t('agentTasksReassignTarget')}</span>
-            <Menu
-              open={pickerOpen}
-              portal
-              className={createCss.menuCap!}
-              items={items}
-              selectedIds={targetId === undefined ? [] : [targetId]}
-              onSelect={id => { setTargetId(id); setNeedsJoin(false); setPickerOpen(false) }}
-              onClose={() => { setPickerOpen(false) }}
-              anchor={
-                <button
-                  type="button"
-                  className={createCss.selectTrigger!}
-                  aria-label={t('agentTasksReassignTarget')}
-                  aria-haspopup="menu"
-                  aria-expanded={pickerOpen}
-                  onClick={() => { setPickerOpen(value => !value) }}
-                >
-                  <span className={createCss.selectValue}>{target === undefined ? t('agentTasksReassignTargetPlaceholder') : target.member.handle.replace(/^@/, '')}</span>
-                  <span className={`${createCss.chevron!} ${pickerOpen ? createCss.chevronOpen! : ''}`} aria-hidden><IconChevronDownOutlineRegular /></span>
-                </button>
-              }
-            />
-          </div>
-        )}
-        {needsJoin && <p className={createCss.notice}>{t('agentTasksJoinHint', { name: target?.member.handle.replace(/^@/, '') ?? '' })}</p>}
-        {error !== undefined && <p className={createCss.error} role="alert">{error}</p>}
-      </>}
-    </Modal>
-  )
-}
-
-/**
- * The append picker: every open todo Task in the Workspace that no queue
- * holds, queued to this Member's tail with an optional note. The ledger
- * re-validates channel membership and occupancy, so a stale pick refuses in
- * place instead of silently mis-routing.
- */
-function QueueAppendDialog({ workspaceId, holder, members, loadTasks, loadMemberTasks, loadChannels, sendMessage, queueAssign, onCommitted, onClose, t }: {
-  readonly workspaceId: WorkspaceId
-  readonly holder: AgentTeamClientMemberStatus
-  readonly members: readonly AgentTeamClientMemberStatus[]
-  readonly loadTasks: TeamSidebarProps['loadTasks']
-  readonly loadMemberTasks: TeamSidebarProps['loadMemberTasks']
-  readonly loadChannels: TeamSidebarProps['loadChannels']
-  /** Human Message lane: the freeform requirement mints its Task card through an asTask send. */
-  readonly sendMessage: TeamSidebarProps['sendMessage']
-  readonly queueAssign: TeamSidebarProps['queueAssign']
-  readonly onCommitted: () => Promise<void> | void
-  readonly onClose: () => void
-  readonly t: TeamSidebarProps['t']
-}) {
-  // Two ways to put work on the queue: pick an existing board card, or hand
-  // over a freeform requirement the Host mints into a card atomically. The
-  // queue entry always references a real Task either way — one lifecycle.
-  const [mode, setMode] = useState<'board' | 'text'>('board')
-  const [candidates, setCandidates] = useState<readonly AgentTeamTaskRow[]>()
-  const [error, setError] = useState<string>()
-  const [pickedId, setPickedId] = useState<string>()
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const [note, setNote] = useState('')
-  const [requirement, setRequirement] = useState('')
-  const [channels, setChannels] = useState<AgentTeamView['channels']>()
-  const [channelId, setChannelId] = useState<string>()
-  const [channelPickerOpen, setChannelPickerOpen] = useState(false)
-  const [committing, setCommitting] = useState(false)
-  const [committedNote, setCommittedNote] = useState<string>()
-  const picked = candidates?.find(task => task.taskRef === pickedId)
-  const channel = channels?.find(entry => entry.channelRef === channelId)
-  const reload = useCallback(async () => {
-    try {
-      const [tasks, queues] = await Promise.all([loadTasks({ workspaceId }), loadMemberTasks({ workspaceId })])
-      if (!tasks.ok) throw new Error(tasks.error.message)
-      if (!queues.ok) throw new Error(queues.error.message)
-      const queuedRefs = new Set(queues.value.queues.flatMap(queue => queue.entries.map(entry => entry.task.taskRef)))
-      setCandidates(tasks.value.tasks.filter(task => task.status === 'todo' && task.resolution === 'open' && !queuedRefs.has(task.taskRef)))
-      setError(undefined)
-    } catch (cause) {
-      setError(t('agentTasksActionFailed', { message: cause instanceof Error ? cause.message : String(cause) }))
-    }
-  }, [loadTasks, loadMemberTasks, workspaceId, t])
-  useEffect(() => { void reload() }, [reload])
-  // The text form's default landing Channel: the first active one the Member
-  // has joined — the constraint the ledger itself enforces for a queue entry.
-  useEffect(() => { void (async () => {
-    const view = await loadChannels({ workspaceId })
-    if (!view.ok) return
-    setChannels(view.value.channels)
-    const joined = new Set(view.value.members.filter(membership => membership.memberId === holder.member.memberId).map(membership => membership.channelRef))
-    const first = view.value.channels.find(entry => entry.state === 'active' && joined.has(entry.channelRef))
-    setChannelId(first?.channelRef)
-  })() }, [loadChannels, workspaceId, holder.member.memberId])
-  const appendBoard = async (): Promise<void> => {
-    if (picked === undefined || committing) return
-    setCommitting(true)
-    setError(undefined)
-    try {
-      const trimmedNote = note.trim()
-      const result = await queueAssign({ requestId: mintRequestId(), workspaceId, memberId: holder.member.memberId,
-        items: [{ taskRef: picked.taskRef, ...(trimmedNote === '' ? {} : { note: trimmedNote }) }] })
-      if (!result.ok) throw new Error(result.error.message)
-      setCommittedNote(t('agentTasksAppendCommitted'))
-      await onCommitted()
-    } catch (cause) {
-      setError(t('agentTasksActionFailed', { message: cause instanceof Error ? cause.message : String(cause) }))
-    } finally {
-      setCommitting(false)
-    }
-  }
-  const appendText = async (): Promise<void> => {
-    const body = requirement.trim()
-    if (body === '' || channel === undefined || committing) return
-    setCommitting(true)
-    setError(undefined)
-    try {
-      // The card is the byproduct: one asTask send mints the Task in the
-      // landing Channel, the very next call queues it. Both are existing
-      // ledger operations — no second work kind is born here.
-      const created = await sendMessage({ requestId: mintRequestId(), workspaceId, channelRef: channel.channelRef, body, asTask: true })
-      if (!created.ok) throw new Error(created.error.message)
-      if (created.value.kind !== 'committed' || created.value.task === undefined) {
-        throw new Error(t('agentTasksActionFailed', { message: t('agentTasksAppendNoCard') }))
-      }
-      const queued = await queueAssign({ requestId: mintRequestId(), workspaceId, memberId: holder.member.memberId,
-        items: [{ taskRef: created.value.task.taskRef }] })
-      if (!queued.ok) throw new Error(queued.error.message)
-      setCommittedNote(t('agentTasksAppendTextCommitted'))
-      await onCommitted()
-    } catch (cause) {
-      setError(t('agentTasksActionFailed', { message: cause instanceof Error ? cause.message : String(cause) }))
-    } finally {
-      setCommitting(false)
-    }
-  }
-  const items: MenuEntry[] = (candidates ?? []).map(task => ({
-    id: task.taskRef,
-    label: <>{t('taskLabel', { number: task.taskNumber })}<small className={css.menuHint}>{` ${task.subject}`}</small></>,
-  }))
-  const channelItems: MenuEntry[] = (channels ?? []).filter(entry => entry.state === 'active').map(entry => ({
-    id: entry.channelRef,
-    label: entry.name,
-  }))
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={t('agentTasksAppendTitle', { name: holder.member.handle })}
-      closeLabel={t('close')}
-      contentClassName={createCss.dialogContent!}
-      footer={committedNote !== undefined
-        ? <Button variant="primary" onClick={onClose}>{t('close')}</Button>
-        : <>
-          <Button variant="outline" disabled={committing} onClick={onClose}>{t('cancel')}</Button>
-          <Button variant="primary"
-            disabled={committing || (mode === 'board' ? picked === undefined : requirement.trim() === '' || channel === undefined)}
-            onClick={() => { void (mode === 'board' ? appendBoard() : appendText()) }}>
-            {committing ? t('agentTasksAppendCommitting') : mode === 'board' ? t('agentTasksAppendConfirm') : t('agentTasksAppendCreate')}
-          </Button>
-        </>}
-    >
-      {committedNote !== undefined ? <p className={createCss.notice}>{committedNote}</p> : <>
-        <Button className={createCss.modeSwitch!} variant="outline" disabled={committing}
-          onClick={() => { setMode(value => value === 'board' ? 'text' : 'board'); setError(undefined) }}>
-          {mode === 'board' ? t('agentTasksAppendModeText') : t('agentTasksAppendModeBoard')}
-        </Button>
-        {mode === 'board' ? <>
-          <p className={createCss.notice}>{t('agentTasksAppendIntro', { name: holder.member.handle })}</p>
-          {candidates === undefined && error === undefined && <p className={createCss.state}>{t('agentTasksLoading')}</p>}
-          {candidates !== undefined && candidates.length === 0 && <p className={createCss.state}>{t('agentTasksAppendEmpty')}</p>}
-          {candidates !== undefined && candidates.length > 0 && (
-            <div className={createCss.field}>
-              <span>{t('agentTasksAppendTask')}</span>
-              <Menu
-                open={pickerOpen}
-                portal
-                className={createCss.menuCap!}
-                items={items}
-                selectedIds={pickedId === undefined ? [] : [pickedId]}
-                onSelect={id => { setPickedId(id); setPickerOpen(false) }}
-                onClose={() => { setPickerOpen(false) }}
-                anchor={
-                  <button
-                    type="button"
-                    className={createCss.selectTrigger!}
-                    aria-label={t('agentTasksAppendTask')}
-                    aria-haspopup="menu"
-                    aria-expanded={pickerOpen}
-                    onClick={() => { setPickerOpen(value => !value) }}
-                  >
-                    <span className={createCss.selectValue}>{picked === undefined ? t('agentTasksAppendPlaceholder') : t('taskLabel', { number: picked.taskNumber })}</span>
-                    <span className={`${createCss.chevron!} ${pickerOpen ? createCss.chevronOpen! : ''}`} aria-hidden><IconChevronDownOutlineRegular /></span>
-                  </button>
-                }
-              />
-            </div>
-          )}
-          {picked !== undefined && (
-            <label className={createCss.field}>
-              <span>{t('agentTasksAppendNote')}</span>
-              <Input value={note} placeholder={t('agentTasksAppendNotePlaceholder')} onChange={event => { setNote(event.target.value) }} disabled={committing} />
-            </label>
-          )}
-        </> : <>
-          <p className={createCss.notice}>{t('agentTasksAppendTextIntro')}</p>
-          <label className={createCss.field}>
-            <span>{t('agentTasksAppendText')}</span>
-            <Input value={requirement} placeholder={t('agentTasksAppendTextPlaceholder')} onChange={event => { setRequirement(event.target.value) }} disabled={committing} />
-          </label>
-          <div className={createCss.field}>
-            <span>{t('agentTasksAppendChannel')}</span>
-            <Menu
-              open={channelPickerOpen}
-              portal
-              className={createCss.menuCap!}
-              items={channelItems}
-              selectedIds={channelId === undefined ? [] : [channelId]}
-              onSelect={id => { setChannelId(id); setChannelPickerOpen(false) }}
-              onClose={() => { setChannelPickerOpen(false) }}
-              anchor={
-                <button
-                  type="button"
-                  className={createCss.selectTrigger!}
-                  aria-label={t('agentTasksAppendChannel')}
-                  aria-haspopup="menu"
-                  aria-expanded={channelPickerOpen}
-                  onClick={() => { setChannelPickerOpen(value => !value) }}
-                >
-                  <span className={createCss.selectValue}>{channel === undefined ? t('agentTasksAppendChannelPlaceholder') : channel.name}</span>
-                  <span className={`${createCss.chevron!} ${channelPickerOpen ? createCss.chevronOpen! : ''}`} aria-hidden><IconChevronDownOutlineRegular /></span>
-                </button>
-              }
-            />
-            <small className={css.editHint}>{t('agentTasksAppendChannelHint')}</small>
-          </div>
-        </>}
-        {error !== undefined && <p className={createCss.error} role="alert">{error}</p>}
-      </>}
-    </Modal>
   )
 }

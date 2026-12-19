@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { AgentTeamClientMemberStatus, AgentTeamMemberPromptView, AgentTeamMemberResult, AgentTeamUpdateMemberRequest } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamClientMemberStatus, AgentTeamDecisionModelProfileId, AgentTeamDecisionModelProfilesView, AgentTeamMemberPromptView, AgentTeamMemberResult, AgentTeamUpdateMemberRequest } from '@grantyuan/dsh-crew/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import {
   AgentEditorDialog,
@@ -31,6 +31,11 @@ const t = ((key: keyof typeof zh, params?: Record<string, string | number>) => {
 const loadPromptView = vi.fn(async (): Promise<RemoteResult<AgentTeamMemberPromptView>> => {
   throw new Error('not used')
 })
+
+const PROFILES: AgentTeamDecisionModelProfilesView = {
+  profiles: [{ id: 'decision-model:test-1' as AgentTeamDecisionModelProfileId, name: 'Quick decision', models: [{ provider: 'deepseek-official', model: 'deepseek-chat' }] }],
+}
+const profilesOk = (): Promise<RemoteResult<AgentTeamDecisionModelProfilesView>> => Promise.resolve({ ok: true, value: PROFILES } as RemoteResult<AgentTeamDecisionModelProfilesView>)
 
 describe('stop schedule draft normalization', () => {
   it('round-trips a stored schedule and treats absent as an empty draft', () => {
@@ -196,6 +201,7 @@ describe('AgentEditorDialog stop schedule commit', () => {
       loadPromptView={loadPromptView}
       curateMemberPrompt={curateMemberPrompt}
       loadModels={(): Promise<RemoteResult<never>> => Promise.resolve({ ok: true, value: { groups: [], failures: [] } } as RemoteResult<never>)}
+      loadDecisionModelProfiles={profilesOk}
       onCommitted={vi.fn()}
       onClose={vi.fn()}
       t={t}

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { AgentTeamClientMemberStatus, AgentTeamMemberPromptView, AgentTeamMemberResult, AgentTeamModelSelection, AgentTeamScheduleRecurrence, AgentTeamUpdateMemberRequest } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamClientMemberStatus, AgentTeamDecisionModelProfileId, AgentTeamDecisionModelProfilesView, AgentTeamMemberPromptView, AgentTeamMemberResult, AgentTeamModelSelection, AgentTeamScheduleRecurrence, AgentTeamUpdateMemberRequest } from '@grantyuan/dsh-crew/types'
 import {
   AgentEditorDialog,
   ModelScheduleField,
@@ -39,6 +39,11 @@ const CATALOG: TeamModelCatalog = {
   failures: [],
 }
 const catalogOk = (): Promise<RemoteResult<TeamModelCatalog>> => Promise.resolve({ ok: true, value: CATALOG } as RemoteResult<TeamModelCatalog>)
+
+const PROFILES: AgentTeamDecisionModelProfilesView = {
+  profiles: [{ id: 'decision-model:test-1' as AgentTeamDecisionModelProfileId, name: 'Quick decision', models: [{ provider: 'deepseek-official', model: 'deepseek-flash' }] }],
+}
+const profilesOk = (): Promise<RemoteResult<AgentTeamDecisionModelProfilesView>> => Promise.resolve({ ok: true, value: PROFILES } as RemoteResult<AgentTeamDecisionModelProfilesView>)
 
 const deepseek = { provider: 'deepseek-official', model: 'deepseek-flash' }
 const qwen = { provider: 'qwen-official', model: 'qwen3.8-flash' }
@@ -368,6 +373,7 @@ describe('AgentEditorDialog model schedule commit', () => {
         loadPromptView={loadPromptView}
         curateMemberPrompt={loadPromptView as never}
         loadModels={catalogOk}
+        loadDecisionModelProfiles={profilesOk}
         onCommitted={vi.fn()}
         onClose={vi.fn()}
         t={t}

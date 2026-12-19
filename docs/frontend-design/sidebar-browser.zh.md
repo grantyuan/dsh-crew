@@ -26,21 +26,17 @@ Workspace 概览是当前页时它携带 `aria-current='page'`，与原先被选
 
 行级 ⋯ 菜单：`TeamRowMenu` 复用公共 `Menu`（`portal` + `closeOnPointerLeave`，锚为裸 ellipsis 图标按钮），hover / focus-within / 菜单开启三种状态可见；菜单开启时该行钉住 hover 底色（`data-menu-open`）。菜单含「编辑」入口，打开对应编辑器；error 态成员额外出现「恢复」项，走 `recoverMember` Remote（Host 向该成员活跃会话 steer 续作 prompt，运行时动作、不落 ledger）。
 
-活跃成员（availability active）另有两个上下文动作：「重置」经 `clearMemberContext` 换新 Member Session（破坏性确认后执行，嵌入的会话页重绑到新 Session）；「压缩」经 `compactMemberContext` 调度一次 context 压缩，可在编辑器同款模型选择器中指定摘要 LLM——弹层在提交即确认，Host 把压缩排在成员当前动作之后执行。durable `stopState` 存在时，这两个动作都不提供。
+活跃成员（availability active）另有两个上下文动作：「重置」经 `clearMemberContext` 换新 Member Session（破坏性确认后执行，嵌入的会话页重绑到新 Session）；「压缩」经 `compactMemberContext` 调度一次 context 压缩，可在编辑器同款模型选择器中指定摘要 LLM——弹层在提交即确认，Host 把压缩排在成员当前动作之后执行。durable `stopState` 存在时，「重置」仍提供——换新会丢弃停止状态，成员从空上下文以就绪工作状态重新开始——而「压缩」不提供。
 
 同一个菜单经 `changeMemberStopState` 提供停止控制：没有 `stopState` 的 enabled Member 显示「停止」与「立即停止」；已经 stopping 或 stopped 的显示「继续」，stopping 时另保留「立即停止」。
 
-停止是 graceful 的，收尾期间保留 Claims，到达 `stopped` 时原子释放全部 active Claims；立即停止即刻取消并释放 Claims。继续保留同一个 Session，不续期、不唤醒，也不自动重新认领已释放的 Task。Host 结果回报成功或释放的 Claim 数量，名册重读 durable 状态，不乐观地展示状态迁移。停止态成员的会话选择按钮同样禁用；Human 在对话中发消息仍可按停止规则恢复，但不能借此从名册直接打开会话。历史会话、已暂停任务、Agent 消息归档、任务、打断与归档不受停止状态影响。
+停止是 graceful 的，收尾期间保留 Claims，到达 `stopped` 时原子释放全部 active Claims；立即停止即刻取消并释放 Claims。继续保留同一个 Session，不续期、不唤醒，也不自动重新认领已释放的 Task。Host 结果回报成功或释放的 Claim 数量，名册重读 durable 状态，不乐观地展示状态迁移。停止态成员的 Agent 行保持可点击——点击即把保留的 Session 嵌入会话页，因为停止会保留 Session——Human 在对话中发消息仍可按停止规则恢复。历史会话、Agent 消息归档、任务与归档不受停止状态影响。
 
 Agent 消息归档打开[消息中枢](message-center.zh.md#所选-agent-消息归档)的所选 Agent 只读视图，范围是这个 Member，而不是 Human 自己的消息身份。
 
 每一行还有「历史会话」：在对话席位打开该成员的只读历史会话审计页面——按新旧排列 Session 世代（当前世代带标记），经 `memberSessions` 与 `memberSessionTranscript` 分页展示所选世代的有界转录，按 lane 以原始 Markdown 渲染；它从不激活或写入 Session，归档日志因此可直读。
 
-每一行还有「已暂停任务」：经 `memberInterrupts` 打开该 Member 的 durable pending 打断栈对话框——按新→旧列出条目，附 Host 的可返回判定（lineage 遍历当日无法证明的锚点呈现为未验证，绝不乐观地显示为可返回），每个条目带一个经 `resolveMemberInterrupt` 的「释放」操作。栈对所有 lifecycle 状态可读，因为它是 ledger 读取；`resumed` 关闭始终是 Host 自己的，不在此提供。
-
-Agent 行的第二行是该 Member 的工作队列条：进行中的任务（`Task #N` 与主题，条目已交付时前置「待验收」标记）加上 `排队 N` 的队尾计数——当前没有进行中任务时则以 `下一项 #N {主题}` 顶替——「这个 Agent 正在做什么、接下来做什么」因此直接落在行上，而不是藏在两级菜单里。
-
-整行是一个按钮，打开行菜单里同一个「任务队列」对话框；队列条自身不承载任何队列写操作，空队列不渲染。队列条在面板每次刷新时随 roster 一起读 `memberTasks` 投影，因此与行本身同样新鲜——claim 状态变迁之所以唤醒 workspace 作用域，正是因为队列条把队列 standing 变成了 workspace 作用域的读。
+行不再承载工作队列条或队列对话框：每个 Member 的私有任务队列由成员侧经 `team_queue` 管理（分配、移除、修改、重排、改派），行菜单因此专注于上述生命周期动作。
 
 频道编辑器（`编辑频道`）：名称/说明输入框 + 成员增删字段集。保存钮无改动即禁用（dirty 门），提交走 `updateChannel` Remote（幂等 request 同载荷复用），成功后由投影刷新回填行文案——不做乐观行内改名；成员增删仍走既有 join/remove Remote（request 按 方向+成员+频道 键复用）。
 

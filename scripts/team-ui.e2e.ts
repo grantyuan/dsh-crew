@@ -1261,7 +1261,9 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   await builderRow.hover()
   await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
   await page.getByRole('menuitem', { name: '继续', exact: true }).waitFor()
-  expect(await page.getByRole('menuitem', { name: '重置', exact: true }).count()).toBe(0)
+  // The stopped menu keeps the context reset beside 继续 — the renewal
+  // preserves the stop episode — while the stop entries stand down.
+  expect(await page.getByRole('menuitem', { name: '重置', exact: true }).count()).toBe(1)
   expect(await page.getByRole('menuitem', { name: '停止', exact: true }).count()).toBe(0)
   await settleAnimations(page)
   await page.screenshot({ path: join(UI04_SHOTS, 'agent-row-stopped-menu.png'), fullPage: true })
@@ -1275,8 +1277,10 @@ it('drives the complete opt-in Agent Team journey in real Web', async () => {
   await expect.poll(() => builderStopState()?.phase).toBe('stopped')
   expect(scaffold.ctx.agents.get(originalSessionId)).toBe(builderAgent)
   await expect.poll(async () => await builderRow.getByRole('img', { name: '不可用', exact: true }).count()).toBe(1)
+  // A stop keeps the Session alive, so the stopped row stays openable: the
+  // button never disables through the stop lifecycle.
   const stoppedSessionButton = builderRow.getByRole('button', { name: '打开 builder 的会话' })
-  expect(await stoppedSessionButton.isDisabled()).toBe(true)
+  expect(await stoppedSessionButton.isDisabled()).toBe(false)
   await builderRow.hover()
   await builderRow.getByRole('button', { name: 'builder 的操作' }).click()
   await page.getByRole('menuitem', { name: '继续', exact: true }).click()
@@ -3544,6 +3548,37 @@ it('configures the Human profile from Settings in real Web', async () => {
   // picture.
   await panel.locator('input[type="file"]').setInputFiles(avatarPath)
   await expect.poll(async () => await panel.locator('img').count()).toBe(1)
+
+  // The standalone Decision-models page: the settings nav lists it beside the
+  // profile, its empty state offers the first configuration, and the dialog's
+  // name plus ordered model rows commit through the whole-list remote. The
+  // default switch then marks the kept configuration as the deployment-wide
+  // fallback the agent editor's picker and team_decide resolve through.
+  await panel.getByRole('button', { name: '决策模型', exact: true }).click()
+  await panel.getByText('还没有决策模型配置').waitFor()
+  await page.screenshot({ path: join(UI09_SHOTS, 'decision-models-empty.png'), fullPage: true })
+  await panel.getByRole('button', { name: '添加配置' }).click()
+  const decisionDialog = page.getByRole('dialog', { name: '添加决策模型配置' })
+  await decisionDialog.getByLabel('名称').fill('快速决策')
+  // The trailing picker appends the first ordered route; the leading
+  // "unset" row of a row picker stays a legitimate pick and removes it.
+  await decisionDialog.getByRole('button', { name: '添加模型' }).click()
+  await page.getByRole('menu').getByRole('menuitem').nth(1).click()
+  // exact: the row's move-up and remove buttons read 「将模型 1 上移」/
+  // 「移除模型 1」, which substring matching would fold into this trigger.
+  await decisionDialog.getByRole('button', { name: '模型 1', exact: true }).waitFor()
+  await decisionDialog.getByRole('button', { name: '保存配置' }).click()
+  await expect.poll(async () => await panel.locator('[data-decision-profile]').count()).toBe(1)
+  expect(await panel.locator('[data-decision-profile]').textContent()).toContain('快速决策')
+  // The default switch marks the kept configuration as the fallback.
+  await panel.getByRole('button', { name: '设为默认' }).click()
+  await panel.getByText('默认', { exact: true }).waitFor()
+  await page.screenshot({ path: join(UI09_SHOTS, 'decision-models-configured.png'), fullPage: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await settleLayout(page)
+  await page.screenshot({ path: join(UI09_SHOTS, 'decision-models-narrow.png'), fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await settleLayout(page)
   await panel.getByRole('button', { name: '关闭' }).click()
 
   // The rename is not page-local: the Team timeline names the Human by it.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AgentTeamClientMemberStatus, AgentTeamCurateMemberPromptProposal, AgentTeamMemberId, AgentTeamMemberModelSchedule, AgentTeamMemberPromptProfile, AgentTeamMemberPromptSectionEntry, AgentTeamMemberPromptView, AgentTeamMemberStopSchedule, AgentTeamMemberStopWindow, AgentTeamModelScheduleWindow, AgentTeamModelSelection, AgentTeamUpdateMemberRequest } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamClientMemberStatus, AgentTeamCurateMemberPromptProposal, AgentTeamDecisionModelProfile, AgentTeamDecisionModelProfileId, AgentTeamDecisionModelProfilesView, AgentTeamMemberId, AgentTeamMemberModelSchedule, AgentTeamMemberPromptProfile, AgentTeamMemberPromptSectionEntry, AgentTeamMemberPromptView, AgentTeamMemberStopSchedule, AgentTeamMemberStopWindow, AgentTeamModelScheduleWindow, AgentTeamModelSelection, AgentTeamUpdateMemberRequest } from '@grantyuan/dsh-crew/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { TeamModelCatalog, TeamModelEffortOption, TeamModelProviderGroup, TeamSidebarProps } from './slots.ts'
 import type { TeamKey } from './locales.ts'
@@ -317,6 +317,119 @@ export function ModelFallbackPickerField({ fallbacks, onChange, primary, loadMod
   </div>
 }
 
+/**
+ * Decision-model configuration picker: the Member selects one of the
+ * deployment-wide configurations (or none) instead of a raw route. The list
+ * rides the same read-then-revalidate discipline as the model pickers — one
+ * in-flight read while pending, a refused or failed read with no loaded rows
+ * renders a retryable error instead of stranding the field on "loading". A
+ * selection naming a configuration that no longer exists degrades to a
+ * "missing configuration" trigger instead of failing the dialog.
+ */
+export function DecisionModelProfilePickerField({ value, onChange, loadDecisionModelProfiles, disabled, t }: {
+  readonly value: AgentTeamDecisionModelProfileId | undefined
+  readonly onChange: (choice: AgentTeamDecisionModelProfileId | undefined) => void
+  readonly loadDecisionModelProfiles: TeamSidebarProps['loadDecisionModelProfiles']
+  readonly disabled: boolean
+  readonly t: TeamSidebarProps['t']
+}) {
+  const [profiles, setProfiles] = useState<readonly AgentTeamDecisionModelProfile[] | undefined>(undefined)
+  const [profilesError, setProfilesError] = useState<string>()
+  const [reloadToken, setReloadToken] = useState(0)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    let mounted = true
+    let pending: Promise<RemoteResult<AgentTeamDecisionModelProfilesView>>
+    try {
+      pending = loadDecisionModelProfiles()
+    } catch (error) {
+      // A synchronously refused read surfaces as the same retryable failure
+      // an answered refusal gets; the field never sits on "loading" forever.
+      setProfilesError(error instanceof Error ? error.message : String(error))
+      return
+    }
+    void pending.then(
+      (result) => {
+        if (!mounted) return
+        if (result.ok) {
+          setProfiles(result.value.profiles)
+          setProfilesError(undefined)
+        } else {
+          setProfilesError(result.error.message)
+        }
+      },
+      (error: unknown) => {
+        if (!mounted) return
+        setProfilesError(error instanceof Error ? error.message : String(error))
+      },
+    )
+    return () => { mounted = false }
+  }, [loadDecisionModelProfiles, reloadToken])
+
+  const selected = profiles?.find(profile => profile.id === value)
+  const items: MenuEntry[] = [
+    { id: '', label: t('agentDecisionModelNone') },
+    ...(profiles ?? []).map(profile => ({ id: profile.id as string, label: profile.name })),
+  ]
+  const triggerLabel = value === undefined
+    ? t('agentDecisionModelNone')
+    : selected?.name ?? t('agentDecisionModelMissing')
+  return <div className={createCss.field}>
+    <span>{t('agentDecisionModel')}</span>
+    {profiles === undefined && profilesError === undefined && <small className={css.editHint}>{t('decisionModelsLoading')}</small>}
+    {profilesError !== undefined && (
+      <p className={css.editHint}>
+        <span role="alert">{t('decisionModelsLoadFailed', { message: profilesError })}</span>
+        {' '}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          onClick={() => { setProfilesError(undefined); setReloadToken(token => token + 1) }}
+        >
+          {t('retry')}
+        </Button>
+      </p>
+    )}
+    {profiles !== undefined && (
+      <Menu
+        open={open}
+        portal
+        className={createCss.menuCap!}
+        items={items}
+        selectedId={value ?? ''}
+        onSelect={key => {
+          setOpen(false)
+          onChange(key === '' ? undefined : key as AgentTeamDecisionModelProfileId)
+        }}
+        onClose={() => { setOpen(false) }}
+        anchor={
+          <button
+            type="button"
+            className={createCss.selectTrigger!}
+            aria-label={t('agentDecisionModel')}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            disabled={disabled}
+            onClick={() => { setOpen(value => !value) }}
+          >
+            <span className={createCss.selectValue}>{triggerLabel}</span>
+            <span className={`${createCss.chevron!} ${open ? createCss.chevronOpen! : ''}`} aria-hidden><IconChevronDownOutlineRegular /></span>
+          </button>
+        }
+      />
+    )}
+    {selected !== undefined && <small className={css.editHint}>{t('agentDecisionModelRoutes', { routes: selected.models.map(model => `${model.provider}/${model.model}`).join(' → ') })}</small>}
+    {value !== undefined && selected === undefined && profiles !== undefined && (
+      <small className={css.editHint} role="alert">{t('agentDecisionModelMissingHint')}</small>
+    )}
+    {profiles !== undefined && profiles.length === 0 && (
+      <small className={css.editHint}>{t('agentDecisionModelEmptyHint')}</small>
+    )}
+    <small className={css.editHint}>{t('agentDecisionModelHint')}</small>
+  </div>
+}
+
 /** At most this many daily windows one Member schedule may carry (the Host commit rule). */
 export const MODEL_SCHEDULE_WINDOW_MAX = 6
 const scheduleTimePattern = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -621,6 +734,19 @@ export function parseContextWindow(text: string): number | undefined {
   if (!/^\d+$/.test(trimmed)) return Number.NaN
   const parsed = Number(trimmed)
   return Number.isSafeInteger(parsed) && parsed >= 8192 ? parsed : Number.NaN
+}
+
+/**
+ * Parse one compaction-tier ratio override. Empty means "follow the
+ * deployment default" (absent field); a number must sit in (0, 1] or the form
+ * renders the invalid alert and stays unsubmitted.
+ */
+export function parseCompactionRatio(text: string): number | undefined {
+  const trimmed = text.trim()
+  if (trimmed.length === 0) return undefined
+  if (!/^\d*\.?\d+$/.test(trimmed)) return Number.NaN
+  const parsed = Number(trimmed)
+  return parsed > 0 && parsed <= 1 ? parsed : Number.NaN
 }
 
 /**
@@ -1146,13 +1272,19 @@ export function MemberPromptDialog(props: {
  * window input means "follow the route window" and maps to an absent field;
  * an unparsable one renders the invalid alert and keeps the form unsubmitted.
  */
-export function ContextPickerField({ policy, onPolicyChange, windowText, onWindowTextChange, invalid, disabled, t }: {
+export function ContextPickerField({ policy, onPolicyChange, windowText, onWindowTextChange, invalid, hintText, onHintTextChange, hintInvalid, forceText, onForceTextChange, forceInvalid, disabled, t }: {
   readonly policy: 'continue' | 'fresh'
   readonly onPolicyChange: (policy: 'continue' | 'fresh') => void
   readonly windowText: string
   readonly onWindowTextChange: (text: string) => void
   /** Renders the invalid-window alert in place of the hint line. */
   readonly invalid: boolean
+  readonly hintText: string
+  readonly onHintTextChange: (text: string) => void
+  readonly hintInvalid: boolean
+  readonly forceText: string
+  readonly onForceTextChange: (text: string) => void
+  readonly forceInvalid: boolean
   readonly disabled: boolean
   readonly t: TeamSidebarProps['t']
 }) {
@@ -1207,20 +1339,56 @@ export function ContextPickerField({ policy, onPolicyChange, windowText, onWindo
     {invalid
       ? <p className={css.editHint} role="alert">{t('contextWindowInvalid')}</p>
       : <small className={css.editHint}>{t('memberContextWindowHint')}</small>}
+    <span>{t('memberCompactionHintRatio')}</span>
+    <Input
+      className={createCss.input!}
+      type="number"
+      min={0.05}
+      max={1}
+      step={0.05}
+      value={hintText}
+      placeholder={t('compactionHintRatioPlaceholder')}
+      aria-label={t('memberCompactionHintRatio')}
+      aria-invalid={hintInvalid || undefined}
+      onChange={event => onHintTextChange(event.target.value)}
+      disabled={disabled}
+    />
+    {hintInvalid
+      ? <p className={css.editHint} role="alert">{t('compactionHintRatioInvalid')}</p>
+      : <small className={css.editHint}>{t('memberCompactionHintRatioHint')}</small>}
+    <span>{t('memberForcedCompactionRatio')}</span>
+    <Input
+      className={createCss.input!}
+      type="number"
+      min={0.05}
+      max={1}
+      step={0.05}
+      value={forceText}
+      placeholder={t('forcedCompactionRatioPlaceholder')}
+      aria-label={t('memberForcedCompactionRatio')}
+      aria-invalid={forceInvalid || undefined}
+      onChange={event => onForceTextChange(event.target.value)}
+      disabled={disabled}
+    />
+    {forceInvalid
+      ? <p className={css.editHint} role="alert">{t('forcedCompactionRatioInvalid')}</p>
+      : <small className={css.editHint}>{t('memberForcedCompactionRatioHint')}</small>}
   </div>
 }
 
 /**
- * Agent editor: handle, description, per-Member model selection, and the
- * task-start context control commit through one durable update. Channel
- * membership is managed from the Channel side, not here.
+ * Agent editor: handle, description, per-Member model selection, the
+ * Decision-model configuration choice, and the task-start context control
+ * commit through one durable update. Channel membership is managed from the
+ * Channel side, not here.
  */
-export function AgentEditorDialog({ status, updateMember, loadPromptView, curateMemberPrompt, loadModels, onCommitted, onClose, t }: {
+export function AgentEditorDialog({ status, updateMember, loadPromptView, curateMemberPrompt, loadModels, loadDecisionModelProfiles, onCommitted, onClose, t }: {
   readonly status: AgentTeamClientMemberStatus
   readonly updateMember: TeamSidebarProps['updateMember']
   readonly loadPromptView: TeamSidebarProps['loadPromptView']
   readonly curateMemberPrompt: TeamSidebarProps['curateMemberPrompt']
   readonly loadModels: TeamSidebarProps['loadModels']
+  readonly loadDecisionModelProfiles: TeamSidebarProps['loadDecisionModelProfiles']
   readonly onCommitted: () => Promise<void> | void
   readonly onClose: () => void
   readonly t: TeamSidebarProps['t']
@@ -1230,7 +1398,7 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
   const [description, setDescription] = useState(status.member.description)
   const [model, setModel] = useState<AgentTeamModelSelection | undefined>(status.member.model)
   const [compressionModel, setCompressionModel] = useState<AgentTeamModelSelection | undefined>(status.member.compressionModel)
-  const [decisionModel, setDecisionModel] = useState<AgentTeamModelSelection | undefined>(status.member.decisionModel)
+  const [decisionModel, setDecisionModel] = useState<AgentTeamDecisionModelProfileId | undefined>(status.member.decisionModel)
   const [fallbacks, setFallbacks] = useState<readonly AgentTeamModelSelection[]>(status.member.modelFallbacks ?? [])
   const [leader, setLeader] = useState(status.member.leader === true)
   const [promptOpen, setPromptOpen] = useState(false)
@@ -1241,6 +1409,8 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
   const [promptEcho, setPromptEcho] = useState<{ readonly prompt: AgentTeamMemberPromptProfile | undefined }>()
   const [policy, setPolicy] = useState<'continue' | 'fresh'>(status.member.contextStartPolicy ?? 'continue')
   const [windowText, setWindowText] = useState(status.member.contextWindow === undefined ? '' : String(status.member.contextWindow))
+  const [hintText, setHintText] = useState(status.member.compactionHintRatio === undefined ? '' : String(status.member.compactionHintRatio))
+  const [forceText, setForceText] = useState(status.member.forcedCompactionRatio === undefined ? '' : String(status.member.forcedCompactionRatio))
   const [schedule, setSchedule] = useState<ModelScheduleDraft>(() => scheduleStoredDraft(status.member.modelSchedule))
   const [stopSchedule, setStopSchedule] = useState<StopScheduleDraft>(() => stopScheduleStoredDraft(status.member.stopSchedule))
   const [capabilityText, setCapabilityText] = useState(status.member.capabilityScore === undefined ? '' : String(status.member.capabilityScore))
@@ -1253,6 +1423,10 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
   const storedLeader = status.member.leader === true
   const parsedWindow = parseContextWindow(windowText)
   const windowInvalid = Number.isNaN(parsedWindow)
+  const parsedHint = parseCompactionRatio(hintText)
+  const hintInvalid = Number.isNaN(parsedHint)
+  const parsedForce = parseCompactionRatio(forceText)
+  const forceInvalid = Number.isNaN(parsedForce)
   const scheduleInvalid = scheduleDraftInvalid(schedule)
   const schedulePayload = normalizeScheduleDraft(schedule)
   const scheduleChanged = JSON.stringify(schedulePayload) !== JSON.stringify(status.member.modelSchedule ?? { enabled: false, windows: [] })
@@ -1276,8 +1450,9 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
   const capabilityChanged = 'capabilityScore' in capabilitySend
   const autoAssessmentChanged = autoAssessment !== (status.member.autoCapabilityAssessment === true)
   const dirty = handle.trim() !== status.member.handle || description.trim() !== status.member.description
-    || !sameModel(model, status.member.model) || !sameModel(compressionModel, status.member.compressionModel) || !sameModel(decisionModel, status.member.decisionModel) || leader !== storedLeader
+    || !sameModel(model, status.member.model) || !sameModel(compressionModel, status.member.compressionModel) || decisionModel !== status.member.decisionModel || leader !== storedLeader
     || policy !== (status.member.contextStartPolicy ?? 'continue') || parsedWindow !== status.member.contextWindow
+    || parsedHint !== status.member.compactionHintRatio || parsedForce !== status.member.forcedCompactionRatio
     || JSON.stringify(fallbacks) !== JSON.stringify(status.member.modelFallbacks ?? [])
     || scheduleChanged
     || stopScheduleChanged
@@ -1286,7 +1461,7 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
     event.preventDefault()
     const normalizedHandle = handle.trim()
     const normalizedDescription = description.trim()
-    if (saving || !dirty || normalizedHandle.length === 0 || windowInvalid || scheduleInvalid || stopScheduleInvalid || capabilityInvalid) return
+    if (saving || !dirty || normalizedHandle.length === 0 || windowInvalid || hintInvalid || forceInvalid || scheduleInvalid || stopScheduleInvalid || capabilityInvalid) return
     const payload = {
       memberId,
       handle: normalizedHandle,
@@ -1317,6 +1492,8 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
       // override.
       ...(policy === 'fresh' ? { contextStartPolicy: policy } : {}),
       ...(parsedWindow === undefined ? {} : { contextWindow: parsedWindow }),
+      ...(parsedHint === undefined ? {} : { compactionHintRatio: parsedHint }),
+      ...(parsedForce === undefined ? {} : { forcedCompactionRatio: parsedForce }),
       // Absent keeps the stored designation on the Host, so the edit always
       // echoes this checkbox rather than clearing it by omission.
       leader,
@@ -1325,10 +1502,12 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
       && pendingRequest.current.handle === payload.handle && pendingRequest.current.description === payload.description
       && sameModel(pendingRequest.current.model, model)
       && sameModel(pendingRequest.current.compressionModel, compressionModel)
-      && sameModel(pendingRequest.current.decisionModel, decisionModel)
+      && (pendingRequest.current.decisionModel ?? undefined) === (decisionModel ?? undefined)
       && JSON.stringify(pendingRequest.current.modelFallbacks ?? []) === JSON.stringify(fallbacks)
       && (pendingRequest.current.contextStartPolicy ?? 'continue') === policy
       && pendingRequest.current.contextWindow === parsedWindow
+      && pendingRequest.current.compactionHintRatio === parsedHint
+      && pendingRequest.current.forcedCompactionRatio === parsedForce
       && (pendingRequest.current.leader ?? false) === leader
       && JSON.stringify(pendingRequest.current.modelSchedule ?? null) === JSON.stringify(scheduleSend ? schedulePayload : null)
       && JSON.stringify(pendingRequest.current.stopSchedule ?? null) === JSON.stringify(stopScheduleSend ? stopSchedulePayload : null)
@@ -1363,7 +1542,7 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
         </label>
         <ModelPickerField model={model} onModelChange={choice => { pendingRequest.current = undefined; setModel(choice) }} loadModels={loadModels} disabled={saving} t={t} />
         <ModelPickerField model={compressionModel} onModelChange={choice => { pendingRequest.current = undefined; setCompressionModel(choice) }} loadModels={loadModels} disabled={saving} t={t} fieldLabel={t('agentCompressionModel')} defaultLabel={t('agentCompressionModelFollowDefault')} />
-        <ModelPickerField model={decisionModel} onModelChange={choice => { pendingRequest.current = undefined; setDecisionModel(choice) }} loadModels={loadModels} disabled={saving} t={t} fieldLabel={t('agentDecisionModel')} defaultLabel={t('agentDecisionModelFollowDiagnosis')} />
+        <DecisionModelProfilePickerField value={decisionModel} onChange={choice => { pendingRequest.current = undefined; setDecisionModel(choice) }} loadDecisionModelProfiles={loadDecisionModelProfiles} disabled={saving} t={t} />
         <ModelFallbackPickerField fallbacks={fallbacks} onChange={next => { pendingRequest.current = undefined; setFallbacks(next) }} primary={model} loadModels={loadModels} disabled={saving} t={t} />
         <ModelScheduleField
           draft={schedule}
@@ -1385,6 +1564,12 @@ export function AgentEditorDialog({ status, updateMember, loadPromptView, curate
           windowText={windowText}
           onWindowTextChange={text => { pendingRequest.current = undefined; setWindowText(text) }}
           invalid={windowInvalid}
+          hintText={hintText}
+          onHintTextChange={text => { pendingRequest.current = undefined; setHintText(text) }}
+          hintInvalid={hintInvalid}
+          forceText={forceText}
+          onForceTextChange={text => { pendingRequest.current = undefined; setForceText(text) }}
+          forceInvalid={forceInvalid}
           disabled={saving}
           t={t}
         />

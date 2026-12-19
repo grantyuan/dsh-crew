@@ -61,13 +61,18 @@
 - Host 侧：新 decision-model.ts，沿用既有模式 —— 纯消息构造
   （buildDecideMessages）+ 容错解析（parseDecideProposal），有界
   （一条建议，绝不产生持久副作用），类似 context-relevance.ts。
-- 模型解析：按 feature 的 decisionModelSelection(workspaceId)，镜像
-  digestModelSelection。未配置 decision model 时，回退到调用 member 自己的
-  当前模型路由（优雅默认 —— 工具绝不因缺配置而失败）。
-- 配置（全局 UI 页面）：Team 插件现有全局 settings section
-  （settings.section → HumanSettingsSection.tsx）中的 "Decision model" 字段，
-  存储整个部署一份可选 AgentTeamModelSelection（provider + model + reasoningEffort）。
-  复用 client 已有的 provider/model 菜单控件。
+- 模型解析：先取调用 member 选定的决策模型配置，再取部署级默认配置，
+  最后回退到调用 member 自己的当前模型路由（优雅默认 —— 工具绝不因缺配置而失败）。
+- 故障转移：配置内按序转移 —— 某条路由在流式层失败、被截断或答复不合约定时，
+  调用移到下一个候选模型。
+- 配置（独立 UI 页面）：专属「决策模型」settings section
+  （settings.section → DecisionModelSettings.tsx），管理部署级决策模型配置 ——
+  每项配置含一个人工命名与一组按序排列的路由（首模型优先，最多四个故障转移
+  候选在后）—— 以及 team_decide 回退使用的默认配置。
+- 成员选择：member 在 Agent 编辑器中选择一项配置（或不选）；member 的
+  decisionModel 字段存储配置 id，写入时对照保留配置校验。
+- 存储：Host 把整个列表与默认项作为 volatile 设置持久化（decisionModelProfiles、
+  decisionModelDefaultProfileId），经 setDecisionModelProfiles 一次校验提交整体重写。
 - 理由："decision model support as tool" 读作 LLM 辅助建议；operator 未及时回答
   澄清问题（ask_user_question 超时），故这是有记录的假设 —— 见 Assumptions。
 
@@ -111,12 +116,12 @@
   prompt 长度守卫；wake 通知内容。
 - 每个触及的 package 跑 npm run test；因为 R2 增加了可见 settings UI，
   必须 npm run test:browser（AGENTS.md）。
-- 手动：在 desktop 与 390×844 检查 HumanSettingsSection Decision-model 字段。
+- 手动：在 desktop 与 390×844 检查独立的「决策模型」settings 页面。
 
 ## 待 operator 复核的假设
 
 1. Decision model = LLM 辅助建议工具（澄清超时）。
-2. Decision-model 配置放在现有全局 Team settings section，而非新页面。
+2. Decision-model 配置放在独立的「决策模型」settings 页面（取代原波次在现有全局 Team settings section 中的单字段方案，按 operator 指示）。
 3. 未配置 decision model 时的回退 = 调用者自己的模型路由。
 
 ## 范围之外

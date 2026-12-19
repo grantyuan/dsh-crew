@@ -30,21 +30,17 @@ When a Member rolls over to a fresh context through `context_rollover`, the Agen
 
 Live Members (active availability) also get two context actions in the row menu: 重置 (reset) renews the Member Session through `clearMemberContext` behind a destructive confirm and rebinds an embedded seat to the renewed Session, and 压缩 (compact) schedules one context compaction through `compactMemberContext`, optionally pinning the summarization LLM in the same model picker the editors use — the dialog acknowledges at schedule time, because the Host runs the reduction behind the Member's current activity.
 
-Neither action is offered while durable `stopState` exists.
+While durable `stopState` exists, 重置 stays offered — the renewal drops the stop episode, so the Member starts again from a fresh context in its ready work status — while 压缩 is not offered.
 
 The same menu owns stop control through `changeMemberStopState`: an enabled Member without `stopState` offers 停止 and 立即停止; one already stopping or stopped offers 继续, with 立即停止 additionally available while `stopping`. Stop is graceful and retains Claims only while winding down; reaching `stopped` atomically releases all active Claims. Stop now cancels immediately and releases them at once. Continue preserves the same Session without renewal or wake and does not re-claim released Tasks.
 
-The Host result reports either success or the number of Claims released, and the roster rereads the durable state rather than showing an optimistic transition. A stopped Member's session selector is disabled too; a Human Message may still recover the Member under the stop rules, but the roster is not a way to open that Session directly. Session history, 已暂停任务, Agent message archive, Tasks, interrupts, and Archive stay available independently of stop state.
+The Host result reports either success or the number of Claims released, and the roster rereads the durable state rather than showing an optimistic transition. A stopped Member's row stays openable — clicking it embeds the kept Session, because a stop preserves it — and a Human Message may still recover the Member under the stop rules. Session history, Agent message archive, Tasks, and Archive stay available independently of stop state.
 
 Agent message archive opens the read-only selected-Agent view of the [Message center](message-center.md#selected-agent-message-archive), scoped to this Member rather than the Human's own message identity.
 
 Every row additionally carries 历史会话: it takes over the conversation seat with the Member's read-only session-history audit page — Session generations listed newest-first (the live one marked) and a bounded cursor-paged transcript of the selected generation through `memberSessions` and `memberSessionTranscript`, rendered as authored Markdown per lane. It never activates or writes a Session, so archived logs stay browsable.
 
-Every row also carries 已暂停任务: a dialog over the Member's durable pending-interrupt stack through `memberInterrupts` — newest-first entries with the Host's restorable verdict (an anchor the lineage walk cannot prove today reads as unverified, never as optimistically returnable) and a 释放 control per entry through `resolveMemberInterrupt`. The stack reads for every lifecycle state because it is a ledger read; `resumed` closes stay the Host's own and are never offered here.
-
-The Agent row's second line is the Member's working-queue strip: the Task under way (its `Task #N` and subject, led by a 待验收 flag when the entry handed off) and the queued tail as a `排队 N` count — or, with nothing under way, `下一项 #N {subject}` in its place — so the answer to "what is this Agent working on, and what comes next" sits on the row instead of one menu deep.
-
-The whole line is one button that opens the same 任务队列 dialog the row menu offers; it carries no queue writes of its own, and an empty queue renders nothing. The strip reads the `memberTasks` projection alongside the roster on every panel refresh, so it is as live as the row itself — Claim transitions wake the workspace scope precisely because the strip makes queue standings a workspace-scope read.
+The row carries no working-queue strip and no queue dialog: each Member's private task queue is managed Member-side through `team_queue` (assign, remove, modify, reorder, reassign), so the row menu stays focused on the lifecycle actions above.
 
 The narrow rail's five icon buttons read top-down Tasks (`IconChecklistOutlineRegular`) → Topics (`IconShareOutlineRegular`) → Message center (`IconBrowseOutlineRegular`) → Channels (`IconListPenOutlineRegular`) → Agents (`IconAgentPresetOutlineRegular`); no two faces share a glyph, and the Channels/Agents glyphs do not reuse the Task, Topic, or Member icons.
 

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { AgentTeamCurateMemberPromptRequest, AgentTeamCurateMemberPromptResult, AgentTeamMemberId, AgentTeamMemberPromptView, AgentTeamMemberResult, AgentTeamUpdateMemberRequest } from '@grantyuan/dsh-crew/types'
-import { ContextPickerField, MemberPromptDialog, ModelPickerField, parseContextWindow } from '../src/client/TeamMemberEditor.tsx'
+import { ContextPickerField, MemberPromptDialog, ModelPickerField, parseCompactionRatio, parseContextWindow } from '../src/client/TeamMemberEditor.tsx'
 import { zh } from '../src/client/locales.ts'
 import type { TeamModelCatalog } from '../src/client/slots.ts'
 
@@ -105,6 +105,8 @@ describe('ContextPickerField', () => {
   it('renders the stored intent and commits the picked policy through the menu', async () => {
     const onPolicyChange = vi.fn()
     const onWindowTextChange = vi.fn()
+    const onHintTextChange = vi.fn()
+    const onForceTextChange = vi.fn()
     render(
       <ContextPickerField
         policy="fresh"
@@ -112,18 +114,30 @@ describe('ContextPickerField', () => {
         windowText="96000"
         onWindowTextChange={onWindowTextChange}
         invalid={false}
+        hintText="0.7"
+        onHintTextChange={onHintTextChange}
+        hintInvalid={false}
+        forceText="0.9"
+        onForceTextChange={onForceTextChange}
+        forceInvalid={false}
         disabled={false}
         t={t}
       />,
     )
     expect(screen.getByRole('button', { name: '任务启动上下文' }).textContent).toBe('每个任务全新上下文')
     expect((screen.getByLabelText('上下文窗口覆盖') as HTMLInputElement).value).toBe('96000')
+    expect((screen.getByLabelText('压缩提示比例') as HTMLInputElement).value).toBe('0.7')
+    expect((screen.getByLabelText('强制压缩比例（回退）') as HTMLInputElement).value).toBe('0.9')
     expect(screen.queryByRole('alert')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '任务启动上下文' }))
     fireEvent.click(await within(document.body).findByRole('menuitem', { name: '延续当前上下文' }))
     expect(onPolicyChange).toHaveBeenCalledWith('continue')
     fireEvent.change(screen.getByLabelText('上下文窗口覆盖'), { target: { value: '128000' } })
     expect(onWindowTextChange).toHaveBeenCalledWith('128000')
+    fireEvent.change(screen.getByLabelText('压缩提示比例'), { target: { value: '0.6' } })
+    expect(onHintTextChange).toHaveBeenCalledWith('0.6')
+    fireEvent.change(screen.getByLabelText('强制压缩比例（回退）'), { target: { value: '0.95' } })
+    expect(onForceTextChange).toHaveBeenCalledWith('0.95')
   })
 
   it('states the invalid window in place of the hint and marks the field', () => {
@@ -134,6 +148,12 @@ describe('ContextPickerField', () => {
         windowText="100"
         onWindowTextChange={() => {}}
         invalid
+        hintText=""
+        onHintTextChange={() => {}}
+        hintInvalid={false}
+        forceText=""
+        onForceTextChange={() => {}}
+        forceInvalid={false}
         disabled={false}
         t={t}
       />,
@@ -155,6 +175,20 @@ describe('parseContextWindow', () => {
     expect(parseContextWindow('-1')).toBeNaN()
     expect(parseContextWindow('abc')).toBeNaN()
     expect(parseContextWindow('9'.repeat(400))).toBeNaN()
+  })
+})
+
+describe('parseCompactionRatio', () => {
+  it('maps the empty text to the deployment default and gates ratios outside (0, 1]', () => {
+    expect(parseCompactionRatio('')).toBeUndefined()
+    expect(parseCompactionRatio('  ')).toBeUndefined()
+    expect(parseCompactionRatio('0.8')).toBe(0.8)
+    expect(parseCompactionRatio('.95')).toBe(0.95)
+    expect(parseCompactionRatio('1')).toBe(1)
+    expect(parseCompactionRatio('0')).toBeNaN()
+    expect(parseCompactionRatio('1.5')).toBeNaN()
+    expect(parseCompactionRatio('-0.2')).toBeNaN()
+    expect(parseCompactionRatio('abc')).toBeNaN()
   })
 })
 

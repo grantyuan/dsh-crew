@@ -64,13 +64,24 @@ Rewrite every model-facing string the plugin injects, keeping contracts intact:
 - Host side: new `decision-model.ts` following the established pattern — pure message
   construction (buildDecideMessages) + tolerant parsing (parseDecideProposal), bounded
   like context-relevance.ts (one recommendation, never durable side effects).
-- Model resolution: per-feature `decisionModelSelection(workspaceId)` mirroring
-  digestModelSelection. When no decision model is configured, fall back to the calling
-  member's own current model route (graceful default — the tool never fails for missing config).
-- Configuration (global UI page): a "Decision model" field in the Team plugin's existing
-  global settings section (settings.section → HumanSettingsSection.tsx), storing one
-  optional AgentTeamModelSelection (provider + model + reasoningEffort) for the whole
-  deployment. Reuses the provider/model menu helpers already in the client.
+- Model resolution: the calling member's selected decision-model configuration
+  first, then the deployment-wide default configuration, then the calling
+  member's own current model route (graceful default — the tool never fails
+  for missing config).
+- Failover: within a configuration the ordered models fail over — a route
+  that fails at the stream level, truncates, or answers off-contract moves
+  the call to the next candidate.
+- Configuration (standalone UI): a dedicated "Decision models" settings
+  section (settings.section → DecisionModelSettings.tsx) manages
+  deployment-wide decision-model configurations — each a Human-given name
+  plus an ordered route list (primary first, up to four failover candidates
+  behind) — plus the default configuration `team_decide` falls back to.
+- Member selection: Members select one configuration (or none) in the agent
+  editor; the Member's `decisionModel` field stores the configuration id,
+  validated against the kept configurations at write time.
+- Storage: the Host persists the whole list plus the default as volatile
+  settings (`decisionModelProfiles`, `decisionModelDefaultProfileId`) and
+  rewrites them in one validated commit through `setDecisionModelProfiles`.
 - Rationale: "decision model support as tool" reads as LLM-assisted recommendation; the
   operator did not answer the clarification question in time (ask_user_question timed out),
   so this is a documented assumption — see Assumptions.
@@ -116,12 +127,12 @@ on an active thread do not reliably reach the members active on it.
   prompt length guards; wake-notice content.
 - `npm run test` per touched package; `npm run test:browser` required because R2 adds
   visible settings UI (AGENTS.md).
-- Manual: inspect HumanSettingsSection Decision-model field at desktop and 390×844.
+- Manual: inspect the standalone Decision-models settings page at desktop and 390×844.
 
 ## Assumptions pending operator review
 
 1. Decision model = LLM-assisted recommendation tool (clarification timed out).
-2. Decision-model config placed in the existing global Team settings section, not a new page.
+2. Decision-model config placed in a standalone "Decision models" settings page (superseding the original wave's single field inside the existing global Team settings section, per operator direction).
 3. Fallback when no decision model configured = caller's own model route.
 
 ## Out of scope

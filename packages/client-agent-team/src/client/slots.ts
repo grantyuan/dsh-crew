@@ -33,10 +33,9 @@ import type {
   AgentTeamGetAttachmentResult,
   AgentTeamPutAttachmentRequest,
   AgentTeamPutAttachmentResult,
-  AgentTeamMemberInterrupts,
-  AgentTeamMemberInterruptsRequest,
   AgentTeamMemberFreeDecideRequest,
   AgentTeamDecideMemberFreeResult,
+  AgentTeamDecisionModelProfilesView,
   AgentTeamMemberResult,
   AgentTeamMemberPromptView,
   AgentTeamMemberPromptViewRequest,
@@ -52,8 +51,6 @@ import type {
   AgentTeamMembersRequest,
   AgentTeamRemoveChannelMemberRequest,
   AgentTeamRemoveChannelMemberResult,
-  AgentTeamResolveMemberInterruptRequest,
-  AgentTeamResolveMemberInterruptResult,
   AgentTeamEditMessageRequest,
   AgentTeamEditMessageResult,
   AgentTeamRecallMessageRequest,
@@ -93,13 +90,6 @@ import type {
   AgentTeamTasksBatchRequest,
   AgentTeamTasksBatchResult,
   AgentTeamTasksRequest,
-  AgentTeamMemberTasks,
-  AgentTeamMemberTasksRequest,
-  AgentTeamQueueAssignRequest,
-  AgentTeamQueueAmendRequest,
-  AgentTeamQueueReassignRequest,
-  AgentTeamQueueResult,
-  AgentTeamQueueReassignResult,
   AgentTeamSendMessageRequest,
   AgentTeamSendMessageResult,
   AgentTeamUpdateChannelRequest,
@@ -157,25 +147,12 @@ export type TeamSidebarProps = PropsRuntime<'sidebar.workspaces'>
   & {
     navigation: TeamNavigationSource
     loadMembers: (request: AgentTeamMembersRequest) => Promise<RemoteResult<readonly AgentTeamClientMemberStatus[]>>
-    /** One Workspace's per-Member private task queues behind the Agents panel's queue dialog. */
-    loadMemberTasks: (request: AgentTeamMemberTasksRequest) => Promise<RemoteResult<AgentTeamMemberTasks>>
-    /** One Workspace's whole Task list behind the queue dialog's append picker. */
-    loadTasks: (request: AgentTeamTasksRequest) => Promise<RemoteResult<AgentTeamTasks>>
-    /** Human queue writes behind the Agents panel's queue dialog; refusals ride the error message. */
-    queueAssign: (request: AgentTeamQueueAssignRequest) => Promise<RemoteResult<AgentTeamQueueResult>>
-    queueAmend: (request: AgentTeamQueueAmendRequest) => Promise<RemoteResult<AgentTeamQueueResult>>
-    queueReassign: (request: AgentTeamQueueReassignRequest) => Promise<RemoteResult<AgentTeamQueueReassignResult>>
     /**
      * Human decision on one Member's pending free request behind the Agents
      * panel's row menu; the human actor is injected Host-side and the row
      * refreshes from the commit wake, never from the click.
      */
     memberFreeDecide: (request: AgentTeamMemberFreeDecideRequest) => Promise<RemoteResult<AgentTeamDecideMemberFreeResult>>
-    /**
-     * Human-sent Message into one Channel — the Agents panel's consultation
-     * lane (rare; queue writes go through the queue remotes above).
-     */
-    sendMessage: (request: AgentTeamSendMessageRequest) => Promise<RemoteResult<AgentTeamSendMessageResult>>
     subscribeChanges: SubscribeTeamChanges
     addMember: (request: AgentTeamAddMemberRequest) => Promise<RemoteResult<AgentTeamAddMemberResult>>
     loadChannels: (request: AgentTeamViewRequest) => Promise<RemoteResult<AgentTeamView>>
@@ -207,13 +184,6 @@ export type TeamSidebarProps = PropsRuntime<'sidebar.workspaces'>
      */
     compactMemberContext: (request: AgentTeamCompactMemberContextRequest) => Promise<RemoteResult<AgentTeamCompactMemberContextResult>>
     /**
-     * One Member's pending interrupt stack, newest first, each entry carrying
-     * the live lineage verdict the Host walks for it.
-     */
-    loadMemberInterrupts: (request: AgentTeamMemberInterruptsRequest) => Promise<RemoteResult<AgentTeamMemberInterrupts>>
-    /** Human release of one pending interrupt; `resumed` stays the Host's own close. */
-    releaseMemberInterrupt: (request: AgentTeamResolveMemberInterruptRequest) => Promise<RemoteResult<AgentTeamResolveMemberInterruptResult>>
-    /**
      * One bounded propose-only LLM curation pass behind the Prompt dialog: the
      * Host assembles the Member's live section input and runs a single
      * completion with the Member's effective model. The proposal only ever
@@ -228,7 +198,14 @@ export type TeamSidebarProps = PropsRuntime<'sidebar.workspaces'>
     removeChannelMember: (request: AgentTeamRemoveChannelMemberRequest) => Promise<RemoteResult<AgentTeamRemoveChannelMemberResult>>
     /** Session-independent Host model catalog (`llm.models`); needs no live Member. */
     loadModels: () => Promise<RemoteResult<TeamModelCatalog>>
-    /** Embed the Member's Session conversation in the Team conversation seat. */
+    /**
+     * The deployment-wide Decision-model configurations behind the agent
+     * editor's configuration picker: the whole list plus the default one
+     * `team_decide` falls back to. Session-independent, like the model
+     * catalog above.
+     */
+    loadDecisionModelProfiles: () => Promise<RemoteResult<AgentTeamDecisionModelProfilesView>>
+    /** Embed the Member Session conversation in the Team conversation seat. */
     openMemberSession: (sessionId: AgentTeamClientMemberStatus['member']['sessionId']) => void
     selectedChannelRef?: AgentTeamChannelRef
   }

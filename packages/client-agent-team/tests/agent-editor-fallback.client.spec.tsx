@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { AgentTeamClientMemberStatus, AgentTeamMemberPromptView, AgentTeamMemberResult, AgentTeamUpdateMemberRequest } from '@grantyuan/dsh-crew/types'
+import type { AgentTeamClientMemberStatus, AgentTeamDecisionModelProfileId, AgentTeamDecisionModelProfilesView, AgentTeamMemberPromptView, AgentTeamMemberResult, AgentTeamUpdateMemberRequest } from '@grantyuan/dsh-crew/types'
 import { AgentEditorDialog } from '../src/client/TeamMemberEditor.tsx'
 import { zh } from '../src/client/locales.ts'
 import type { TeamModelCatalog } from '../src/client/slots.ts'
@@ -26,6 +26,11 @@ const CATALOG: TeamModelCatalog = {
   failures: [],
 }
 const catalogOk = (): Promise<RemoteResult<TeamModelCatalog>> => Promise.resolve({ ok: true, value: CATALOG } as RemoteResult<TeamModelCatalog>)
+
+const PROFILES: AgentTeamDecisionModelProfilesView = {
+  profiles: [{ id: 'decision-model:test-1' as AgentTeamDecisionModelProfileId, name: 'Quick decision', models: [{ provider: 'deepseek-official', model: 'deepseek-chat' }] }],
+}
+const profilesOk = (): Promise<RemoteResult<AgentTeamDecisionModelProfilesView>> => Promise.resolve({ ok: true, value: PROFILES } as RemoteResult<AgentTeamDecisionModelProfilesView>)
 
 const loadPromptView = vi.fn(async (): Promise<RemoteResult<AgentTeamMemberPromptView>> => {
   throw new Error('not used')
@@ -57,6 +62,7 @@ function renderEditor(status: AgentTeamClientMemberStatus) {
       loadPromptView={loadPromptView}
       curateMemberPrompt={curateMemberPrompt}
       loadModels={catalogOk}
+      loadDecisionModelProfiles={profilesOk}
       onCommitted={vi.fn()}
       onClose={vi.fn()}
       t={t}

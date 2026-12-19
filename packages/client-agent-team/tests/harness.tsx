@@ -735,26 +735,6 @@ export async function runtimeWithTeam(options?: {
     taskRows = [...rows]
     wakeAll()
   }
-  // The per-Member working-queue double: the Agents panel reads it next to the
-  // roster on every refresh, and `seedMemberTasks` shapes the queues the rows'
-  // task line and the queue dialog render. A row without a workspaceId answers
-  // every Workspace read, so single-Workspace specs need no scoping.
-  let memberTaskQueues: ReadonlyArray<{ workspaceId?: string; queue: Record<string, unknown> }> = []
-  const memberTasks = vi.fn(async ({ workspaceId }: { workspaceId: string }) => ({
-    ok: true as const,
-    value: { humanMemberId: 'member:human', queues: memberTaskQueues.filter(entry => entry.workspaceId === undefined || entry.workspaceId === workspaceId).map(entry => entry.queue) },
-  }))
-  /** Seed the per-Member working queues every Workspace read answers with. */
-  const seedMemberTasks = (rows: ReadonlyArray<{ workspaceId?: string; queue: Record<string, unknown> }>): void => {
-    memberTaskQueues = rows.map(({ workspaceId, queue }) => (workspaceId === undefined ? { queue } : { workspaceId, queue }))
-    wakeAll()
-  }
-  // The Agents panel's queue-dialog write doubles: committed answers whose
-  // only job is to let the spec assert the exact ledger request the dialog
-  // authored — the projection refresh comes from the seeded memberTasks read.
-  const queueAssign = vi.fn(async () => ({ ok: true as const, value: { kind: 'committed' as const, receipt: {}, memberId: '', queue: [] } }))
-  const queueAmend = vi.fn(async () => ({ ok: true as const, value: { kind: 'committed' as const, receipt: {}, memberId: '', queue: [] } }))
-  const queueReassign = vi.fn(async () => ({ ok: true as const, value: { kind: 'committed' as const, receipt: {}, entry: {}, fromMemberId: '', toMemberId: '', toQueue: [] } }))
   // The Human free-approval double: the Host injects its own actor, commits
   // the ledger decision, and the Member row moves only through the workspace
   // wake. The double moves the seeded row exactly the committed operation
@@ -918,7 +898,7 @@ export async function runtimeWithTeam(options?: {
   }
   runtime.remote.provideNamespaces({
     models: { catalog: modelCatalog },
-    agentTeam: { members, joinWorkspace, leaveWorkspace, addMember, view: viewChannels, inbox, messageCenter, tasks, memberTasks, queueAssign, queueAmend, queueReassign, memberFreeDecide, readThread, threadHistory: loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, summarizeThread, putAttachment, getAttachment, createChannel, updateChannel, archiveChannel, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, changes, environment, humanProfile, setHumanProfile, putHumanAvatar, getHumanAvatar, removeHumanAvatar, topics, topicBroadcasts, revokeTopicSubscription },
+    agentTeam: { members, joinWorkspace, leaveWorkspace, addMember, view: viewChannels, inbox, messageCenter, tasks, memberFreeDecide, readThread, threadHistory: loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, summarizeThread, putAttachment, getAttachment, createChannel, updateChannel, archiveChannel, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, changes, environment, humanProfile, setHumanProfile, putHumanAvatar, getHumanAvatar, removeHumanAvatar, topics, topicBroadcasts, revokeTopicSubscription },
   })
   Object.assign(runtime.remote, {
     $stream: <T,>(options: ConstructorParameters<typeof RemoteStream<T>>[1]) => new RemoteStream(connection, options),
@@ -990,5 +970,5 @@ export async function runtimeWithTeam(options?: {
   const disposeSettings = runtime.slots.register({ name: 'sidebar.settings', priority: 0 }, BaselineSettings as never)
   const team = await runtime.mount({ inject: [...inject], apply })
   const view = runtime.renderRoot()
-  return { runtime, team, view, sidebarTabTypes: tabTypes, openResource, openTab, teamTabs: () => tabStore.getSnapshot().tabs, failSidebarOpens: (active: boolean) => { throwOpens.active = active }, disposeWorkspace, disposeSettings, openRightbar, closeRightbar, sidebarColumn: { isExpanded, toggleExpanded }, members, humanProfile, setHumanProfile, getHumanAvatar, putHumanAvatar, removeHumanAvatar, seedHumanProfile, failHumanProfile, failHumanProfileWrite, environment, seedEnvironment, failEnvironment, joinWorkspace, leaveWorkspace, addMember, status, viewChannels, createChannel, updateChannel, archiveChannel, putAttachment, getAttachment, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, modelCatalog, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, publishAgentReply, publishPresence, seedChannel, publishChannelUpdate, failChanges, recoverChanges, readThread, loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, changes, inbox, seedInbox, messageCenter, seedMessageCenterTopics, seedMessageCenterMessages, failMessageCenter, tasks, seedTasks, memberTasks, seedMemberTasks, topics, topicBroadcasts, revokeTopicSubscription, wakeTopics, queueAssign, queueAmend, queueReassign, memberFreeDecide, seedMemberRows, openSession, summarizeThread, seedDigest, failDigest }
+  return { runtime, team, view, sidebarTabTypes: tabTypes, openResource, openTab, teamTabs: () => tabStore.getSnapshot().tabs, failSidebarOpens: (active: boolean) => { throwOpens.active = active }, disposeWorkspace, disposeSettings, openRightbar, closeRightbar, sidebarColumn: { isExpanded, toggleExpanded }, members, humanProfile, setHumanProfile, getHumanAvatar, putHumanAvatar, removeHumanAvatar, seedHumanProfile, failHumanProfile, failHumanProfileWrite, environment, seedEnvironment, failEnvironment, joinWorkspace, leaveWorkspace, addMember, status, viewChannels, createChannel, updateChannel, archiveChannel, putAttachment, getAttachment, updateMember, changeMemberStopState, recoverMember, clearMemberContext, compactMemberContext, memberSessions, memberSessionTranscript, archiveMember, modelCatalog, joinChannel, removeChannelMember, sendMessage, reply, changeTask, changeTasks, promoteThread, resolveTaskRefs, publishAgentReply, publishPresence, seedChannel, publishChannelUpdate, failChanges, recoverChanges, readThread, loadThreadHistory, threadObservations, threadFavorites, setThreadFavorite, changes, inbox, seedInbox, messageCenter, seedMessageCenterTopics, seedMessageCenterMessages, failMessageCenter, tasks, seedTasks, topics, topicBroadcasts, revokeTopicSubscription, wakeTopics, memberFreeDecide, seedMemberRows, openSession, summarizeThread, seedDigest, failDigest }
 }

@@ -31,8 +31,6 @@ import type {
   AgentTeamChangeMemberStopStateRequest,
   AgentTeamClearMemberContextRequest,
   AgentTeamCompactMemberContextRequest,
-  AgentTeamMemberInterruptsRequest,
-  AgentTeamResolveMemberInterruptRequest,
   AgentTeamMemberSessionsRequest,
   AgentTeamMemberSessionTranscriptRequest,
   AgentTeamExternalContextRequest,
@@ -47,13 +45,12 @@ import type {
   AgentTeamTaskRequest,
   AgentTeamTasksBatchRequest,
   AgentTeamTasksRequest,
-  AgentTeamMemberTasksRequest,
   AgentTeamMemberFreeDecideRequest,
-  AgentTeamQueueAssignRequest,
-  AgentTeamQueueAmendRequest,
-  AgentTeamQueueReassignRequest,
   AgentTeamUpdateChannelRequest,
   AgentTeamUpdateMemberRequest,
+  AgentTeamDecisionModelProfileId,
+  AgentTeamDecisionModelProfileInput,
+  AgentTeamDecisionModelProfilesView,
   AgentTeamModelSelection,
   AgentTeamViewRequest,
 } from '@grantyuan/dsh-crew/types'
@@ -70,6 +67,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import { HumanSettingsSection } from './HumanSettingsSection.tsx'
+import { DecisionModelSettingsSection } from './DecisionModelSettings.tsx'
 import { TeamHumanIdentity } from './human-identity.ts'
 import { TeamEnvironmentCheck } from './environment-check.ts'
 import { bytesToBase64 } from './attachment-preview.ts'
@@ -347,17 +345,11 @@ function applyUi(ctx: ClientContext): void {
     drafts,
     humanIdentity,
     loadMembers: (request: AgentTeamMembersRequest) => ctx.remote.agentTeam.members(request),
-    loadMemberTasks: (request: AgentTeamMemberTasksRequest) => ctx.remote.agentTeam.memberTasks(request),
-    // The Agents panel's queue dialog: the Human's real queue writes (assign,
-    // amend, reassign) — durable ledger operations, never optimistic.
-    queueAssign: (request: AgentTeamQueueAssignRequest) => ctx.remote.agentTeam.queueAssign(request),
-    queueAmend: (request: AgentTeamQueueAmendRequest) => ctx.remote.agentTeam.queueAmend(request),
-    queueReassign: (request: AgentTeamQueueReassignRequest) => ctx.remote.agentTeam.queueReassign(request),
     // Human free decisions are durable writes; the row refresh waits for the
     // workspace-scoped commit wake rather than moving optimistically here.
     memberFreeDecide: (request: AgentTeamMemberFreeDecideRequest) => ctx.remote.agentTeam.memberFreeDecide(request),
-    // The Agents panel's reassignment consultation: one Human Message naming
-    // the Task and the requested taker, delivered to the Team leader's Channel.
+    // The Agents panel's consultation lane stays available to the pages: one
+    // Human Message naming the Task and the requested taker.
     sendMessage: (request: AgentTeamSendMessageRequest) => ctx.remote.agentTeam.sendMessage(request),
     joinChannel: (request: AgentTeamJoinChannelRequest) => ctx.remote.agentTeam.joinChannel(request),
     removeChannelMember: (request: AgentTeamRemoveChannelMemberRequest) => ctx.remote.agentTeam.removeChannelMember(request),
@@ -370,8 +362,6 @@ function applyUi(ctx: ClientContext): void {
     clearMemberContext: (request: AgentTeamClearMemberContextRequest) => ctx.remote.agentTeam.clearMemberContext(request),
     diagnoseMember: (request: AgentTeamDiagnoseMemberRequest) => ctx.remote.agentTeam.diagnoseMember(request),
     compactMemberContext: (request: AgentTeamCompactMemberContextRequest) => ctx.remote.agentTeam.compactMemberContext(request),
-    loadMemberInterrupts: (request: AgentTeamMemberInterruptsRequest) => ctx.remote.agentTeam.memberInterrupts(request),
-    releaseMemberInterrupt: (request: AgentTeamResolveMemberInterruptRequest) => ctx.remote.agentTeam.resolveMemberInterrupt(request),
     loadMemberSessions: (request: AgentTeamMemberSessionsRequest) => ctx.remote.agentTeam.memberSessions(request),
     loadMemberSessionTranscript: (request: AgentTeamMemberSessionTranscriptRequest) => ctx.remote.agentTeam.memberSessionTranscript(request),
     loadExternalContext: (request: AgentTeamExternalContextRequest) => ctx.remote.agentTeam.externalContext(request),
@@ -383,6 +373,10 @@ function applyUi(ctx: ClientContext): void {
     leaveWorkspace: (request: AgentTeamLeaveWorkspaceRequest) => ctx.remote.agentTeam.leaveWorkspace(request),
     // The Host-scoped catalog needs no live Member, so suspended ones stay editable too.
     loadModels: () => ctx.remote.models.catalog(),
+    // The deployment-wide Decision-model configurations: the agent editor's
+    // configuration picker reads them through the same RemoteResult shape as
+    // the model catalog, so a failed read renders its retryable error.
+    loadDecisionModelProfiles: () => ctx.remote.agentTeam.decisionModelProfiles(),
     openMemberSession: openMemberSessionImpl,
   }
   // The tab bodies render the same pages the conversation seat used to, so
@@ -622,22 +616,6 @@ function applyUi(ctx: ClientContext): void {
           return saved.value
         },
       },
-      decisionModel: {
-        read: async () => {
-          const read = await ctx.remote.agentTeam.decisionModelConfig()
-          if (!read.ok) throw new Error(read.error.message)
-          return read.value
-        },
-        save: async (choice: AgentTeamModelSelection | undefined) => {
-          const saved = await ctx.remote.agentTeam.setDecisionModelConfig(
-            choice === undefined
-              ? { provider: '', model: '', reasoningEffort: '' }
-              : { provider: choice.provider, model: choice.model, reasoningEffort: choice.reasoningEffort ?? '' }
-          )
-          if (!saved.ok) throw new Error(saved.error.message)
-          return saved.value
-        },
-      },
       forcedCompaction: {
         read: async () => {
           const read = await ctx.remote.agentTeam.forcedCompactionConfig()
@@ -650,7 +628,6 @@ function applyUi(ctx: ClientContext): void {
           return saved.value
         },
       },
-      loadModels: sharedRemotes.loadModels,
       saveName: async (name: string) => {
         const saved = await ctx.remote.agentTeam.setHumanProfile({ name })
         if (!saved.ok) return saved.error.message
@@ -682,6 +659,36 @@ function applyUi(ctx: ClientContext): void {
       },
     }),
   }, HumanSettingsSection as never))
+
+  // The standalone Decision-models page: one settings section of its own,
+  // ordered right after the Human profile. It manages the deployment-wide
+  // decision-model configurations — the connection-style configs the agent
+  // editor's picker offers per Member and `team_decide` falls back to. Every
+  // edit commits the whole list through one remote, so the page always holds
+  // and saves a complete draft.
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'team-decision-models',
+    order: 6,
+    label: () => ctx.locale.bind(NS)('decisionModelsNav'),
+    locale: NS,
+    inject: () => ({
+      loadProfiles: async (): Promise<AgentTeamDecisionModelProfilesView> => {
+        const read = await ctx.remote.agentTeam.decisionModelProfiles()
+        if (!read.ok) throw new Error(read.error.message)
+        return read.value
+      },
+      saveProfiles: async (draft: {
+        profiles: readonly AgentTeamDecisionModelProfileInput[]
+        defaultProfileId?: AgentTeamDecisionModelProfileId | null
+      }): Promise<AgentTeamDecisionModelProfilesView> => {
+        const saved = await ctx.remote.agentTeam.setDecisionModelProfiles(draft)
+        if (!saved.ok) throw new Error(saved.error.message)
+        return saved.value
+      },
+      loadModels: sharedRemotes.loadModels,
+    }),
+  }, DecisionModelSettingsSection as never))
 }
 
 export async function apply(ctx: ClientContext): Promise<void> {

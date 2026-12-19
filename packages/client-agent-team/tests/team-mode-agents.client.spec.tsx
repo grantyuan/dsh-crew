@@ -23,15 +23,20 @@ describe('Team agent surfaces', () => {
     fireEvent.click(await within(document.body).findByRole('menuitem', { name: '停止' }))
     await waitFor(() => expect(b.view.queryByRole('alert')?.textContent ?? 'no alert').toBe('停止状态已更新。'))
     expect(b.changeMemberStopState).toHaveBeenLastCalledWith(expect.objectContaining({ memberId: 'member:worker', workspaceId: 'w1', action: 'stop' }))
-    expect(b.view.getByRole('button', { name: '打开 worker 的会话' }).hasAttribute('disabled')).toBe(true)
+    // A stopped Member keeps its Session alive, so the row stays openable:
+    // clicking the Agent item still moves the conversation seat to it.
+    expect(b.view.getByRole('button', { name: '打开 worker 的会话' }).hasAttribute('disabled')).toBe(false)
     expect((await b.members({ workspaceId: 'w1' })).value.find(row => row.member.memberId === 'member:worker')?.member.sessionId).toBe(sessionId)
     fireEvent.click(b.view.getByRole('button', { name: 'worker 的操作' }))
     fireEvent.click(await within(document.body).findByRole('menuitem', { name: '立即停止' }))
     await waitFor(() => expect(b.view.queryByRole('alert')?.textContent ?? 'no alert').toBe('停止状态已更新。'))
     expect(b.changeMemberStopState).toHaveBeenLastCalledWith(expect.objectContaining({ memberId: 'member:worker', action: 'stop-now' }))
     expect((await b.members({ workspaceId: 'w1' })).value.find(row => row.member.memberId === 'member:worker')?.member.stopState).toMatchObject({ mode: 'graceful', phase: 'stopped' })
+    // While stopped the menu keeps the lifecycle pair plus the context reset:
+    // 继续 resumes the same Session, 重置 renews it while it stays paused.
     fireEvent.click(b.view.getByRole('button', { name: 'worker 的操作' }))
-    expect(within(document.body).queryByRole('menuitem', { name: '重置' })).toBeNull()
+    expect(within(document.body).getByRole('menuitem', { name: '继续' })).toBeTruthy()
+    expect(within(document.body).getByRole('menuitem', { name: '重置' })).toBeTruthy()
     fireEvent.click(await within(document.body).findByRole('menuitem', { name: '继续' }))
     await waitFor(() => expect(b.view.queryByRole('alert')?.textContent ?? 'no alert').toBe('停止状态已更新。'))
     expect(b.changeMemberStopState).toHaveBeenLastCalledWith(expect.objectContaining({ memberId: 'member:worker', action: 'continue' }))
@@ -42,6 +47,32 @@ describe('Team agent surfaces', () => {
     expect(requestIds).toHaveLength(3)
     expect(new Set(requestIds).size).toBe(3)
     expect((await b.members({ workspaceId: 'w1' })).value.find(row => row.member.memberId === 'member:worker')?.member.sessionId).toBe(sessionId)
+    await b.runtime.dispose()
+  })
+  it('opens and resets a stopped Agent from its row while it stays paused', async () => {
+    const b = await runtimeWithTeam({ mode: 'team', workspaceId: 'w1' })
+    await b.view.findByText('worker')
+    const sessionId = (await b.members({ workspaceId: 'w1' })).value.find(row => row.member.memberId === 'member:worker')?.member.sessionId
+    // The row click embeds the Member's Session in the seat, so the runtime
+    // must hold it — the same precondition the card-open test sets up.
+    await b.runtime.sessions.add({ id: sessionId as never, summary: { title: 'worker', cwd: '/work/alpha' } } as never)
+    // Stop the Member: the lifecycle pair steers the durable vacation state.
+    fireEvent.click(b.view.getByRole('button', { name: 'worker 的操作' }))
+    fireEvent.click(await within(document.body).findByRole('menuitem', { name: '停止' }))
+    await waitFor(() => expect(b.view.queryByRole('alert')?.textContent ?? 'no alert').toBe('停止状态已更新。'))
+    // The stopped row stays clickable: the seat turns to the kept Session.
+    fireEvent.click(b.view.getByRole('button', { name: '打开 worker 的会话' }))
+    await waitFor(() => { expect(b.openSession).toHaveBeenCalledWith(sessionId) })
+    // The stopped row menu keeps 重置 beside 继续; confirming renews the
+    // context through the Host while the Member stays paused.
+    fireEvent.click(b.view.getByRole('button', { name: 'worker 的操作' }))
+    fireEvent.click(await within(document.body).findByRole('menuitem', { name: '重置' }))
+    const resetDialog = b.view.getByRole('dialog', { name: '重置 Agent：worker' })
+    expect(resetDialog.textContent).toContain('私有记忆不受影响')
+    fireEvent.click(within(resetDialog).getByRole('button', { name: /^重置$/ }))
+    await waitFor(() => {
+      expect(b.clearMemberContext).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w1', memberId: 'member:worker' }))
+    })
     await b.runtime.dispose()
   })
   it('opens the selected Agent incoming-message archive from its row menu', async () => {
