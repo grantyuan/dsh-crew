@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { classifyRecoverableError, RecoveryCoordinator, RECOVERY_DELAY_MS, RATE_LIMIT_RECOVERY_DELAY_MS, RECOVERY_MAX_CONSECUTIVE_ERRORS } from '../src/recovery.ts'
+import { classifyRecoverableError, RecoveryCoordinator, RECOVERY_DELAY_MS, RATE_LIMIT_BACKOFF_BASE_MS, RECOVERY_MAX_CONSECUTIVE_ERRORS } from '../src/recovery.ts'
 import type { AgentTeamMemberId } from '../src/types.ts'
 
 describe('recoverable error classification', () => {
@@ -83,21 +83,26 @@ describe('RecoveryCoordinator', () => {
     coordinator.onError(memberId, 'ECONNRESET')
     vi.advanceTimersByTime(RECOVERY_DELAY_MS)
     coordinator.onError(memberId, 'HTTP 429')
-    vi.advanceTimersByTime(RATE_LIMIT_RECOVERY_DELAY_MS)
+    vi.advanceTimersByTime(RATE_LIMIT_BACKOFF_BASE_MS * 2)
     coordinator.onError(memberId, 'socket hang up')
     vi.advanceTimersByTime(RECOVERY_DELAY_MS)
 
     expect(wakeups).toEqual([memberId, memberId, memberId])
   })
 
-  it('gives rate limiting a longer recovery delay than transient network', () => {
+  it('backs off rate-limit recovery linearly with the consecutive failure count', () => {
     const { coordinator, wakeups } = harness()
+    // First rate-limit failure waits the backoff base (10s), not the fixed
+    // transient delay.
     coordinator.onError(memberId, 'HTTP 429')
-    vi.advanceTimersByTime(RECOVERY_DELAY_MS)
-    // Two minutes is too short for a provider quota window to reset.
-    expect(wakeups).toEqual([])
-    vi.advanceTimersByTime(RATE_LIMIT_RECOVERY_DELAY_MS - RECOVERY_DELAY_MS)
+    vi.advanceTimersByTime(RATE_LIMIT_BACKOFF_BASE_MS)
     expect(wakeups).toEqual([memberId])
+    // Second consecutive failure doubles the backoff (10s × 2 = 20s).
+    coordinator.onError(memberId, 'HTTP 429')
+    vi.advanceTimersByTime(RATE_LIMIT_BACKOFF_BASE_MS)
+    expect(wakeups).toHaveLength(1)
+    vi.advanceTimersByTime(RATE_LIMIT_BACKOFF_BASE_MS)
+    expect(wakeups).toHaveLength(2)
   })
 
   it('re-arms recovery after stand-down when a later recoverable error arrives', () => {
@@ -113,7 +118,8 @@ describe('RecoveryCoordinator', () => {
     // Whatever woke the Member next (Inbox, supervision, the operator) put
     // it back to work; failing again re-arms recovery from a clean count.
     coordinator.onError(memberId, 'HTTP 429')
-    vi.advanceTimersByTime(RATE_LIMIT_RECOVERY_DELAY_MS)
+    // Re-armed episode: first failure waits the backoff base (10s).
+    vi.advanceTimersByTime(RATE_LIMIT_BACKOFF_BASE_MS)
     expect(wakeups).toHaveLength(RECOVERY_MAX_CONSECUTIVE_ERRORS)
   })
 

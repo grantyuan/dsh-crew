@@ -74,7 +74,7 @@ Host 发布的周期性通知（idle check-in，完成联络员的 report check�
 
 Pending hints 按 Member 合并。Consumed 或 ignored hint 不会再触发 turn，直到后续相关 durable change、resume 或 runtime-error recovery 重置 notification state。Restart/resume 使用同一 durable Inbox check，因此 transient Session queues 不是 authority。这是 at-least-once notification intent，不是 exactly-once model processing；Agent 可能忽略、失败或重复 Team read operation。
 
-对于可恢复的临时 service errors（provider quota 耗尽如 `insufficient_quota` 也算 rate limiting），Host 按 Member 连续 `agent/error` occurrences 计数，而不是按 recovery wakeups 或 error text 计数：低于上限的每次 error 各自在延迟后 wake 一次（transient network 两分钟，rate limiting 五分钟——quota 窗口比短重试更持久），第 6 次使 episode stand down，暂停自动 recovery，直到之后一次 recoverable error 将其重新武装。不同 recoverable kinds 不会中断连续 error。只有 clean turn end 会清零，non-recoverable error 会取消 tracking。Recovery notice 自身会合并 continuation 与当前 durable Inbox facts，因此 ordinary Inbox notification 不会覆盖它或追加第二条提示。
+对于可恢复的临时 service errors（provider quota 耗尽如 `insufficient_quota` 也算 rate limiting），Host 按 Member 连续 `agent/error` occurrences 计数，而不是按 recovery wakeups 或 error text 计数：低于上限的每次 error 各自在延迟后 wake 一次（transient network 两分钟，rate limiting 十秒 × N 线性退避——N 为连续失败次数），第 6 次使 episode stand down，暂停自动 recovery，直到之后一次 recoverable error 将其重新武装。不同 recoverable kinds 不会中断连续 error。只有 clean turn end 会清零，non-recoverable error 会取消 tracking。Recovery notice 自身会合并 continuation 与当前 durable Inbox facts，因此 ordinary Inbox notification 不会覆盖它或追加第二条提示。
 
 重启会重新武装这一 ownership：episode state 是 process-local 的，因此在一个以 error 结束的 turn 之上恢复的 Member 会重新建立其 runtime failure diagnostic（「恢复」入口读取它），并把该 error turn 交回 recovery 策略：可恢复的 error 获得其延迟的 boot wake 与自动 resume 指令，不可恢复的 error 连同 diagnostic 留给 operator。
 

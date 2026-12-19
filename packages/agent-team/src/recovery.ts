@@ -42,11 +42,11 @@ export interface RecoveryCoordinatorOptions {
   /** Delay between a transient-network error and its automatic recovery wakeup. */
   readonly delayMs?: number
   /**
-   * Delay between a rate-limiting error and its automatic recovery wakeup;
-   * provider quota windows outlast short retries, so this is longer than
-   * {@link delayMs}.
+   * Base unit of the rate-limiting backoff: the N-th consecutive rate-limit
+   * error waits `rateLimitBackoffBaseMs × N` before its automatic recovery
+   * wakeup (linear backoff). Defaults to {@link RATE_LIMIT_BACKOFF_BASE_MS}.
    */
-  readonly rateLimitDelayMs?: number
+  readonly rateLimitBackoffBaseMs?: number
   /** Consecutive recoverable errors allowed before automatic recovery stands down. */
   readonly maxConsecutiveErrors?: number
 }
@@ -59,37 +59,40 @@ interface EpisodeState {
 
 export const RECOVERY_DELAY_MS = 120_000
 /**
- * Rate limiting and provider quota exhaustion wait longer: a quota window
- * (e.g. Alibaba Cloud Model Studio's `insufficient_quota`) outlasts the
- * transient-network delay, so a patient wake beats burning the run on
- * retries that the provider refuses anyway.
+ * Rate limiting and provider quota exhaustion back off linearly: the N-th
+ * consecutive failure waits `RATE_LIMIT_BACKOFF_BASE_MS × N` before its
+ * recovery wake (10s, 20s, 30s, …), so a Member retries a struggling route
+ * with a growing pause instead of one fixed wait. A pinned fallback route
+ * promotes after `MODEL_FAILOVER_THRESHOLD` failures; without one the Member
+ * keeps retrying on this backoff until the episode stands down.
  */
-export const RATE_LIMIT_RECOVERY_DELAY_MS = 300_000
+export const RATE_LIMIT_BACKOFF_BASE_MS = 10_000
 export const RECOVERY_MAX_CONSECUTIVE_ERRORS = 6
 
 /**
  * Per-member automatic recovery episodes. An episode is every recoverable
  * `agent/error` occurrence until a clean turn end, regardless of error text
- * or family. Each occurrence below the limit schedules its own wakeup — two
- * minutes for transient network, five for rate limiting — and the limit-th
- * stands the episode down; stand-down pauses the episode, so a later
- * recoverable error (the Member woken by Inbox, supervision, or the operator
- * and failing again) re-arms recovery from a clean count instead of leaving
- * the Member stopped for good.
+ * or family. Each occurrence below the limit schedules its own wakeup — a
+ * fixed two minutes for transient network, a linear `10s × N` backoff for
+ * rate limiting (N = consecutive failures) — and the limit-th stands the
+ * episode down; stand-down pauses the episode, so a later recoverable error
+ * (the Member woken by Inbox, supervision, or the operator and failing
+ * again) re-arms recovery from a clean count instead of leaving the Member
+ * stopped for good.
  */
 export class RecoveryCoordinator {
   private readonly episodes = new Map<AgentTeamMemberId, EpisodeState>()
   private readonly wake: RecoveryCoordinatorOptions['wake']
   private readonly onStandDown: RecoveryCoordinatorOptions['onStandDown']
   private readonly delayMs: number
-  private readonly rateLimitDelayMs: number
+  private readonly rateLimitBackoffBaseMs: number
   private readonly maxConsecutiveErrors: number
 
   constructor(options: RecoveryCoordinatorOptions) {
     this.wake = options.wake
     this.onStandDown = options.onStandDown
     this.delayMs = options.delayMs ?? RECOVERY_DELAY_MS
-    this.rateLimitDelayMs = options.rateLimitDelayMs ?? RATE_LIMIT_RECOVERY_DELAY_MS
+    this.rateLimitBackoffBaseMs = options.rateLimitBackoffBaseMs ?? RATE_LIMIT_BACKOFF_BASE_MS
     this.maxConsecutiveErrors = options.maxConsecutiveErrors ?? RECOVERY_MAX_CONSECUTIVE_ERRORS
   }
 
@@ -123,7 +126,9 @@ export class RecoveryCoordinator {
       return
     }
 
-    const delayMs = kind === 'rate limiting' ? this.rateLimitDelayMs : this.delayMs
+    // Rate limiting backs off linearly: the N-th consecutive failure waits
+    // `backoffBase × N` (10s, 20s, 30s, …) before its recovery wake.
+    const delayMs = kind === 'rate limiting' ? this.rateLimitBackoffBaseMs * episode.consecutiveFailures : this.delayMs
     const timer = setTimeout(() => {
       episode!.timers.delete(timer)
       try {
